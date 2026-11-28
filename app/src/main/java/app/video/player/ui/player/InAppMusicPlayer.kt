@@ -554,9 +554,7 @@ fun InAppMusicPlayerSheet(
   val density = LocalDensity.current
   val slidePx = with(density) { 24.dp.toPx() }
   val miniBackground = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f)
-  // Transparent so dismissing the sheet never leaves an opaque (often pure-black in AMOLED)
-  // rectangle over the settings/browser behind it.
-  val fullBackground = Color.Transparent
+  val fullBackground = MaterialTheme.colorScheme.background
   val miniOverlayLayer = rememberGraphicsLayer()
   Box(
     modifier =
@@ -587,21 +585,32 @@ fun InAppMusicPlayerSheet(
           .graphicsLayer {
             val fraction = state.expansion
             val rect = state.sheetRect(fraction, size)
-            val contentAlpha = ((fraction - 0.2f) / 0.6f).coerceIn(0f, 1f)
-            translationX = rect.center.x - size.width / 2f
-            translationY = rect.top + slidePx * (1f - contentAlpha)
-            alpha = contentAlpha
             if (fraction >= 1f) {
               shape = RectangleShape
               clip = false
             } else {
-              shape = SheetClipShape(rect.translate(Offset(-translationX, -translationY)), state.sheetCornerRadius(fraction))
+              shape = SheetClipShape(rect, state.sheetCornerRadius(fraction))
               clip = true
             }
           }
           .then(if (state.isSettledOpen) Modifier else Modifier.clearAndSetSemantics { }),
     ) {
-      InAppMusicPlayerContent(state, store)
+      Box(
+        modifier =
+          Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+              val fraction = state.expansion
+              val contentAlpha = ((fraction - 0.14f) / 0.48f).coerceIn(0f, 1f)
+              val contentScale = 0.94f + 0.06f * contentAlpha
+              alpha = contentAlpha
+              scaleX = contentScale
+              scaleY = contentScale
+              translationY = slidePx * (1f - contentAlpha)
+            },
+      ) {
+        InAppMusicPlayerContent(state, store)
+      }
       if (!state.isSettledOpen) {
         // While it moves, the sheet can be caught and thrown either way, and nothing in it reacts.
         Box(
@@ -627,13 +636,14 @@ private fun DrawScope.drawSheetSurface(
   val fraction = state.expansion
   val rect = state.sheetRect(fraction, size)
   if (rect.isEmpty) return
+  drawRect(color = Color.Black.copy(alpha = 0.45f * fraction.coerceIn(0f, 1f)))
   drawRoundRect(
-    color = lerp(miniBackground, fullBackground, fraction),
+    color = lerp(miniBackground, fullBackground, (fraction * 1.8f).coerceIn(0f, 1f)),
     topLeft = rect.topLeft,
     size = rect.size,
     cornerRadius = CornerRadius(state.sheetCornerRadius(fraction)),
   )
-  val miniAlpha = (1f - fraction * 2f).coerceIn(0f, 1f)
+  val miniAlpha = (1f - fraction * 3.2f).coerceIn(0f, 1f)
   val mini = state.miniRect()
   val layer = state.miniLayer ?: return
   if (miniAlpha <= 0f || mini.isEmpty) return
