@@ -50,6 +50,7 @@ import app.video.player.domain.thumbnail.ThumbnailRepository
 import app.video.player.preferences.AppearancePreferences
 import app.video.player.preferences.AudioPulsingProgressStyle
 import app.video.player.preferences.BottomNavigationBarStyle
+import app.video.player.preferences.SettingsScreenStyle
 import app.video.player.preferences.DualHorizonHeaderStyle
 import app.video.player.preferences.HeroSpotlightSeekbarStyle
 import app.video.player.preferences.BrowserPreferences
@@ -293,6 +294,26 @@ object AppearancePreferencesScreen : Screen {
             // Leave previews off a painted panel; only the actual preference controls
             // belong to the per-item connected background group.
             Column(modifier = Modifier.fillMaxWidth()) {
+              val settingsScreenStyle by preferences.settingsScreenStyle.collectAsState()
+              PreferenceCard {
+                ExpressivePreferenceItem(standalone = true) {
+                  ListPreference(
+                    modifier = Modifier.settingsSearchTarget(R.string.pref_settings_style_title),
+                    value = settingsScreenStyle,
+                    onValueChange = preferences.settingsScreenStyle::set,
+                    values = SettingsScreenStyle.entries,
+                    valueToText = { AnnotatedString(stringResource(it.titleRes)) },
+                    title = { Text(stringResource(R.string.pref_settings_style_title)) },
+                    summary = {
+                      Text(
+                        text = stringResource(settingsScreenStyle.titleRes),
+                        color = MaterialTheme.colorScheme.outline,
+                      )
+                    },
+                  )
+                }
+              }
+
               Row(
                 modifier =
                   Modifier

@@ -321,7 +321,7 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
       NavigationBarState.isNavBarVisible = backStack.lastOrNull() == MainScreen && showBottomNavigation
       NavigationBarState.dockBackdrop = liquidLayerBackdrop
       NavigationBarState.navigationBarBottomSpacing =
-        if (bottomNavBarStyle == BottomNavigationBarStyle.FullDocked) 0.dp else NavigationBarState.floatingBarSpacing
+        if (bottomNavBarStyle.isFullDockedBar) 0.dp else NavigationBarState.floatingBarSpacing
     }
 
     val coroutineScope = rememberCoroutineScope()
@@ -847,12 +847,13 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
         }
 
         // Animated bottom navigation bar with slide animations
+        val isTopMainScreen = backStack.lastOrNull() == MainScreen
         ProvideLiquidGlassBackdrop(
           backdrop = liquidLayerBackdrop,
           enabled = liquidGlassEnabled,
         ) {
           AnimatedVisibility(
-            visible = showBottomNavigation,
+            visible = showBottomNavigation && isTopMainScreen,
             enter = if (navStyle == NavigationAnimStyle.None) EnterTransition.None else
               slideInVertically(
                 animationSpec = tween(duration, easing = FastOutSlowInEasing),
@@ -882,7 +883,7 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
                   )
                 }
               }
-              val isFullDockedBar = bottomNavBarStyle == BottomNavigationBarStyle.FullDocked
+              val isFullDockedBar = bottomNavBarStyle.isFullDockedBar
               BoxWithConstraints(
                 modifier =
                   Modifier
@@ -1078,8 +1079,9 @@ internal fun ExpressivePillNavigationBar(
   val appearancePreferences = koinInject<AppearancePreferences>()
   val navigationHaptics = app.video.player.ui.utils.rememberAppHaptics()
   val glowEnabled by appearancePreferences.navigationBarGlow.collectAsState()
-  val isFullDocked = navBarStyle == BottomNavigationBarStyle.FullDocked
-  val isTabGlowStyle = navBarStyle == BottomNavigationBarStyle.FloatingGlow || isFullDocked
+  val isFullDocked = navBarStyle.isFullDockedBar
+  val isFullDockedClean = navBarStyle == BottomNavigationBarStyle.FullDockedClean
+  val isTabGlowStyle = navBarStyle == BottomNavigationBarStyle.FloatingGlow || navBarStyle == BottomNavigationBarStyle.FullDocked
   val glowStrength by animateFloatAsState(
     targetValue = if (glowEnabled) 1f else 0f,
     animationSpec = if (reducedMotion) snap() else tween(420, easing = NavigationBarEasing),
@@ -1110,7 +1112,7 @@ internal fun ExpressivePillNavigationBar(
   val joiningCorner = standaloneCorner * (1f - dockProgress) + NavigationBarState.connectedDockCorner * dockProgress
   val outsideCorner = standaloneCorner * (1f - dockProgress) + 20.dp * dockProgress
   val navigationShape = when {
-    isFullDocked -> RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 0.dp, bottomEnd = 0.dp)
+    isFullDocked -> androidx.compose.ui.graphics.RectangleShape
     dockProgress <= 0f -> CircleShape
     else -> RoundedCornerShape(
       topStart = joiningCorner,
@@ -1145,6 +1147,7 @@ internal fun ExpressivePillNavigationBar(
   val accentColor = if (isTabGlowStyle) activeTabGlowColor else MaterialTheme.colorScheme.primary
   val selectedSurface = when {
     isTabGlowStyle -> activeTabGlowColor.copy(alpha = if (isDarkTheme) 0.22f else 0.14f)
+    isFullDockedClean -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = if (isDarkTheme) 0.60f else 0.75f)
     isDarkTheme -> Color.White.copy(alpha = 0.22f)
     else -> accentColor.copy(alpha = 0.16f)
   }
@@ -1157,7 +1160,7 @@ internal fun ExpressivePillNavigationBar(
         visibleTabs.forEachIndexed { index, tab ->
           key(tab) {
             val label = labels[index]
-            val baseColor = mainTabGlowColor(tab)
+            val baseColor = if (isFullDockedClean) MaterialTheme.colorScheme.primary else mainTabGlowColor(tab)
             val contentColor = if (active) {
               if (isTabGlowStyle) {
                 androidx.compose.ui.graphics.lerp(baseColor, Color.White, if (isDarkTheme) 0.42f else 0.10f)
@@ -1221,6 +1224,12 @@ internal fun ExpressivePillNavigationBar(
   }
 
   val trackHeight = 48.dp + labelHeight * effectiveLabelFraction
+  val fullDockedSurface =
+    if (MaterialTheme.colorScheme.background == Color.Black) {
+      Color.Black.copy(alpha = 0.92f)
+    } else {
+      MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f)
+    }
   val barBackdrop: @Composable (Modifier) -> Unit = { backdropModifier ->
     if (liquidGlassEnabled && kyantBackdrop != null) {
       Box(
@@ -1237,22 +1246,55 @@ internal fun ExpressivePillNavigationBar(
                 )
               },
               highlight = {
-                glassSettings.highlight(Highlight.Ambient.copy(alpha = 0.58f * glowStrength * (1f - dockProgress)))
+                glassSettings.highlight(
+                  Highlight.Ambient.copy(alpha = if (isFullDocked) 0f else 0.58f * glowStrength * (1f - dockProgress)),
+                )
               },
               shadow = {
                 Shadow(
-                  radius = 8.dp,
-                  color = Color.Black.copy(alpha = 0.14f * glowStrength * (1f - dockProgress)),
+                  radius = if (isFullDocked) 0.dp else 8.dp,
+                  color = Color.Black.copy(alpha = if (isFullDocked) 0f else 0.14f * glowStrength * (1f - dockProgress)),
                 )
               },
               onDrawSurface = {
-                drawShapeTint(navigationShape, glassSettings.surfaceColor(surfaceColor.copy(alpha = 0.34f)))
+                drawShapeTint(
+                  navigationShape,
+                  glassSettings.surfaceColor((if (isFullDocked) fullDockedSurface else surfaceColor.copy(alpha = 0.34f))),
+                )
               },
-            ).navigationGlassRim(glowStrength * glassSettings.highlightStrength.coerceAtMost(1f), navigationShape, dockProgress)
+            ).then(
+              if (isFullDocked) Modifier
+              else Modifier.navigationGlassRim(glowStrength * glassSettings.highlightStrength.coerceAtMost(1f), navigationShape, dockProgress),
+            )
             .drawWithContent {
               drawContent()
-              drawNavigationJellyGlow(motion.frame, accentColor.copy(alpha = glowStrength))
+              if (isFullDocked) {
+                drawNavigationDockedHeaderTopAccent(
+                  motion.frame,
+                  visibleTabs.size,
+                  activeTabGlowColor,
+                  isDarkTheme,
+                  drawAccentBar = isTabGlowStyle,
+                )
+              } else {
+                drawNavigationJellyGlow(motion.frame, accentColor.copy(alpha = glowStrength))
+              }
             },
+      )
+    } else if (isFullDocked) {
+      Box(
+        modifier = backdropModifier
+          .background(fullDockedSurface)
+          .drawWithContent {
+            drawContent()
+            drawNavigationDockedHeaderTopAccent(
+              motion.frame,
+              visibleTabs.size,
+              activeTabGlowColor,
+              isDarkTheme,
+              drawAccentBar = isTabGlowStyle,
+            )
+          },
       )
     } else {
       Box(
@@ -1316,10 +1358,16 @@ internal fun ExpressivePillNavigationBar(
     if (isFullDocked) {
       modifier
         .fillMaxWidth()
-        .drawWithContent {
-          drawNavigationOuterTabBloom(motion.frame, visibleTabs.size, activeTabGlowColor, intensity = 0.72f)
-          drawContent()
-        }
+        .then(
+          if (isTabGlowStyle) {
+            Modifier.drawWithContent {
+              drawNavigationOuterTabBloom(motion.frame, visibleTabs.size, activeTabGlowColor, intensity = 0.72f)
+              drawContent()
+            }
+          } else {
+            Modifier
+          },
+        )
     } else {
       modifier
         .widthIn(max = NavigationBarState.navigationPillMaxWidth)
@@ -1406,32 +1454,36 @@ internal fun ExpressivePillNavigationBar(
             )
           }
         }
-        // Specular inner glass border on active floating pill
-        val pillOutlineStroke = if (isTabGlowStyle) 1.2.dp.toPx() else 1.dp.toPx()
-        val pillBorderBrush = Brush.verticalGradient(
-          when {
-            isTabGlowStyle -> listOf(
-              activeTabGlowColor.copy(alpha = 0.92f),
-              Color.White.copy(alpha = 0.42f),
-              activeTabGlowColor.copy(alpha = 0.62f),
-            )
-            isDarkTheme -> listOf(
-              Color.White.copy(alpha = 0.50f),
-              Color.White.copy(alpha = 0.12f),
-              Color.White.copy(alpha = 0.35f),
-            )
-            else -> listOf(
-              accentColor.copy(alpha = 0.45f),
-              Color.White.copy(alpha = 0.35f),
-              accentColor.copy(alpha = 0.25f),
-            )
-          },
-        )
-        drawPath(pillPath, brush = pillBorderBrush, style = Stroke(width = pillOutlineStroke))
-        // Liquid bubble highlight with convex upper-left reflection and soft inset shade
-        drawLiquidBubbleHighlight(pillPath, isDarkTheme, accentColor, intensity = 1f)
+        if (!isFullDockedClean) {
+          // Specular inner glass border on active floating pill
+          val pillOutlineStroke = if (isTabGlowStyle) 1.2.dp.toPx() else 1.dp.toPx()
+          val pillBorderBrush = Brush.verticalGradient(
+            when {
+              isTabGlowStyle -> listOf(
+                activeTabGlowColor.copy(alpha = 0.92f),
+                Color.White.copy(alpha = 0.42f),
+                activeTabGlowColor.copy(alpha = 0.62f),
+              )
+              isDarkTheme -> listOf(
+                Color.White.copy(alpha = 0.50f),
+                Color.White.copy(alpha = 0.12f),
+                Color.White.copy(alpha = 0.35f),
+              )
+              else -> listOf(
+                accentColor.copy(alpha = 0.45f),
+                Color.White.copy(alpha = 0.35f),
+                accentColor.copy(alpha = 0.25f),
+              )
+            },
+          )
+          drawPath(pillPath, brush = pillBorderBrush, style = Stroke(width = pillOutlineStroke))
+          // Liquid bubble highlight with convex upper-left reflection and soft inset shade
+          drawLiquidBubbleHighlight(pillPath, isDarkTheme, accentColor, intensity = 1f)
+        }
         clipPath(pillPath) {
-          drawNavigationJellyGlow(motion.frame, accentColor.copy(alpha = glowStrength))
+          if (!isFullDockedClean) {
+            drawNavigationJellyGlow(motion.frame, accentColor.copy(alpha = glowStrength))
+          }
           this@drawWithContent.drawContent()
         }
       }) { tabRow(true) }

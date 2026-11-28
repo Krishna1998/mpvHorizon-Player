@@ -326,6 +326,47 @@ internal fun DrawScope.drawNavigationInnerTabGlow(
   )
 }
 
+internal fun DrawScope.drawNavigationDockedHeaderTopAccent(
+  frame: NavigationJellyFrame,
+  count: Int,
+  color: Color,
+  isDark: Boolean,
+  drawAccentBar: Boolean = true,
+) {
+  if (size.width <= 0f || size.height <= 0f) return
+  val horizontalPadding = 8.dp.toPx()
+  val usableWidth = (size.width - horizontalPadding * 2).coerceAtLeast(0f)
+  val inset = 4.dp.toPx()
+  val tabWidth = ((usableWidth - inset * 2) / count.coerceAtLeast(1)).coerceAtLeast(0f)
+  val centerX = horizontalPadding + inset + (frame.position + 0.5f) * tabWidth
+
+  // Subtle top header divider hairline matching BrowserTopBar edge
+  drawLine(
+    color = if (isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.08f),
+    start = Offset(0f, 0.5.dp.toPx()),
+    end = Offset(size.width, 0.5.dp.toPx()),
+    strokeWidth = 0.8.dp.toPx(),
+  )
+
+  if (!drawAccentBar) return
+
+  // Luminous top accent indicator aligned to the active tab
+  val barWidth = (tabWidth * 0.44f).coerceAtLeast(24.dp.toPx())
+  val barHeight = 2.5.dp.toPx()
+  drawRoundRect(
+    brush = Brush.horizontalGradient(
+      0f to color.copy(alpha = 0.35f),
+      0.5f to color,
+      1f to color.copy(alpha = 0.35f),
+      startX = centerX - barWidth / 2f,
+      endX = centerX + barWidth / 2f,
+    ),
+    topLeft = Offset(centerX - barWidth / 2f, 0f),
+    size = Size(barWidth, barHeight),
+    cornerRadius = CornerRadius(barHeight / 2f, barHeight / 2f),
+  )
+}
+
 internal fun DrawScope.drawNavigationJellyGlow(frame: NavigationJellyFrame, color: Color) {
   if (frame.glowOpacity <= 0f) return
   val alpha = 0.15f * frame.glowOpacity * color.alpha

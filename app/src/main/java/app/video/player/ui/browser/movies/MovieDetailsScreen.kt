@@ -54,6 +54,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -164,6 +165,7 @@ data class MovieDetailsScreen(
     var video by remember { mutableStateOf<Video?>(null) }
     var metadata by remember { mutableStateOf<MovieMetadata?>(null) }
     var isRefreshing by remember { mutableStateOf(false) }
+    var isLoadingEpisodes by remember { mutableStateOf(false) }
     var isWatched by remember { mutableStateOf(false) }
     var seriesEpisodes by remember {
       mutableStateOf<List<Pair<Video, MovieClassifier.SeriesEpisodeInfo>>>(emptyList())
@@ -246,6 +248,7 @@ data class MovieDetailsScreen(
           val seriesJob = async {
             val seriesInfo = MovieClassifier.extractSeriesEpisodeInfo(resolved)
             if (seriesInfo != null) {
+              withContext(Dispatchers.Main) { isLoadingEpisodes = true }
               val parentDir = File(resolved.path).parentFile
               val siblingFiles = parentDir?.listFiles()?.filter { it.isFile } ?: emptyList()
               val siblingVideos = MediaFileRepository.getVideosFromFiles(context, siblingFiles)
@@ -283,6 +286,7 @@ data class MovieDetailsScreen(
 
           withContext(Dispatchers.Main) {
             seriesEpisodes = resolvedEpisodes
+            isLoadingEpisodes = false
             if (!seasonInitialized && seasonsPresent.isNotEmpty()) {
               selectedSeason = seasonsPresent.first()
               seasonInitialized = true
@@ -341,7 +345,30 @@ data class MovieDetailsScreen(
           .padding(bottom = paddingValues.calculateBottomPadding()),
       ) {
         if (currentVideo == null) {
-          Box(modifier = Modifier.fillMaxSize())
+          val topInset = WindowInsets.systemBars.only(WindowInsetsSides.Top).asPaddingValues().calculateTopPadding()
+          Box(modifier = Modifier.fillMaxSize()) {
+            CircularProgressIndicator(
+              color = MaterialTheme.colorScheme.primary,
+              strokeWidth = 3.dp,
+              modifier = Modifier
+                .size(42.dp)
+                .align(Alignment.Center),
+            )
+            IconButton(
+              onClick = { backStack.popSafely() },
+              modifier = Modifier
+                .padding(top = topInset + 4.dp, start = 8.dp)
+                .size(40.dp)
+                .background(Color.Black.copy(alpha = 0.35f), CircleShape)
+                .align(Alignment.TopStart),
+            ) {
+              Icon(
+                imageVector = Icons.RoundedFilled.ArrowBack,
+                contentDescription = "Back",
+                tint = Color.White,
+              )
+            }
+          }
         } else {
           val scrollState = rememberScrollState()
           val episodesBySeason = remember(seriesEpisodes) {
@@ -644,7 +671,27 @@ data class MovieDetailsScreen(
               }
 
               // Episodes Section (mpvium SeriesDetailScreen style)
-              if (seriesEpisodes.isNotEmpty()) {
+              if (isLoadingEpisodes && seriesEpisodes.isEmpty()) {
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 16.dp),
+                  horizontalArrangement = Arrangement.Center,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  CircularProgressIndicator(
+                    color = MaterialTheme.colorScheme.primary,
+                    strokeWidth = 2.5.dp,
+                    modifier = Modifier.size(22.dp),
+                  )
+                  Spacer(modifier = Modifier.width(10.dp))
+                  Text(
+                    text = "Loading episodes...",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+              } else if (seriesEpisodes.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(8.dp))
                 if (episodesBySeason.size > 1) {
                   Text(

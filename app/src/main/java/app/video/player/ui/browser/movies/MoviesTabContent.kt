@@ -20,10 +20,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
@@ -73,6 +76,8 @@ import app.video.player.preferences.BrowserPreferences
 import app.video.player.preferences.MediaLayoutMode
 import app.video.player.preferences.preference.collectAsState
 import app.video.player.presentation.components.RemoteImage
+import app.video.player.ui.browser.LocalNavigationBarHeight
+import app.video.player.ui.browser.NavigationBarState
 import app.video.player.ui.browser.cards.SelectionIndicator
 import app.video.player.ui.browser.cards.animatedSelectionColor
 import app.video.player.ui.browser.components.mediaItemMotion
@@ -180,6 +185,12 @@ fun MoviesTabContent(
 
     val refreshState = isRefreshing ?: remember { mutableStateOf(false) }
     val reduceMotion = AppMotion.shouldReduceMotion()
+    val navBarClearance = maxOf(
+      LocalNavigationBarHeight.current,
+      NavigationBarState.bottomOverlayClearance,
+    )
+    val systemBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val bottomContentPadding = navBarClearance + systemBottomInset + 16.dp
     PullRefreshBox(
       isRefreshing = refreshState,
       onRefresh = { onRefresh?.invoke() },
@@ -204,7 +215,9 @@ fun MoviesTabContent(
             else -> R.string.movies_empty_title to R.string.movies_empty_message
           }
           Box(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+              .fillMaxSize()
+              .padding(bottom = bottomContentPadding),
             contentAlignment = Alignment.Center,
           ) {
             EmptyState(
@@ -215,7 +228,12 @@ fun MoviesTabContent(
           }
         } else if (mode == MediaLayoutMode.LIST) {
           LazyColumn(
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            contentPadding = PaddingValues(
+              start = 12.dp,
+              end = 12.dp,
+              top = 8.dp,
+              bottom = bottomContentPadding,
+            ),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxSize(),
           ) {
@@ -254,7 +272,12 @@ fun MoviesTabContent(
         } else {
           LazyVerticalGrid(
             columns = GridCells.Adaptive(minSize = moviePosterSize.dp),
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+            contentPadding = PaddingValues(
+              start = 14.dp,
+              end = 14.dp,
+              top = 8.dp,
+              bottom = bottomContentPadding,
+            ),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier.fillMaxSize(),

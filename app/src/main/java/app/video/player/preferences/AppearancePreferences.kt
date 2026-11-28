@@ -99,6 +99,8 @@ class AppearancePreferences(
   val navigationBarGlow = preferenceStore.getBoolean("navigation_bar_glow", true)
   val bottomNavigationBarStyle =
     preferenceStore.getEnum("bottom_navigation_bar_style", BottomNavigationBarStyle.FloatingLiquidGlass)
+  val settingsScreenStyle =
+    preferenceStore.getEnum("settings_screen_style", SettingsScreenStyle.AuroraBento)
   val hideNavigationBarLabels = preferenceStore.getBoolean("hide_navigation_bar_labels", false)
   val shrinkNavigationBarOnScroll = preferenceStore.getBoolean("shrink_navigation_bar_on_scroll", false)
   val progressiveNavigationBlur = preferenceStore.getBoolean("progressive_navigation_blur", !DevicePerformance.isLowEnd)
@@ -252,6 +254,35 @@ enum class BottomNavigationBarStyle(
   FullDocked(
     R.string.pref_nav_bar_style_full_title,
     R.string.pref_nav_bar_style_full_summary,
+  ),
+  FullDockedClean(
+    R.string.pref_nav_bar_style_full_clean_title,
+    R.string.pref_nav_bar_style_full_clean_summary,
+  );
+
+  val isFullDockedBar: Boolean
+    get() = this == FullDocked || this == FullDockedClean
+}
+
+enum class SettingsScreenStyle(
+  @StringRes val titleRes: Int,
+  @StringRes val summaryRes: Int,
+) {
+  AuroraBento(
+    R.string.pref_settings_style_aurora_title,
+    R.string.pref_settings_style_aurora_summary,
+  ),
+  ExpressivePills(
+    R.string.pref_settings_style_expressive_pills_title,
+    R.string.pref_settings_style_expressive_pills_summary,
+  ),
+  MatteExpressive(
+    R.string.pref_settings_style_matte_title,
+    R.string.pref_settings_style_matte_summary,
+  ),
+  Android17Blur(
+    R.string.pref_settings_style_android17_title,
+    R.string.pref_settings_style_android17_summary,
   ),
 }
 
