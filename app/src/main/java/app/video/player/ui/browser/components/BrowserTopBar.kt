@@ -59,10 +59,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -79,6 +85,7 @@ import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.sp
@@ -274,6 +281,104 @@ fun BrowserTopBar(
 }
 
 /**
+ * Full Navigation Bar style frosted surface + bottom hairline divider for the browser top bar,
+ * mirroring the appearance of [BottomNavigationBarStyle.FullDocked] / [NavigationGlassSurface].
+ */
+@Composable
+internal fun Modifier.fullDockedTopBarSurface(
+  bottomCornerRadius: Dp = 24.dp,
+): Modifier {
+  val shape = RoundedCornerShape(
+    topStart = 0.dp,
+    topEnd = 0.dp,
+    bottomStart = bottomCornerRadius,
+    bottomEnd = bottomCornerRadius,
+  )
+  val wallpaperActive = LocalAppWallpaperActive.current
+  val glassActive = liquidGlassActive()
+  val preferences = koinInject<AppearancePreferences>()
+  val darkMode by preferences.darkMode.collectAsState()
+  val darkTheme = isSystemInDarkTheme()
+  val isDark = when (darkMode) {
+    DarkMode.System -> darkTheme
+    DarkMode.Dark -> true
+    DarkMode.Light -> false
+  }
+  val navGlowPref by preferences.navigationBarGlow.collectAsState()
+  val primaryColor = MaterialTheme.colorScheme.primary
+
+  val fullDockedSurface = when {
+    wallpaperActive -> Color.Transparent
+    MaterialTheme.colorScheme.background == Color.Black -> Color.Black.copy(alpha = 0.88f)
+    isDark -> MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
+    else -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.90f)
+  }
+
+  return this
+    .clip(shape)
+    .then(
+      if (glassActive && !wallpaperActive) {
+        Modifier.appGlassSurface(
+          shape = shape,
+          containerColor = fullDockedSurface,
+          enabled = true,
+        )
+      } else {
+        Modifier.background(fullDockedSurface, shape)
+      },
+    )
+    .drawWithContent {
+      drawContent()
+      if (!wallpaperActive && size.width > 0f && size.height > 0f) {
+        val r = bottomCornerRadius.toPx().coerceIn(0f, minOf(size.width / 2f, size.height))
+        val strokeHalf = 0.4.dp.toPx()
+        val hairlineColor = if (isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.08f)
+        val bottomEdgePath = Path().apply {
+          if (r > strokeHalf) {
+            moveTo(strokeHalf, size.height - r)
+            arcTo(
+              rect = Rect(strokeHalf, size.height - 2f * r + strokeHalf, 2f * r - strokeHalf, size.height - strokeHalf),
+              startAngleDegrees = 180f,
+              sweepAngleDegrees = -90f,
+              forceMoveTo = false,
+            )
+            lineTo(size.width - r, size.height - strokeHalf)
+            arcTo(
+              rect = Rect(size.width - 2f * r + strokeHalf, size.height - 2f * r + strokeHalf, size.width - strokeHalf, size.height - strokeHalf),
+              startAngleDegrees = 90f,
+              sweepAngleDegrees = -90f,
+              forceMoveTo = false,
+            )
+          } else {
+            moveTo(0f, size.height - strokeHalf)
+            lineTo(size.width, size.height - strokeHalf)
+          }
+        }
+        drawPath(
+          path = bottomEdgePath,
+          color = hairlineColor,
+          style = Stroke(width = 0.8.dp.toPx(), cap = StrokeCap.Round),
+        )
+
+        if (navGlowPref) {
+          val glowBrush = Brush.horizontalGradient(
+            0.0f to Color.Transparent,
+            0.15f to primaryColor.copy(alpha = 0.08f),
+            0.5f to primaryColor.copy(alpha = 0.22f),
+            0.85f to primaryColor.copy(alpha = 0.08f),
+            1.0f to Color.Transparent,
+          )
+          drawPath(
+            path = bottomEdgePath,
+            brush = glowBrush,
+            style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round),
+          )
+        }
+      }
+    }
+}
+
+/**
  * Normal mode top bar
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -368,14 +473,7 @@ private fun NormalTopBar(
   TopAppBar(
     colors =
       colors ?: TopAppBarDefaults.topAppBarColors(
-        containerColor =
-          if (wallpaperActive || glassActive) {
-            Color.Transparent
-          } else if (MaterialTheme.colorScheme.background == Color.Black) {
-            Color.Black
-          } else {
-            MaterialTheme.colorScheme.surfaceContainer
-          },
+        containerColor = Color.Transparent,
         titleContentColor = MaterialTheme.colorScheme.onSurface.onWallpaper(),
         navigationIconContentColor = MaterialTheme.colorScheme.onSurface.onWallpaper(),
         actionIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant.onWallpaper(),
@@ -564,15 +662,7 @@ private fun NormalTopBar(
         }
       }
     },
-    modifier = modifier.then(
-      if (glassActive && !wallpaperActive) {
-        Modifier.appGlassSurface(
-          shape = RoundedCornerShape(0.dp),
-          containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.82f),
-          enabled = true,
-        )
-      } else Modifier,
-    ),
+    modifier = modifier.fullDockedTopBarSurface(),
   )
 }
 
@@ -614,14 +704,7 @@ private fun SelectionTopBar(
   TopAppBar(
     colors =
       colors ?: TopAppBarDefaults.topAppBarColors(
-        containerColor =
-          if (wallpaperActive || glassActive) {
-            Color.Transparent
-          } else if (MaterialTheme.colorScheme.background == Color.Black) {
-            Color.Black
-          } else {
-            MaterialTheme.colorScheme.surfaceContainer
-          },
+        containerColor = Color.Transparent,
         titleContentColor = MaterialTheme.colorScheme.onSurface.onWallpaper(),
         navigationIconContentColor = MaterialTheme.colorScheme.onSurface.onWallpaper(),
         actionIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant.onWallpaper(),
@@ -862,19 +945,6 @@ private fun SelectionTopBar(
         }
       }
     },
-    modifier =
-      modifier
-        .clip(
-          RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp, bottomStart = 28.dp, bottomEnd = 28.dp),
-        )
-        .then(
-          if (glassActive && !wallpaperActive) {
-            Modifier.appGlassSurface(
-              shape = RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp, bottomStart = 28.dp, bottomEnd = 28.dp),
-              containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.82f),
-              enabled = true,
-            )
-          } else Modifier,
-        ),
+    modifier = modifier.fullDockedTopBarSurface(),
   )
 }

@@ -1285,7 +1285,6 @@ fun AudioPlayerControls(
   ) {
     // 1. Full-Screen Ambient Blurred Canvas (Option B: Dual-Layer Ambient Canvas)
     if (immersiveArtworkEnabled && ambientImageBitmap != null) {
-      val blurReady = inAppSheet == null || inAppSheet.isSettledOpen
       Box(modifier = Modifier.fillMaxSize()) {
         Image(
           bitmap = ambientImageBitmap,
@@ -1297,16 +1296,9 @@ fun AudioPlayerControls(
               .graphicsLayer {
                 scaleX = 1.30f
                 scaleY = 1.30f
+                compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
               }
-              .then(
-                if (blurReady) {
-                  Modifier
-                    .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
-                    .blur(36.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
-                } else {
-                  Modifier
-                },
-              ),
+              .blur(36.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded),
         )
         // High-contrast atmospheric scrim: dark tone in dark mode, light frosted tone in light mode
         val scrimBase = if (isDarkTheme) Color.Black else MaterialTheme.colorScheme.surface

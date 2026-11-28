@@ -1112,7 +1112,7 @@ internal fun ExpressivePillNavigationBar(
   val joiningCorner = standaloneCorner * (1f - dockProgress) + NavigationBarState.connectedDockCorner * dockProgress
   val outsideCorner = standaloneCorner * (1f - dockProgress) + 20.dp * dockProgress
   val navigationShape = when {
-    isFullDocked -> RoundedCornerShape(0.dp)
+    isFullDocked -> RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 0.dp, bottomEnd = 0.dp)
     dockProgress <= 0f -> CircleShape
     else -> RoundedCornerShape(
       topStart = joiningCorner,
@@ -1284,7 +1284,8 @@ internal fun ExpressivePillNavigationBar(
     } else if (isFullDocked) {
       Box(
         modifier = backdropModifier
-          .background(fullDockedSurface)
+          .clip(navigationShape)
+          .background(fullDockedSurface, navigationShape)
           .drawWithContent {
             drawContent()
             drawNavigationDockedHeaderTopAccent(

@@ -6,12 +6,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlin.math.cos
@@ -332,6 +336,7 @@ internal fun DrawScope.drawNavigationDockedHeaderTopAccent(
   color: Color,
   isDark: Boolean,
   drawAccentBar: Boolean = true,
+  cornerRadius: Dp = 24.dp,
 ) {
   if (size.width <= 0f || size.height <= 0f) return
   val horizontalPadding = 8.dp.toPx()
@@ -339,30 +344,58 @@ internal fun DrawScope.drawNavigationDockedHeaderTopAccent(
   val inset = 4.dp.toPx()
   val tabWidth = ((usableWidth - inset * 2) / count.coerceAtLeast(1)).coerceAtLeast(0f)
   val centerX = horizontalPadding + inset + (frame.position + 0.5f) * tabWidth
+  val r = cornerRadius.toPx().coerceIn(0f, minOf(size.width / 2f, size.height))
+  val strokeHalf = 0.4.dp.toPx()
 
-  // Subtle top header divider hairline matching BrowserTopBar edge
-  drawLine(
+  // Subtle top header divider hairline following rounded corners
+  val topEdgePath = Path().apply {
+    if (r > strokeHalf) {
+      moveTo(strokeHalf, r)
+      arcTo(
+        rect = Rect(strokeHalf, strokeHalf, 2f * r - strokeHalf, 2f * r - strokeHalf),
+        startAngleDegrees = 180f,
+        sweepAngleDegrees = 90f,
+        forceMoveTo = false,
+      )
+      lineTo(size.width - r, strokeHalf)
+      arcTo(
+        rect = Rect(size.width - 2f * r + strokeHalf, strokeHalf, size.width - strokeHalf, 2f * r - strokeHalf),
+        startAngleDegrees = 270f,
+        sweepAngleDegrees = 90f,
+        forceMoveTo = false,
+      )
+    } else {
+      moveTo(0f, strokeHalf)
+      lineTo(size.width, strokeHalf)
+    }
+  }
+  drawPath(
+    path = topEdgePath,
     color = if (isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.08f),
-    start = Offset(0f, 0.5.dp.toPx()),
-    end = Offset(size.width, 0.5.dp.toPx()),
-    strokeWidth = 0.8.dp.toPx(),
+    style = Stroke(width = 0.8.dp.toPx(), cap = StrokeCap.Round),
   )
 
   if (!drawAccentBar) return
 
-  // Luminous top accent indicator aligned to the active tab
+  // Luminous top accent indicator aligned to the active tab (kept inside flat top span)
   val barWidth = (tabWidth * 0.44f).coerceAtLeast(24.dp.toPx())
+  val minEdge = r.coerceAtLeast(0f)
+  val maxEdge = (size.width - r).coerceAtLeast(minEdge)
+  val barLeft = (centerX - barWidth / 2f).coerceIn(minEdge, maxEdge)
+  val barRight = (centerX + barWidth / 2f).coerceIn(barLeft, maxEdge)
+  val clampedWidth = barRight - barLeft
+  if (clampedWidth <= 1f) return
   val barHeight = 2.5.dp.toPx()
   drawRoundRect(
     brush = Brush.horizontalGradient(
       0f to color.copy(alpha = 0.35f),
       0.5f to color,
       1f to color.copy(alpha = 0.35f),
-      startX = centerX - barWidth / 2f,
-      endX = centerX + barWidth / 2f,
+      startX = barLeft,
+      endX = barRight,
     ),
-    topLeft = Offset(centerX - barWidth / 2f, 0f),
-    size = Size(barWidth, barHeight),
+    topLeft = Offset(barLeft, 0f),
+    size = Size(clampedWidth, barHeight),
     cornerRadius = CornerRadius(barHeight / 2f, barHeight / 2f),
   )
 }
