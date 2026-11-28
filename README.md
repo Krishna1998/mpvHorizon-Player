@@ -27,7 +27,7 @@
 | **Renderer** | `libplacebo` | High-precision tone-mapping, custom GLSL shaders & reference color accuracy |
 | **Bit-Perfect Audio** | `Oboe C++` (Exclusive MMAP) | Bypasses Android AudioFlinger resampling for raw USB DAC lossless output |
 | **Audiophile DSP** | `15-Band Parametric EQ` | Native C++ PEQ + searchable **AutoEQ** headphone & IEM catalog |
-| **Interface** | `Material 3 Expressive` | Frosted **Liquid Glass**, OLED dark theme, dynamic ambient glow, 3-column tablet UI |
+| **Interface** | `Material 3 Expressive` | Frosted **Liquid Glass**, rounded docked/floating nav & top bars, OLED dark theme, 3-column tablet UI |
 | **Privacy & Vault** | `Biometric Vault` | Hardware-backed Secure Folder lock, 100% offline, zero ads & zero telemetry |
 
 ---
@@ -76,13 +76,13 @@
 - **🎛️ 15-Band Parametric EQ & AutoEQ:**
   - Native C++ 15-band PEQ with target curve presets and online searchable headphone/IEM catalog.
 - **🎵 Hi-Res Music & Synced Lyrics:**
-  - 3-column tablet landscape player, waveform seekbar, Audio Pulsing spotlight, A-B loop, sleep timer, and embedded/online synced lyrics with translation.
+  - 3-column tablet landscape player, spinning circular disc **MiniPlayer** with swipe-to-dismiss, waveform seekbar, **Audio Pulsing** spotlight, A-B loop, sleep timer, and embedded/online synced lyrics with translation.
 - **🎬 Pro Video & Movies Hub:**
-  - Automatic poster artwork, merged series episodes, watched checkmarks, and crisp SVG format badges (`MP4`, `H.265`, `AV1`, `10-BIT`, `5.1`, `SRT`).
+  - Dedicated **Movies**, **Videos** (swipeable Folders & All Videos), and **Music** tabs, redesigned Movie Details with TMDB episode thumbnails/descriptions, **Cinemeta** fallback, watched indicators, and crisp SVG format badges (`MP4`, `H.265`, `AV1`, `10-BIT`, `5.1`, `SRT`).
 - **🌐 Network & Media Servers:**
   - Stream directly from **Jellyfin**, **Audiobookshelf**, **Navidrome**, SMB/FTP/WebDAV, and custom URLs.
 - **🔮 Liquid Glass & Customization:**
-  - Customizable blur, wallpapers, OLED dark theme, squircle iconography, and gesture controls.
+  - Floating & Full Docked navigation bar styles with per-tab glow, matching rounded frosted top bar, customizable Settings styles, wallpapers, OLED dark theme, squircle iconography, and gesture controls.
 - **🛡️ 100% Private:**
   - Biometric Secure Folder, no ads, no tracking, no analytics.
 

@@ -2,6 +2,21 @@
 
 These notes are written in plain English and focus on what changed for real use.
 
+## 1.2.0
+
+### 🧭 Navigation Bar, Top Bar & Appearance
+- **Navigation Bar Styles & Tabs:** Added dedicated bottom tabs for **Home**, **Movies**, **Videos**, **Music**, **Stream**, and **Profile** with drag-to-reorder and per-tab toggles in Appearance Settings, plus moved search to the top bar.
+- **Full & Floating Nav Styles + Tab Glow:** Added a **Navigation Bar Style** chooser (**Floating Liquid Glass**, **Floating Tab Glow**, **Full Navigation Bar**, **Full Navigation Bar (Clean)**, **Simple**) and a **Settings Style** chooser.
+- **Rounded Frosted Top & Bottom Bars:** Styled both `BrowserTopBar` and the full docked navigation bar with matching translucent frosted surfaces, `24.dp` rounded corners, curved hairline dividers, and accent glow.
+
+### 🎬 Movies, Series & Library
+- **Redesigned Movie Details & Episode Cards:** Rebuilt `MovieDetailsScreen` with parallel metadata/progress loading, **Cinemeta** fallback, improved title matching (`WyzieMediaMatcher`), and episode cards with TMDB thumbnails, titles, descriptions, per-episode resume tracking, and a green watched badge when all episodes are completed.
+- **Swipeable Video Sub-Tabs:** Made **Folders** and **All Videos** sub-tabs swipeable inside Videos.
+
+### 🎵 MiniPlayer, Audio & Fixes
+- **Spinning Circular Disc MiniPlayer:** Redesigned `MiniPlayer` into a right-aligned spinning disc with swipe-to-dismiss and direct single-tap player launch from the **Audio Pulsing** card.
+- **Smooth Audio Transitions & Stability:** Fixed blur flicker and ghosted sheet overlap when opening/closing the in-app audio player, fixed a Liquid Glass `RectangleShape` crash, removed the home gesture hint overlay, and eliminated floating nav bar jitter.
+
 ## 1.1.0
 
 ### ✨ Animations & Smoothness
