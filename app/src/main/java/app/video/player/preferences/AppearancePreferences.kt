@@ -97,6 +97,8 @@ class AppearancePreferences(
   val liquidGlassHighlightWidth = preferenceStore.getFloat("liquid_glass_highlight_width", 1f)
   val liquidGlassHighlightBlur = preferenceStore.getFloat("liquid_glass_highlight_blur", 1f)
   val navigationBarGlow = preferenceStore.getBoolean("navigation_bar_glow", true)
+  val bottomNavigationBarStyle =
+    preferenceStore.getEnum("bottom_navigation_bar_style", BottomNavigationBarStyle.FloatingLiquidGlass)
   val hideNavigationBarLabels = preferenceStore.getBoolean("hide_navigation_bar_labels", false)
   val shrinkNavigationBarOnScroll = preferenceStore.getBoolean("shrink_navigation_bar_on_scroll", false)
   val progressiveNavigationBlur = preferenceStore.getBoolean("progressive_navigation_blur", !DevicePerformance.isLowEnd)
@@ -233,6 +235,24 @@ class AppearancePreferences(
       }.filter { it != PlayerButton.NONE }
       .filter { usedButtons.add(it) }
       .toList()
+}
+
+enum class BottomNavigationBarStyle(
+  @StringRes val titleRes: Int,
+  @StringRes val summaryRes: Int,
+) {
+  FloatingLiquidGlass(
+    R.string.pref_nav_bar_style_floating_glass_title,
+    R.string.pref_nav_bar_style_floating_glass_summary,
+  ),
+  FloatingGlow(
+    R.string.pref_nav_bar_style_floating_glow_title,
+    R.string.pref_nav_bar_style_floating_glow_summary,
+  ),
+  FullDocked(
+    R.string.pref_nav_bar_style_full_title,
+    R.string.pref_nav_bar_style_full_summary,
+  ),
 }
 
 enum class SeekbarPlacement {

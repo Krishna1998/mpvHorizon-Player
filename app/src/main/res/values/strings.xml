@@ -2681,6 +2681,13 @@
   <string name="onboarding_configuration_restore_failed">Folder setup could not be completed: %1$s</string>
   <string name="navbar_glow_title">Glass Glow</string>
   <string name="navbar_glow_summary">Show navbar rim lighting and touch glow</string>
+  <string name="pref_nav_bar_style_title">Navigation bar style</string>
+  <string name="pref_nav_bar_style_floating_glass_title">Floating Navigation Bar (Liquid Glass)</string>
+  <string name="pref_nav_bar_style_floating_glass_summary">Compact frosted capsule with glass refraction</string>
+  <string name="pref_nav_bar_style_floating_glow_title">Floating Navigation Bar (Glow)</string>
+  <string name="pref_nav_bar_style_floating_glow_summary">Floating capsule with colorful per-tab active glow</string>
+  <string name="pref_nav_bar_style_full_title">Full Navigation Bar</string>
+  <string name="pref_nav_bar_style_full_summary">Edge-to-edge docked bottom bar with colorful per-tab glow</string>
   <string name="pref_hide_navigation_bar_labels_title">Hide navigation bar labels</string>
   <string name="pref_hide_navigation_bar_labels_summary">Show only icons in the navigation bar without text labels</string>
   <string name="pref_shrink_navigation_bar_on_scroll_title">Shrink navigation bar on scroll</string>

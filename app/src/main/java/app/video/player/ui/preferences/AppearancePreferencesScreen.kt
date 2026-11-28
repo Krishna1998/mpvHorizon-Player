@@ -49,6 +49,7 @@ import app.video.player.R
 import app.video.player.domain.thumbnail.ThumbnailRepository
 import app.video.player.preferences.AppearancePreferences
 import app.video.player.preferences.AudioPulsingProgressStyle
+import app.video.player.preferences.BottomNavigationBarStyle
 import app.video.player.preferences.DualHorizonHeaderStyle
 import app.video.player.preferences.HeroSpotlightSeekbarStyle
 import app.video.player.preferences.BrowserPreferences
@@ -1599,6 +1600,24 @@ object AppearancePreferencesScreen : Screen {
 
             item {
               ExpressivePreferenceGroup {
+                val navBarItemCount = 7
+                val bottomNavigationBarStyle by preferences.bottomNavigationBarStyle.collectAsState()
+                ExpressivePreferenceTile(index = 0, itemCount = navBarItemCount) {
+                  ListPreference(
+                    modifier = Modifier.settingsSearchTarget(R.string.pref_nav_bar_style_title),
+                    value = bottomNavigationBarStyle,
+                    onValueChange = preferences.bottomNavigationBarStyle::set,
+                    values = BottomNavigationBarStyle.entries,
+                    valueToText = { AnnotatedString(stringResource(it.titleRes)) },
+                    title = { Text(stringResource(R.string.pref_nav_bar_style_title)) },
+                    summary = {
+                      Text(
+                        text = stringResource(bottomNavigationBarStyle.titleRes),
+                        color = MaterialTheme.colorScheme.outline,
+                      )
+                    },
+                  )
+                }
                 val showQuickPlayFab by preferences.showQuickPlayFab.collectAsState()
                 SwitchPreference(
                   modifier = Modifier.settingsSearchTarget(R.string.pref_quick_play_fab_title),
@@ -1611,8 +1630,8 @@ object AppearancePreferencesScreen : Screen {
                       color = MaterialTheme.colorScheme.outline,
                     )
                   },
-                  groupIndex = 0,
-                  groupSize = 6,
+                  groupIndex = 1,
+                  groupSize = navBarItemCount,
                 )
                 val quickPlayFabDirect by preferences.quickPlayFabDirect.collectAsState()
                 SwitchPreference(
@@ -1627,8 +1646,8 @@ object AppearancePreferencesScreen : Screen {
                       color = MaterialTheme.colorScheme.outline,
                     )
                   },
-                  groupIndex = 1,
-                  groupSize = 6,
+                  groupIndex = 2,
+                  groupSize = navBarItemCount,
                 )
                 val navigationBarGlow by preferences.navigationBarGlow.collectAsState()
                 SwitchPreference(
@@ -1637,8 +1656,8 @@ object AppearancePreferencesScreen : Screen {
                   onValueChange = preferences.navigationBarGlow::set,
                   title = { Text(stringResource(R.string.navbar_glow_title)) },
                   summary = { Text(stringResource(R.string.navbar_glow_summary), color = MaterialTheme.colorScheme.outline) },
-                  groupIndex = 2,
-                  groupSize = 6,
+                  groupIndex = 3,
+                  groupSize = navBarItemCount,
                 )
                 val showContinueWatchingBadges by preferences.showContinueWatchingBadges.collectAsState()
                 SwitchPreference(
@@ -1660,8 +1679,8 @@ object AppearancePreferencesScreen : Screen {
                   onValueChange = preferences.hideNavigationBarLabels::set,
                   title = { Text(stringResource(R.string.pref_hide_navigation_bar_labels_title)) },
                   summary = { Text(stringResource(R.string.pref_hide_navigation_bar_labels_summary), color = MaterialTheme.colorScheme.outline) },
-                  groupIndex = 3,
-                  groupSize = 6,
+                  groupIndex = 4,
+                  groupSize = navBarItemCount,
                 )
                 val shrinkNavigationBarOnScroll by preferences.shrinkNavigationBarOnScroll.collectAsState()
                 SwitchPreference(
@@ -1671,8 +1690,8 @@ object AppearancePreferencesScreen : Screen {
                   enabled = !hideNavigationBarLabels,
                   title = { Text(stringResource(R.string.pref_shrink_navigation_bar_on_scroll_title)) },
                   summary = { Text(stringResource(R.string.pref_shrink_navigation_bar_on_scroll_summary), color = MaterialTheme.colorScheme.outline) },
-                  groupIndex = 4,
-                  groupSize = 6,
+                  groupIndex = 5,
+                  groupSize = navBarItemCount,
                 )
                 val progressiveNavigationBlur by preferences.progressiveNavigationBlur.collectAsState()
                 SwitchPreference(
@@ -1681,8 +1700,8 @@ object AppearancePreferencesScreen : Screen {
                   onValueChange = preferences.progressiveNavigationBlur::set,
                   title = { Text(stringResource(R.string.progressive_navigation_blur_title)) },
                   summary = { Text(stringResource(R.string.progressive_navigation_blur_summary), color = MaterialTheme.colorScheme.outline) },
-                  groupIndex = 5,
-                  groupSize = 6,
+                  groupIndex = 6,
+                  groupSize = navBarItemCount,
                 )
               }
             }

@@ -273,6 +273,59 @@ internal fun DrawScope.navigationJellyPath(frame: NavigationJellyFrame, count: I
   }
 }
 
+internal fun DrawScope.navigationPillCenterX(frame: NavigationJellyFrame, count: Int): Float {
+  val inset = 4.dp.toPx()
+  val tabWidth = ((size.width - 2 * inset) / count.coerceAtLeast(1)).coerceAtLeast(0f)
+  return inset + (frame.position + 0.5f) * tabWidth
+}
+
+internal fun DrawScope.drawNavigationOuterTabBloom(
+  frame: NavigationJellyFrame,
+  count: Int,
+  color: Color,
+  intensity: Float = 1f,
+) {
+  if (intensity <= 0f || size.width <= 0f || size.height <= 0f) return
+  val centerX = navigationPillCenterX(frame, count)
+  val radius = 78.dp.toPx()
+  val peak = (0.42f * intensity).coerceIn(0f, 0.75f)
+  drawRect(
+    brush = Brush.radialGradient(
+      0f to color.copy(alpha = peak),
+      0.42f to color.copy(alpha = peak * 0.42f),
+      0.75f to color.copy(alpha = peak * 0.12f),
+      1f to Color.Transparent,
+      center = Offset(centerX, size.height * 0.5f),
+      radius = radius,
+    ),
+    topLeft = Offset(-36.dp.toPx(), -26.dp.toPx()),
+    size = Size(size.width + 72.dp.toPx(), size.height + 52.dp.toPx()),
+  )
+}
+
+internal fun DrawScope.drawNavigationInnerTabGlow(
+  frame: NavigationJellyFrame,
+  count: Int,
+  color: Color,
+  isDark: Boolean,
+  intensity: Float = 1f,
+) {
+  if (intensity <= 0f || size.width <= 0f || size.height <= 0f) return
+  val centerX = navigationPillCenterX(frame, count)
+  val tabWidth = ((size.width - 8.dp.toPx()) / count.coerceAtLeast(1)).coerceAtLeast(size.height)
+  val radius = tabWidth * 0.88f
+  val peak = ((if (isDark) 0.44f else 0.30f) * intensity).coerceIn(0f, 0.72f)
+  drawRect(
+    brush = Brush.radialGradient(
+      0f to color.copy(alpha = peak),
+      0.55f to color.copy(alpha = peak * 0.48f),
+      1f to color.copy(alpha = peak * 0.12f),
+      center = Offset(centerX, size.height * 0.45f),
+      radius = radius,
+    ),
+  )
+}
+
 internal fun DrawScope.drawNavigationJellyGlow(frame: NavigationJellyFrame, color: Color) {
   if (frame.glowOpacity <= 0f) return
   val alpha = 0.15f * frame.glowOpacity * color.alpha
