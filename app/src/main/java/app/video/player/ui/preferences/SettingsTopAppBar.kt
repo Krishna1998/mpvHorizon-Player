@@ -6,6 +6,7 @@ package app.video.player.ui.preferences
 
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -16,9 +17,9 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import app.video.player.R
 import app.video.player.ui.icons.Icon
 import app.video.player.ui.icons.Icons
@@ -49,7 +50,7 @@ internal fun SettingsTopAppBar(
   TopAppBar(
     modifier = if (glassActive) {
       Modifier.appGlassSurface(
-        shape = RectangleShape,
+        shape = RoundedCornerShape(0.dp),
         containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f),
         enabled = true,
       )

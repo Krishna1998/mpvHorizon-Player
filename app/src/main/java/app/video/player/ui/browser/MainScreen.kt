@@ -1112,7 +1112,7 @@ internal fun ExpressivePillNavigationBar(
   val joiningCorner = standaloneCorner * (1f - dockProgress) + NavigationBarState.connectedDockCorner * dockProgress
   val outsideCorner = standaloneCorner * (1f - dockProgress) + 20.dp * dockProgress
   val navigationShape = when {
-    isFullDocked -> androidx.compose.ui.graphics.RectangleShape
+    isFullDocked -> RoundedCornerShape(0.dp)
     dockProgress <= 0f -> CircleShape
     else -> RoundedCornerShape(
       topStart = joiningCorner,

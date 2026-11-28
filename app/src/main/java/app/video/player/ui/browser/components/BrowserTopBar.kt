@@ -567,7 +567,7 @@ private fun NormalTopBar(
     modifier = modifier.then(
       if (glassActive && !wallpaperActive) {
         Modifier.appGlassSurface(
-          shape = RectangleShape,
+          shape = RoundedCornerShape(0.dp),
           containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.82f),
           enabled = true,
         )

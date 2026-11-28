@@ -39,7 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import app.video.player.ui.liquidglass.appGlassSurface
 import app.video.player.ui.liquidglass.liquidGlassActive
 import app.video.player.ui.theme.LocalAppWallpaperActive
@@ -135,7 +135,7 @@ object SettingsSearchScreen : Screen {
         TopAppBar(
           modifier = if (glassActive) {
             Modifier.appGlassSurface(
-              shape = RectangleShape,
+              shape = RoundedCornerShape(0.dp),
               containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f),
               enabled = true,
             )

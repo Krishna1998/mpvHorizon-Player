@@ -241,14 +241,9 @@ object PreferencesScreen : Screen {
 
     val profileName by appearancePreferences.profileName.collectAsState()
     val liquidGlassEnabled by appearancePreferences.liquidGlassEnabled.collectAsState()
-    val appTheme by appearancePreferences.appTheme.collectAsState()
     val bottomNavBarStyle by appearancePreferences.bottomNavigationBarStyle.collectAsState()
     val tryHWDecoding by decoderPreferences.tryHWDecoding.collectAsState()
     val isSecureFolderEntryHidden by secureFolderPreferences.isEntryPointHidden.collectAsState()
-
-    val themeBadge = remember(liquidGlassEnabled, appTheme) {
-      if (liquidGlassEnabled) "Liquid Glass • ${appTheme.name}" else appTheme.name
-    }
 
     val containerBg = wallpaperAwareBackgroundColor()
     val rootModifier =
@@ -351,7 +346,6 @@ object PreferencesScreen : Screen {
               item(key = "aurora_hub_hero_profile") {
                 AuroraProfileHeroCard(
                   profileName = profileName,
-                  themeBadge = themeBadge,
                   onClick = { onScreenSelected(ProfileScreen) },
                 )
               }
@@ -403,7 +397,7 @@ object PreferencesScreen : Screen {
               item(key = "clean_profile_summary") {
                 ExpressiveProfileSummaryCard(
                   profileName = profileName,
-                  subtitle = themeBadge,
+                  subtitle = stringResource(R.string.profile_edit),
                   isAndroid17 = settingsStyle == SettingsScreenStyle.Android17Blur,
                   onClick = { onScreenSelected(ProfileScreen) },
                 )
@@ -679,7 +673,6 @@ private fun SettingsSearchPillBar(
 @Composable
 private fun AuroraProfileHeroCard(
   profileName: String,
-  themeBadge: String,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -740,20 +733,6 @@ private fun AuroraProfileHeroCard(
           style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
           color = colorScheme.onSurfaceVariant,
         )
-        Surface(
-          shape = CircleShape,
-          color = colorScheme.primary.copy(alpha = 0.14f),
-          border = BorderStroke(0.8.dp, colorScheme.primary.copy(alpha = 0.40f)),
-        ) {
-          Text(
-            text = themeBadge,
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
-            color = colorScheme.primary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-          )
-        }
       }
 
       Surface(
