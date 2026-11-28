@@ -14,6 +14,7 @@ import app.video.player.ui.utils.NavigationBackHandler as BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.CubicBezierEasing
@@ -126,6 +127,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import app.video.player.R
 import app.video.player.preferences.AppearancePreferences
+import app.video.player.preferences.BottomNavigationBarStyle
 import app.video.player.preferences.BrowserPreferences
 import app.video.player.preferences.MediaLibraryType
 import app.video.player.preferences.MediaServerPreferences
@@ -189,8 +191,10 @@ import app.video.player.ui.tv.tryRequestFocus
 object MainScreen : Screen, TvEdgeToEdgeScreen {
   internal enum class MainTab {
     HOME,
-    NETWORK,
+    MOVIES,
+    VIDEOS,
     MUSIC,
+    NETWORK,
     PROFILE,
   }
 
@@ -269,12 +273,15 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
     val isMiniPlayerVisible = NavigationBarState.isMiniPlayerVisible
 
     val bottomNavigationOrder by appearancePreferences.bottomNavigationOrder.collectAsState()
+    val enabledBottomNavTabs by appearancePreferences.enabledBottomNavTabs.collectAsState()
+    val bottomNavBarStyle by appearancePreferences.bottomNavigationBarStyle.collectAsState()
     val visibleTabs =
-      remember(showProfileTab, showNetworkTab, bottomNavigationOrder) {
+      remember(showProfileTab, showNetworkTab, bottomNavigationOrder, enabledBottomNavTabs) {
         mainNavigationTabs(
           showProfile = showProfileTab,
           showNetwork = showNetworkTab,
           order = bottomNavigationOrder,
+          enabledTabs = enabledBottomNavTabs,
         )
       }
     val navigationTabs = visibleTabs.takeIf { it.size > 1 }.orEmpty()
@@ -313,7 +320,8 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
     SideEffect {
       NavigationBarState.isNavBarVisible = backStack.lastOrNull() == MainScreen && showBottomNavigation
       NavigationBarState.dockBackdrop = liquidLayerBackdrop
-      NavigationBarState.navigationBarBottomSpacing = NavigationBarState.floatingBarSpacing
+      NavigationBarState.navigationBarBottomSpacing =
+        if (bottomNavBarStyle.isFullDockedBar) 0.dp else NavigationBarState.floatingBarSpacing
     }
 
     val coroutineScope = rememberCoroutineScope()
@@ -332,6 +340,7 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
       )
     }
     var tabNavigationJob by remember { mutableStateOf<Job?>(null) }
+    var activeAnimationTargetTab by remember { mutableStateOf<MainTab?>(null) }
     val tabContentAlpha = remember { Animatable(1f) }
     var isDirectTabJumpInProgress by remember { mutableStateOf(false) }
 
@@ -406,12 +415,14 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
           pagerState.settledPage == targetIndex &&
           !pagerState.isScrollInProgress &&
           pagerState.currentPageOffsetFraction == 0f
-      if (targetIndex >= 0 && !isAlreadySettled) {
+      val isAlreadyNavigatingHere = tabNavigationJob?.isActive == true && activeAnimationTargetTab == tab
+      if (targetIndex >= 0 && !isAlreadySettled && !isAlreadyNavigatingHere) {
         // Bottom-nav taps are destination changes, not a request to visibly traverse every
         // intermediate tab. Keep the native pager animation for adjacent destinations, but
         // fade through long jumps so heavyweight Music/Network pages are never animated across.
         val previousJob = tabNavigationJob
         previousJob?.cancel()
+        activeAnimationTargetTab = tab
         tabNavigationJob =
           coroutineScope.launch {
             previousJob?.join()
@@ -461,8 +472,10 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
               } finally {
                 tabContentAlpha.snapTo(1f)
                 isDirectTabJumpInProgress = false
+                if (activeAnimationTargetTab == tab) activeAnimationTargetTab = null
               }
             }
+            if (activeAnimationTargetTab == tab) activeAnimationTargetTab = null
           }
       }
     }
@@ -631,7 +644,9 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
             ) { page ->
               val tab = visibleTabs.getOrNull(page) ?: return@NavigationPager
               when (tab) {
-                MainTab.HOME -> FolderListScreen.Content()
+                MainTab.HOME -> FolderListScreen.Content(forcedTab = app.video.player.ui.browser.medialibrary.MediaLibraryTabItem.All)
+                MainTab.MOVIES -> FolderListScreen.Content(forcedTab = app.video.player.ui.browser.medialibrary.MediaLibraryTabItem.Movies)
+                MainTab.VIDEOS -> FolderListScreen.Content(forcedTab = app.video.player.ui.browser.medialibrary.MediaLibraryTabItem.Video)
                 MainTab.NETWORK -> NetworkStreamingScreen.Content(networkStreamingViewModel)
                 MainTab.MUSIC -> {
                   if (musicSourceProvider == MusicSourceProvider.JELLYFIN) {
@@ -832,12 +847,13 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
         }
 
         // Animated bottom navigation bar with slide animations
+        val isTopMainScreen = backStack.lastOrNull() == MainScreen
         ProvideLiquidGlassBackdrop(
           backdrop = liquidLayerBackdrop,
           enabled = liquidGlassEnabled,
         ) {
           AnimatedVisibility(
-            visible = showBottomNavigation,
+            visible = showBottomNavigation && isTopMainScreen,
             enter = if (navStyle == NavigationAnimStyle.None) EnterTransition.None else
               slideInVertically(
                 animationSpec = tween(duration, easing = FastOutSlowInEasing),
@@ -867,17 +883,25 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
                   )
                 }
               }
+              val isFullDockedBar = bottomNavBarStyle.isFullDockedBar
               BoxWithConstraints(
                 modifier =
                   Modifier
                     .fillMaxWidth()
-                    .windowInsetsPadding(
-                      WindowInsets.safeDrawing
-                        .only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
-                    )
-                    .padding(
-                      top = 24.dp,
-                      bottom = NavigationBarState.floatingBarSpacing,
+                    .then(
+                      if (isFullDockedBar) {
+                        Modifier.padding(top = 12.dp, bottom = 0.dp)
+                      } else {
+                        Modifier
+                          .windowInsetsPadding(
+                            WindowInsets.safeDrawing
+                              .only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+                          )
+                          .padding(
+                            top = 24.dp,
+                            bottom = NavigationBarState.floatingBarSpacing,
+                          )
+                      },
                     ),
               ) {
                 val hideNavBarLabels by appearancePreferences.hideNavigationBarLabels.collectAsState()
@@ -890,16 +914,17 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
                 }
                 val effectiveNavLabelVisibility = if (shrinkNavBarOnScroll) NavigationBarState.navLabelVisibility else 1f
                 val horizontalMargin by animateDpAsState(
-                  targetValue = if (NavigationBarState.isMiniPlayerDocked) NavigationBarState.floatingBarSpacing
-                    else NavigationBarState.navigationPillMaxMargin - 30.dp * (if (hideNavBarLabels) 0f else effectiveNavLabelVisibility),
+                  targetValue = when {
+                    isFullDockedBar -> 0.dp
+                    NavigationBarState.isMiniPlayerDocked -> NavigationBarState.floatingBarSpacing
+                    else -> NavigationBarState.navigationPillMaxMargin - 30.dp * (if (hideNavBarLabels) 0f else effectiveNavLabelVisibility)
+                  },
                   animationSpec = if (navStyle == NavigationAnimStyle.None) snap() else tween(300, easing = NavigationBarEasing),
                   label = "navigation_margin",
                 )
                 val centerFraction = animateFloatAsState(
                   targetValue = when {
                     isDualPaneFolderSelected && selectedTab == MainTab.HOME -> 0.2f
-                    NavigationBarState.isMiniPlayerDocked -> 0.5f
-                    isMiniPlayerVisible && NavigationBarState.canPlaceMiniPlayerBesideNavigation(maxWidth) -> 0f
                     else -> 0.5f
                   },
                   animationSpec = if (navStyle == NavigationAnimStyle.None) snap() else tween(duration, easing = FastOutSlowInEasing),
@@ -914,6 +939,8 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
                   animationSpec = if (navStyle == NavigationAnimStyle.None) snap() else tween(300, easing = NavigationBarEasing),
                   label = "navigation_labels",
                 )
+                val safeDrawingInsets = WindowInsets.safeDrawing
+                val bottomSystemInsetDp = with(density) { safeDrawingInsets.getBottom(density).toDp() }
 
                 val searchButtonSize = 48.dp + labelHeight * labelFraction
 
@@ -927,15 +954,18 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
                           constraints.maxWidth
                         }
                       val availableWidth = (paneWidth - margin * 2).coerceAtLeast(0)
-                      val maxNuvioWidth = minOf(NavigationBarState.navigationPillMaxWidth.roundToPx(), availableWidth)
+                      val targetMaxWidth = if (isFullDockedBar) availableWidth else minOf(NavigationBarState.navigationPillMaxWidth.roundToPx(), availableWidth)
                       val placeable =
                         measurable.measure(
-                          constraints.copy(minWidth = 0, maxWidth = maxNuvioWidth),
+                          constraints.copy(
+                            minWidth = if (isFullDockedBar) targetMaxWidth else 0,
+                            maxWidth = targetMaxWidth,
+                          ),
                         )
                       layout(constraints.maxWidth, placeable.height) {
                         val desired =
-                          (constraints.maxWidth * centerFraction.value - placeable.width / 2f)
-                            .roundToInt()
+                          if (isFullDockedBar) 0
+                          else (constraints.maxWidth * centerFraction.value - placeable.width / 2f).roundToInt()
                         val maxStart = (paneWidth - margin - placeable.width).coerceAtLeast(margin)
                         val start = desired.coerceIn(margin, maxStart)
                         placeable.placeRelative(start, 0)
@@ -947,7 +977,9 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
                       navModifier
                         .onGloballyPositioned { coordinates ->
                           NavigationBarState.navbarWidth = with(density) { coordinates.size.width.toDp() }
-                          NavigationBarState.navigationPillHeight = with(density) { coordinates.size.height.toDp() }
+                          val rawHeight = with(density) { coordinates.size.height.toDp() }
+                          NavigationBarState.navigationPillHeight =
+                            if (isFullDockedBar) (rawHeight - bottomSystemInsetDp).coerceAtLeast(48.dp) else rawHeight
                           NavigationBarState.navbarLeftOffset = with(density) { coordinates.positionInRoot().x.toDp() }
                         },
                     verticalAlignment = Alignment.CenterVertically,
@@ -962,42 +994,8 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
                       kyantBackdrop = liquidNavigationBackdrop,
                       liquidGlassEnabled = liquidGlassEnabled,
                       labelFraction = labelFraction,
-                      modifier = Modifier.weight(1f, fill = false),
-                    )
-
-                    val glowEnabled by appearancePreferences.navigationBarGlow.collectAsState()
-                    val glowStrength by animateFloatAsState(
-                      targetValue = if (glowEnabled) 1f else 0f,
-                      animationSpec = if (navStyle == NavigationAnimStyle.None) snap() else tween(420, easing = NavigationBarEasing),
-                      label = "search_glow",
-                    )
-
-                    FloatingSearchButton(
-                      onClick = {
-                        when (selectedTab) {
-                          MainTab.HOME -> NavigationBarState.triggerHomeSearch()
-                          MainTab.NETWORK -> {
-                            onTabSelected(MainTab.HOME)
-                            coroutineScope.launch {
-                              delay(50L)
-                              NavigationBarState.triggerHomeSearch()
-                            }
-                          }
-                          MainTab.MUSIC -> NavigationBarState.triggerMusicSearch()
-                          MainTab.PROFILE -> {
-                            onTabSelected(MainTab.HOME)
-                            coroutineScope.launch {
-                              delay(50L)
-                              NavigationBarState.triggerHomeSearch()
-                            }
-                          }
-                        }
-                      },
-                      hazeBackdrop = navigationBackdrop,
-                      kyantBackdrop = liquidNavigationBackdrop,
-                      liquidGlassEnabled = liquidGlassEnabled,
-                      glowStrength = glowStrength,
-                      size = searchButtonSize,
+                      navBarStyle = bottomNavBarStyle,
+                      modifier = if (isFullDockedBar) Modifier.fillMaxWidth() else Modifier.weight(1f, fill = false),
                     )
                   }
                 }
@@ -1038,6 +1036,16 @@ private fun ProgressiveNavigationBackdrop(
   }
 }
 
+private fun mainTabGlowColor(tab: MainScreen.MainTab): Color =
+  when (tab) {
+    MainScreen.MainTab.HOME -> Color(0xFF38BDF8)
+    MainScreen.MainTab.MUSIC -> Color(0xFFFF4D97)
+    MainScreen.MainTab.MOVIES -> Color(0xFFB77DFF)
+    MainScreen.MainTab.VIDEOS -> Color(0xFF00E676)
+    MainScreen.MainTab.NETWORK -> Color(0xFF4F8BFF)
+    MainScreen.MainTab.PROFILE -> Color(0xFFFFB300)
+  }
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun ExpressivePillNavigationBar(
@@ -1050,6 +1058,7 @@ internal fun ExpressivePillNavigationBar(
   kyantBackdrop: Backdrop? = null,
   liquidGlassEnabled: Boolean = false,
   labelFraction: Float? = null,
+  navBarStyle: BottomNavigationBarStyle = BottomNavigationBarStyle.FloatingLiquidGlass,
 ) {
   if (visibleTabs.isEmpty()) return
 
@@ -1070,10 +1079,18 @@ internal fun ExpressivePillNavigationBar(
   val appearancePreferences = koinInject<AppearancePreferences>()
   val navigationHaptics = app.video.player.ui.utils.rememberAppHaptics()
   val glowEnabled by appearancePreferences.navigationBarGlow.collectAsState()
+  val isFullDocked = navBarStyle.isFullDockedBar
+  val isFullDockedClean = navBarStyle == BottomNavigationBarStyle.FullDockedClean
+  val isTabGlowStyle = navBarStyle == BottomNavigationBarStyle.FloatingGlow || navBarStyle == BottomNavigationBarStyle.FullDocked
   val glowStrength by animateFloatAsState(
     targetValue = if (glowEnabled) 1f else 0f,
     animationSpec = if (reducedMotion) snap() else tween(420, easing = NavigationBarEasing),
     label = "navigation_glow",
+  )
+  val activeTabGlowColor by animateColorAsState(
+    targetValue = mainTabGlowColor(selectedTab),
+    animationSpec = if (reducedMotion) snap() else tween(320, easing = NavigationBarEasing),
+    label = "navigation_tab_glow_color",
   )
   val compactIcons = androidx.compose.ui.platform.LocalConfiguration.current.smallestScreenWidthDp >= 600
   val iconSize = if (compactIcons) 24.dp else 26.dp
@@ -1094,15 +1111,25 @@ internal fun ExpressivePillNavigationBar(
   val standaloneCorner = (48.dp + labelHeight * effectiveLabelFraction) / 2f
   val joiningCorner = standaloneCorner * (1f - dockProgress) + NavigationBarState.connectedDockCorner * dockProgress
   val outsideCorner = standaloneCorner * (1f - dockProgress) + 20.dp * dockProgress
-  val navigationShape = if (dockProgress <= 0f) CircleShape else RoundedCornerShape(
-    topStart = joiningCorner,
-    topEnd = joiningCorner,
-    bottomEnd = outsideCorner,
-    bottomStart = outsideCorner,
-  )
+  val navigationShape = when {
+    isFullDocked -> RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 0.dp, bottomEnd = 0.dp)
+    dockProgress <= 0f -> CircleShape
+    else -> RoundedCornerShape(
+      topStart = joiningCorner,
+      topEnd = joiningCorner,
+      bottomEnd = outsideCorner,
+      bottomStart = outsideCorner,
+    )
+  }
+  var hasInitializedSelection by remember(motion) { mutableStateOf(false) }
   LaunchedEffect(selectedTab) { NavigationBarState.expandNavLabels() }
   LaunchedEffect(selectedIndex, motion, reducedMotion) {
-    if (reducedMotion) motion.snapTo(visualIndex(selectedIndex)) else motion.select(visualIndex(selectedIndex))
+    if (!hasInitializedSelection || reducedMotion) {
+      hasInitializedSelection = true
+      motion.snapTo(visualIndex(selectedIndex))
+    } else {
+      motion.select(visualIndex(selectedIndex))
+    }
   }
   LaunchedEffect(motion.running, reducedMotion) {
     if (!motion.running || reducedMotion) return@LaunchedEffect
@@ -1117,13 +1144,13 @@ internal fun ExpressivePillNavigationBar(
 
   val isDarkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
   val surfaceColor = MaterialTheme.colorScheme.surfaceContainerHigh
-  val accentColor = MaterialTheme.colorScheme.primary
-
-  // Dynamic theme colors for each navigation tab, synced with the selected app theme
-  val primaryColor = MaterialTheme.colorScheme.primary
-  val secondaryColor = MaterialTheme.colorScheme.secondary
-  val tertiaryColor = MaterialTheme.colorScheme.tertiary
-  val selectedSurface = if (isDarkTheme) Color.White.copy(alpha = 0.22f) else accentColor.copy(alpha = 0.16f)
+  val accentColor = if (isTabGlowStyle) activeTabGlowColor else MaterialTheme.colorScheme.primary
+  val selectedSurface = when {
+    isTabGlowStyle -> activeTabGlowColor.copy(alpha = if (isDarkTheme) 0.22f else 0.14f)
+    isFullDockedClean -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = if (isDarkTheme) 0.60f else 0.75f)
+    isDarkTheme -> Color.White.copy(alpha = 0.22f)
+    else -> accentColor.copy(alpha = 0.16f)
+  }
 
   val tabRow: @Composable (Boolean) -> Unit = { active ->
       Row(
@@ -1133,19 +1160,18 @@ internal fun ExpressivePillNavigationBar(
         visibleTabs.forEachIndexed { index, tab ->
           key(tab) {
             val label = labels[index]
-            val baseColor = when (tab) {
-              MainScreen.MainTab.HOME -> primaryColor
-              MainScreen.MainTab.NETWORK -> secondaryColor
-              MainScreen.MainTab.MUSIC -> tertiaryColor
-              MainScreen.MainTab.PROFILE -> primaryColor
-            }
+            val baseColor = if (isFullDockedClean) MaterialTheme.colorScheme.primary else mainTabGlowColor(tab)
             val contentColor = if (active) {
-              baseColor
+              if (isTabGlowStyle) {
+                androidx.compose.ui.graphics.lerp(baseColor, Color.White, if (isDarkTheme) 0.42f else 0.10f)
+              } else {
+                baseColor
+              }
             } else {
               if (isDarkTheme) {
-                androidx.compose.ui.graphics.lerp(Color.White.copy(alpha = 0.55f), baseColor, 0.40f)
+                androidx.compose.ui.graphics.lerp(Color.White.copy(alpha = 0.55f), baseColor, 0.38f)
               } else {
-                androidx.compose.ui.graphics.lerp(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.70f), baseColor, 0.45f)
+                androidx.compose.ui.graphics.lerp(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.70f), baseColor, 0.42f)
               }
             }
 
@@ -1166,8 +1192,9 @@ internal fun ExpressivePillNavigationBar(
                 verticalArrangement = Arrangement.Center,
                 modifier = Modifier.fillMaxHeight(),
               ) {
+                val isTabSelected = index == selectedIndex
                 MainTabIcon(tab, contentColor, null, iconSize)
-                if (effectiveLabelFraction > 0f) {
+                if (effectiveLabelFraction > 0f && isTabSelected) {
                   Spacer(Modifier.height(2.dp * effectiveLabelFraction))
                   Box(
                     modifier = Modifier
@@ -1179,7 +1206,7 @@ internal fun ExpressivePillNavigationBar(
                   ) {
                     Text(
                       text = label,
-                      style = if (active) activeLabelStyle else labelStyle,
+                      style = if (isTabSelected) activeLabelStyle else labelStyle,
                       color = contentColor,
                       maxLines = 1,
                       softWrap = false,
@@ -1196,11 +1223,173 @@ internal fun ExpressivePillNavigationBar(
       }
   }
 
-  val baseModifier =
-    modifier
-      .widthIn(max = NavigationBarState.navigationPillMaxWidth)
+  val trackHeight = 48.dp + labelHeight * effectiveLabelFraction
+  val fullDockedSurface =
+    if (MaterialTheme.colorScheme.background == Color.Black) {
+      Color.Black.copy(alpha = 0.92f)
+    } else {
+      MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f)
+    }
+  val barBackdrop: @Composable (Modifier) -> Unit = { backdropModifier ->
+    if (liquidGlassEnabled && kyantBackdrop != null) {
+      Box(
+        modifier =
+          backdropModifier
+            .drawBackdrop(
+              backdrop = kyantBackdrop,
+              shape = { navigationShape },
+              effects = {
+                liquidGlassEffects(
+                  glassSettings, 8.dp.toPx(), 24.dp.toPx(), 24.dp.toPx(),
+                  vibrant = true,
+                  refractionEnabled = !reducedMotion,
+                )
+              },
+              highlight = {
+                glassSettings.highlight(
+                  Highlight.Ambient.copy(alpha = if (isFullDocked) 0f else 0.58f * glowStrength * (1f - dockProgress)),
+                )
+              },
+              shadow = {
+                Shadow(
+                  radius = if (isFullDocked) 0.dp else 8.dp,
+                  color = Color.Black.copy(alpha = if (isFullDocked) 0f else 0.14f * glowStrength * (1f - dockProgress)),
+                )
+              },
+              onDrawSurface = {
+                drawShapeTint(
+                  navigationShape,
+                  glassSettings.surfaceColor((if (isFullDocked) fullDockedSurface else surfaceColor.copy(alpha = 0.34f))),
+                )
+              },
+            ).then(
+              if (isFullDocked) Modifier
+              else Modifier.navigationGlassRim(glowStrength * glassSettings.highlightStrength.coerceAtMost(1f), navigationShape, dockProgress),
+            )
+            .drawWithContent {
+              drawContent()
+              if (isFullDocked) {
+                drawNavigationDockedHeaderTopAccent(
+                  motion.frame,
+                  visibleTabs.size,
+                  activeTabGlowColor,
+                  isDarkTheme,
+                  drawAccentBar = isTabGlowStyle,
+                )
+              } else {
+                drawNavigationJellyGlow(motion.frame, accentColor.copy(alpha = glowStrength))
+              }
+            },
+      )
+    } else if (isFullDocked) {
+      Box(
+        modifier = backdropModifier
+          .clip(navigationShape)
+          .background(fullDockedSurface, navigationShape)
+          .drawWithContent {
+            drawContent()
+            drawNavigationDockedHeaderTopAccent(
+              motion.frame,
+              visibleTabs.size,
+              activeTabGlowColor,
+              isDarkTheme,
+              drawAccentBar = isTabGlowStyle,
+            )
+          },
+      )
+    } else {
+      Box(
+        modifier = backdropModifier
+          .clip(navigationShape)
+          .drawWithContent {
+            drawContent()
+            drawNavigationJellyGlow(motion.frame, accentColor.copy(alpha = glowStrength))
+          },
+      ) {
+        NavigationGlassSurface(hazeBackdrop, surfaceColor, glowStrength, Modifier.matchParentSize(), navigationShape, dockProgress)
+      }
+    }
+  }
+
+  val dragTouchModifier = if (reducedMotion) {
+    Modifier
+  } else {
+    Modifier.pointerInput(motion, density, isRtl, navigationHaptics) {
+      awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        motion.begin(down.position.x / density.density, down.position.y / density.density)
+        var claimed = false
+        var finished = false
+        try {
+          while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            if (!motion.dragging) { finished = true; break }
+            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+            if (event.changes.count { it.pressed } > 1) break
+            val delta = change.position - down.position
+            if (maxOf(kotlin.math.abs(delta.x), kotlin.math.abs(delta.y)) > viewConfiguration.touchSlop) claimed = true
+            if (claimed) change.consume()
+            awaitPointerEvent(PointerEventPass.Main)
+            if (!motion.dragging) { finished = true; break }
+            if (change.isConsumed && !claimed) break
+            motion.drag(delta.x / density.density, delta.y / density.density)
+            if (!change.pressed) {
+              val target = motion.finish()
+              finished = true
+              if (claimed) {
+                val targetTab = visibleTabs[if (isRtl) visibleTabs.lastIndex - target else target]
+                if (targetTab != currentSelectedTab) navigationHaptics.selection(true)
+                currentOnTabSelected(targetTab)
+              }
+              change.consume()
+              break
+            }
+          }
+        } finally {
+          if (!finished) {
+            val restoreIndex = visualIndex(visibleTabs.indexOf(currentSelectedTab).coerceAtLeast(0))
+            if (reducedMotion) motion.snapTo(restoreIndex) else motion.select(restoreIndex)
+          }
+        }
+      }
+    }
+  }
+
+  val containerModifier =
+    if (isFullDocked) {
+      modifier
+        .fillMaxWidth()
+        .then(
+          if (isTabGlowStyle) {
+            Modifier.drawWithContent {
+              drawNavigationOuterTabBloom(motion.frame, visibleTabs.size, activeTabGlowColor, intensity = 0.72f)
+              drawContent()
+            }
+          } else {
+            Modifier
+          },
+        )
+    } else {
+      modifier
+        .widthIn(max = NavigationBarState.navigationPillMaxWidth)
+        .fillMaxWidth()
+        .height(trackHeight)
+        .then(
+          if (isTabGlowStyle) {
+            Modifier.drawWithContent {
+              drawNavigationOuterTabBloom(motion.frame, visibleTabs.size, activeTabGlowColor, intensity = 1f)
+              drawContent()
+            }
+          } else {
+            Modifier
+          },
+        )
+    }
+
+  val trackModifier =
+    Modifier
       .fillMaxWidth()
-      .height(48.dp + labelHeight * effectiveLabelFraction)
+      .height(trackHeight)
       .onSizeChanged { motion.resize(it.width / density.density, it.height / density.density) }
       .onGloballyPositioned { coordinates ->
         // When not hosted inside outer Row with search button, measure pill for mini-player clearance.
@@ -1210,104 +1399,41 @@ internal fun ExpressivePillNavigationBar(
           NavigationBarState.navbarLeftOffset = with(density) { coordinates.positionInRoot().x.toDp() }
         }
       }
-      .then(
-        if (reducedMotion) Modifier else Modifier.pointerInput(motion, density, isRtl, navigationHaptics) {
-          awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            motion.begin(down.position.x / density.density, down.position.y / density.density)
-            var claimed = false
-            var finished = false
-            try {
-              while (true) {
-                val event = awaitPointerEvent(PointerEventPass.Initial)
-                if (!motion.dragging) { finished = true; break }
-                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                if (event.changes.count { it.pressed } > 1) break
-                val delta = change.position - down.position
-                if (maxOf(kotlin.math.abs(delta.x), kotlin.math.abs(delta.y)) > viewConfiguration.touchSlop) claimed = true
-                if (claimed) change.consume()
-                awaitPointerEvent(PointerEventPass.Main)
-                if (!motion.dragging) { finished = true; break }
-                if (change.isConsumed && !claimed) break
-                motion.drag(delta.x / density.density, delta.y / density.density)
-                if (!change.pressed) {
-                  val target = motion.finish()
-                  finished = true
-                  val targetTab = visibleTabs[if (isRtl) visibleTabs.lastIndex - target else target]
-                  if (targetTab != currentSelectedTab) navigationHaptics.selection(true)
-                  currentOnTabSelected(targetTab)
-                  change.consume()
-                  break
-                }
-              }
-            } finally {
-              if (!finished) {
-                val restoreIndex = visualIndex(visibleTabs.indexOf(currentSelectedTab).coerceAtLeast(0))
-                if (reducedMotion) motion.snapTo(restoreIndex) else motion.select(restoreIndex)
-              }
-            }
-          }
-        },
-      )
+      .then(dragTouchModifier)
 
-  Box(baseModifier) {
+  Box(containerModifier) {
+    if (isFullDocked) {
+      barBackdrop(Modifier.matchParentSize())
+    }
     Box(
-      Modifier.matchParentSize().graphicsLayer {
-        scaleX = motion.frame.trackScale
-        scaleY = motion.frame.trackScale
-      }.graphicsLayer {
-        val frame = motion.frame
-        transformOrigin = TransformOrigin(if (size.width > 0) frame.originX * density.density / size.width else 0.5f, 0.5f)
-        scaleX = frame.trackScaleX
-        translationY = frame.trackOffsetY * density.density
-      }.graphicsLayer {
-        translationX = motion.frame.panelOffset * density.density
-      },
+      modifier =
+        if (isFullDocked) {
+          Modifier
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .then(trackModifier)
+        } else {
+          Modifier
+            .matchParentSize()
+            .then(trackModifier)
+            .graphicsLayer {
+              scaleX = motion.frame.trackScale
+              scaleY = motion.frame.trackScale
+            }
+            .graphicsLayer {
+              val frame = motion.frame
+              transformOrigin = TransformOrigin(if (size.width > 0) frame.originX * density.density / size.width else 0.5f, 0.5f)
+              scaleX = frame.trackScaleX
+              translationY = frame.trackOffsetY * density.density
+            }
+            .graphicsLayer {
+              translationX = motion.frame.panelOffset * density.density
+            }
+        },
     ) {
-      if (liquidGlassEnabled && kyantBackdrop != null) {
-        Box(
-          modifier =
-            Modifier
-              .matchParentSize()
-              .drawBackdrop(
-                backdrop = kyantBackdrop,
-                shape = { navigationShape },
-                effects = {
-                  liquidGlassEffects(
-                    glassSettings, 8.dp.toPx(), 24.dp.toPx(), 24.dp.toPx(),
-                    vibrant = true,
-                    refractionEnabled = !reducedMotion,
-                  )
-                },
-                highlight = {
-                  glassSettings.highlight(Highlight.Ambient.copy(alpha = 0.58f * glowStrength * (1f - dockProgress)))
-                },
-                shadow = {
-                  Shadow(
-                    radius = 8.dp,
-                    color = Color.Black.copy(alpha = 0.14f * glowStrength * (1f - dockProgress)),
-                  )
-                },
-                onDrawSurface = {
-                  drawShapeTint(navigationShape, glassSettings.surfaceColor(surfaceColor.copy(alpha = 0.34f)))
-                },
-              ).navigationGlassRim(glowStrength * glassSettings.highlightStrength.coerceAtMost(1f), navigationShape, dockProgress)
-              .drawWithContent {
-                drawContent()
-                drawNavigationJellyGlow(motion.frame, accentColor.copy(alpha = glowStrength))
-              },
-        )
-      } else {
-        Box(
-          modifier = Modifier.matchParentSize()
-            .clip(navigationShape)
-            .drawWithContent {
-              drawContent()
-              drawNavigationJellyGlow(motion.frame, accentColor.copy(alpha = glowStrength))
-            },
-        ) {
-          NavigationGlassSurface(hazeBackdrop, surfaceColor, glowStrength, Modifier.matchParentSize(), navigationShape, dockProgress)
-        }
+      if (!isFullDocked) {
+        barBackdrop(Modifier.matchParentSize())
       }
       Box(Modifier.matchParentSize().drawWithContent {
         clipPath(navigationJellyPath(motion.frame, visibleTabs.size), ClipOp.Difference) {
@@ -1318,28 +1444,47 @@ internal fun ExpressivePillNavigationBar(
         val pillPath = navigationJellyPath(motion.frame, visibleTabs.size)
         // Outer pill frosted highlight
         drawPath(pillPath, selectedSurface)
-        // Specular inner glass border on active floating pill
-        val pillOutlineStroke = 1.dp.toPx()
-        val pillBorderBrush = Brush.verticalGradient(
-          if (isDarkTheme) {
-            listOf(
-              Color.White.copy(alpha = 0.50f),
-              Color.White.copy(alpha = 0.12f),
-              Color.White.copy(alpha = 0.35f),
+        if (isTabGlowStyle) {
+          clipPath(pillPath) {
+            drawNavigationInnerTabGlow(
+              motion.frame,
+              visibleTabs.size,
+              activeTabGlowColor,
+              isDarkTheme,
+              intensity = if (isFullDocked) 0.90f else 1f,
             )
-          } else {
-            listOf(
-              accentColor.copy(alpha = 0.45f),
-              Color.White.copy(alpha = 0.35f),
-              accentColor.copy(alpha = 0.25f),
-            )
-          },
-        )
-        drawPath(pillPath, brush = pillBorderBrush, style = Stroke(width = pillOutlineStroke))
-        // Liquid bubble highlight with convex upper-left reflection and soft inset shade
-        drawLiquidBubbleHighlight(pillPath, isDarkTheme, accentColor, intensity = 1f)
+          }
+        }
+        if (!isFullDockedClean) {
+          // Specular inner glass border on active floating pill
+          val pillOutlineStroke = if (isTabGlowStyle) 1.2.dp.toPx() else 1.dp.toPx()
+          val pillBorderBrush = Brush.verticalGradient(
+            when {
+              isTabGlowStyle -> listOf(
+                activeTabGlowColor.copy(alpha = 0.92f),
+                Color.White.copy(alpha = 0.42f),
+                activeTabGlowColor.copy(alpha = 0.62f),
+              )
+              isDarkTheme -> listOf(
+                Color.White.copy(alpha = 0.50f),
+                Color.White.copy(alpha = 0.12f),
+                Color.White.copy(alpha = 0.35f),
+              )
+              else -> listOf(
+                accentColor.copy(alpha = 0.45f),
+                Color.White.copy(alpha = 0.35f),
+                accentColor.copy(alpha = 0.25f),
+              )
+            },
+          )
+          drawPath(pillPath, brush = pillBorderBrush, style = Stroke(width = pillOutlineStroke))
+          // Liquid bubble highlight with convex upper-left reflection and soft inset shade
+          drawLiquidBubbleHighlight(pillPath, isDarkTheme, accentColor, intensity = 1f)
+        }
         clipPath(pillPath) {
-          drawNavigationJellyGlow(motion.frame, accentColor.copy(alpha = glowStrength))
+          if (!isFullDockedClean) {
+            drawNavigationJellyGlow(motion.frame, accentColor.copy(alpha = glowStrength))
+          }
           this@drawWithContent.drawContent()
         }
       }) { tabRow(true) }
@@ -1372,6 +1517,8 @@ internal fun ExpressivePillNavigationBar(
 internal fun mainNavigationLabel(tab: MainScreen.MainTab): String =
   stringResource(when (tab) {
     MainScreen.MainTab.HOME -> R.string.ui_home
+    MainScreen.MainTab.MOVIES -> R.string.ui_movies
+    MainScreen.MainTab.VIDEOS -> R.string.ui_videos
     MainScreen.MainTab.NETWORK -> R.string.ui_network
     MainScreen.MainTab.MUSIC -> R.string.ui_music
     MainScreen.MainTab.PROFILE -> R.string.ui_profile
@@ -1394,6 +1541,8 @@ internal fun MainTabIcon(
   }
   val icon = when (tab) {
     MainScreen.MainTab.HOME -> Icons.RoundedFilled.Home
+    MainScreen.MainTab.MOVIES -> Icons.RoundedFilled.Movie
+    MainScreen.MainTab.VIDEOS -> Icons.RoundedFilled.VideoLibrary
     MainScreen.MainTab.NETWORK -> Icons.RoundedFilled.CloudDownload
     MainScreen.MainTab.MUSIC -> Icons.RoundedFilled.Audiotrack
     MainScreen.MainTab.PROFILE -> Icons.RoundedFilled.AccountCircle
@@ -1421,10 +1570,14 @@ internal fun mainNavigationTabs(
   showProfile: Boolean,
   showNetwork: Boolean = true,
   order: List<String> = emptyList(),
+  enabledTabs: Set<String> = setOf("HOME", "MOVIES", "VIDEOS", "MUSIC", "NETWORK"),
 ): List<MainScreen.MainTab> {
   val available = buildList {
     add(MainScreen.MainTab.HOME)
-    add(MainScreen.MainTab.NETWORK)
+    if ("MOVIES" in enabledTabs) add(MainScreen.MainTab.MOVIES)
+    if ("VIDEOS" in enabledTabs) add(MainScreen.MainTab.VIDEOS)
+    if ("MUSIC" in enabledTabs) add(MainScreen.MainTab.MUSIC)
+    if (showNetwork && "NETWORK" in enabledTabs) add(MainScreen.MainTab.NETWORK)
     if (showProfile) add(MainScreen.MainTab.PROFILE)
   }
   val byName = available.associateBy { it.name }

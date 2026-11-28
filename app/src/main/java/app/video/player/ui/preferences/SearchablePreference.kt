@@ -1379,6 +1379,14 @@ object SearchablePreferences {
         SearchEntrySpec(R.string.pref_library_sub_tabs_order_title, listOf("dual", "horizon", "library", "tabs", "order", "reorder", "drag", "all media", "video", "music")),
         SearchEntrySpec(R.string.pref_library_show_music_tab_title, listOf("library", "music", "tab", "hide", "show")),
         // Show profile tab removed from search
+        SearchEntrySpec(
+          R.string.pref_settings_style_title,
+          listOf("settings", "style", "layout", "aurora", "android 17", "matte", "expressive", "pill", "theme"),
+        ),
+        SearchEntrySpec(
+          R.string.pref_nav_bar_style_title,
+          listOf("navigation bar", "style", "floating", "full", "liquid glass", "glow", "navbar", "docked"),
+        ),
         SearchEntrySpec(R.string.navbar_glow_title, listOf("glass", "glow", "navbar", "rim", "highlight", "liquid glass")),
         SearchEntrySpec(
           R.string.pref_hide_navigation_bar_labels_title,

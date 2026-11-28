@@ -20,10 +20,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
@@ -73,9 +76,18 @@ import app.video.player.preferences.BrowserPreferences
 import app.video.player.preferences.MediaLayoutMode
 import app.video.player.preferences.preference.collectAsState
 import app.video.player.presentation.components.RemoteImage
+import app.video.player.ui.browser.LocalNavigationBarHeight
+import app.video.player.ui.browser.NavigationBarState
 import app.video.player.ui.browser.cards.SelectionIndicator
 import app.video.player.ui.browser.cards.animatedSelectionColor
+import app.video.player.ui.browser.components.mediaItemMotion
 import app.video.player.ui.browser.selection.SelectionManager
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import app.video.player.ui.theme.AppMotion
 import app.video.player.ui.browser.states.EmptyState
 import app.video.player.ui.browser.videolist.VideoWithPlaybackInfo
 import app.video.player.ui.icons.Icon
@@ -119,62 +131,47 @@ fun MoviesTabContent(
     }
   }
 
-  val filteredMovies = remember(movieCandidates, selectedFilterIndex) {
+  val groupedMovies = remember(movieCandidates, openMovieDetailsOnTap) {
+    if (openMovieDetailsOnTap) {
+      MovieClassifier.groupSeriesForDisplay(
+        items = movieCandidates,
+        videoSelector = { it.video },
+        mergeGroup = { rep, eps ->
+          val allWatched = eps.isNotEmpty() && eps.all { it.isWatched }
+          val anyStarted = eps.any { (it.progressPercentage ?: 0f) > 0f || it.isWatched }
+          val combinedProgress = if (allWatched) {
+            1f
+          } else if (anyStarted) {
+            eps.count { it.isWatched }.toFloat() / eps.size.toFloat()
+          } else {
+            0f
+          }
+          rep.copy(
+            isWatched = allWatched,
+            progressPercentage = if (anyStarted) combinedProgress.coerceAtLeast(0.01f) else null,
+          )
+        },
+      )
+    } else {
+      movieCandidates
+    }
+  }
+
+  val filteredMovies = remember(groupedMovies, selectedFilterIndex) {
     when (selectedFilterIndex) {
-      1 -> movieCandidates.filter {
+      1 -> groupedMovies.filter {
         (it.progressPercentage == null || it.progressPercentage == 0f) && !it.isWatched
       }
-      2 -> movieCandidates.filter {
+      2 -> groupedMovies.filter {
         (it.progressPercentage ?: 0f) > 0f && !it.isWatched
       }
-      else -> movieCandidates
-    }.let { list ->
-      if (openMovieDetailsOnTap) MovieClassifier.groupSeriesForDisplay(list) { it.video } else list
+      else -> groupedMovies
     }
   }
 
   Column(
     modifier = modifier.fillMaxSize(),
   ) {
-    // Filter Chips Row: [ All ] [ Unwatched ] [ Started ]
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = 16.dp, vertical = 4.dp),
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      FilterChip(
-        selected = selectedFilterIndex == 0,
-        onClick = { selectedFilterIndex = 0 },
-        label = { Text(stringResource(R.string.ui_filter_all)) },
-        colors = FilterChipDefaults.filterChipColors(
-          selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-          selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        ),
-      )
-
-      FilterChip(
-        selected = selectedFilterIndex == 1,
-        onClick = { selectedFilterIndex = 1 },
-        label = { Text(stringResource(R.string.ui_filter_unwatched)) },
-        colors = FilterChipDefaults.filterChipColors(
-          selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-          selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        ),
-      )
-
-      FilterChip(
-        selected = selectedFilterIndex == 2,
-        onClick = { selectedFilterIndex = 2 },
-        label = { Text(stringResource(R.string.ui_filter_started)) },
-        colors = FilterChipDefaults.filterChipColors(
-          selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-          selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        ),
-      )
-    }
-
     // Subtitle: "X titles"
     Text(
       text = "${filteredMovies.size} titles",
@@ -187,96 +184,129 @@ fun MoviesTabContent(
     )
 
     val refreshState = isRefreshing ?: remember { mutableStateOf(false) }
+    val reduceMotion = AppMotion.shouldReduceMotion()
+    val navBarClearance = maxOf(
+      LocalNavigationBarHeight.current,
+      NavigationBarState.bottomOverlayClearance,
+    )
+    val systemBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val bottomContentPadding = navBarClearance + systemBottomInset + 16.dp
     PullRefreshBox(
       isRefreshing = refreshState,
       onRefresh = { onRefresh?.invoke() },
       modifier = Modifier.fillMaxSize(),
     ) {
-      // Movie Posters Grid / List or Empty State
-      if (filteredMovies.isEmpty()) {
-      val (emptyTitleRes, emptyMessageRes) = when (selectedFilterIndex) {
-        1 -> R.string.movies_unwatched_empty_title to R.string.movies_unwatched_empty_message
-        2 -> R.string.movies_started_empty_title to R.string.movies_started_empty_message
-        else -> R.string.movies_empty_title to R.string.movies_empty_message
-      }
-      Box(
+      AnimatedContent(
+        targetState = Triple(filteredMovies.isEmpty(), layoutMode, selectedFilterIndex),
+        transitionSpec = {
+          if (reduceMotion) {
+            androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
+          } else {
+            fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+          }
+        },
+        label = "movies_tab_mode",
         modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center,
-      ) {
-        EmptyState(
-          icon = Icons.RoundedFilled.Movie,
-          title = stringResource(emptyTitleRes),
-          message = stringResource(emptyMessageRes),
-        )
-      }
-    } else if (layoutMode == MediaLayoutMode.LIST) {
-      LazyColumn(
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.fillMaxSize(),
-      ) {
-        items(
-          items = filteredMovies,
-          key = { it.video.path },
-        ) { item ->
-          val isSelected = selectionManager?.isSelected(item.video) == true
-          MovieListItemCard(
-            item = item,
-            movieMetadataRepo = movieMetadataRepo,
-            isSelected = isSelected,
-            onClick = {
-              if (selectionManager?.isInSelectionMode == true) {
-                selectionManager.toggleFromUser(item.video)
-              } else if (openMovieDetailsOnTap || onPlayMedia == null) {
-                onOpenMovieDetails(item.video)
-              } else {
-                onPlayMedia(item.video)
-              }
-            },
-            onPlayClick = {
-              if (selectionManager?.isInSelectionMode == true) {
-                selectionManager.toggleFromUser(item.video)
-              } else if (onPlayMedia != null) {
-                onPlayMedia(item.video)
-              } else {
-                onOpenMovieDetails(item.video)
-              }
-            },
-            onLongClick = { selectionManager?.handleLongClick(item.video) },
-          )
+      ) { (isEmpty, mode, filterIdx) ->
+        if (isEmpty) {
+          val (emptyTitleRes, emptyMessageRes) = when (filterIdx) {
+            1 -> R.string.movies_unwatched_empty_title to R.string.movies_unwatched_empty_message
+            2 -> R.string.movies_started_empty_title to R.string.movies_started_empty_message
+            else -> R.string.movies_empty_title to R.string.movies_empty_message
+          }
+          Box(
+            modifier = Modifier
+              .fillMaxSize()
+              .padding(bottom = bottomContentPadding),
+            contentAlignment = Alignment.Center,
+          ) {
+            EmptyState(
+              icon = Icons.RoundedFilled.Movie,
+              title = stringResource(emptyTitleRes),
+              message = stringResource(emptyMessageRes),
+            )
+          }
+        } else if (mode == MediaLayoutMode.LIST) {
+          LazyColumn(
+            contentPadding = PaddingValues(
+              start = 12.dp,
+              end = 12.dp,
+              top = 8.dp,
+              bottom = bottomContentPadding,
+            ),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxSize(),
+          ) {
+            items(
+              items = filteredMovies,
+              key = { it.video.path },
+            ) { item ->
+              val isSelected = selectionManager?.isSelected(item.video) == true
+              MovieListItemCard(
+                item = item,
+                movieMetadataRepo = movieMetadataRepo,
+                isSelected = isSelected,
+                onClick = {
+                  if (selectionManager?.isInSelectionMode == true) {
+                    selectionManager.toggleFromUser(item.video)
+                  } else if (openMovieDetailsOnTap || onPlayMedia == null) {
+                    onOpenMovieDetails(item.video)
+                  } else {
+                    onPlayMedia(item.video)
+                  }
+                },
+                onPlayClick = {
+                  if (selectionManager?.isInSelectionMode == true) {
+                    selectionManager.toggleFromUser(item.video)
+                  } else if (onPlayMedia != null) {
+                    onPlayMedia(item.video)
+                  } else {
+                    onOpenMovieDetails(item.video)
+                  }
+                },
+                onLongClick = { selectionManager?.handleLongClick(item.video) },
+                modifier = mediaItemMotion(),
+              )
+            }
+          }
+        } else {
+          LazyVerticalGrid(
+            columns = GridCells.Adaptive(minSize = moviePosterSize.dp),
+            contentPadding = PaddingValues(
+              start = 14.dp,
+              end = 14.dp,
+              top = 8.dp,
+              bottom = bottomContentPadding,
+            ),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.fillMaxSize(),
+          ) {
+            items(
+              items = filteredMovies,
+              key = { it.video.path },
+            ) { item ->
+              val isSelected = selectionManager?.isSelected(item.video) == true
+              MoviePosterCard(
+                item = item,
+                movieMetadataRepo = movieMetadataRepo,
+                isSelected = isSelected,
+                onClick = {
+                  if (selectionManager?.isInSelectionMode == true) {
+                    selectionManager.toggleFromUser(item.video)
+                  } else if (openMovieDetailsOnTap || onPlayMedia == null) {
+                    onOpenMovieDetails(item.video)
+                  } else {
+                    onPlayMedia(item.video)
+                  }
+                },
+                onLongClick = { selectionManager?.handleLongClick(item.video) },
+                modifier = mediaItemMotion(),
+              )
+            }
+          }
         }
       }
-    } else {
-      LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = moviePosterSize.dp),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = Modifier.fillMaxSize(),
-      ) {
-        items(
-          items = filteredMovies,
-          key = { it.video.path },
-        ) { item ->
-          val isSelected = selectionManager?.isSelected(item.video) == true
-          MoviePosterCard(
-            item = item,
-            movieMetadataRepo = movieMetadataRepo,
-            isSelected = isSelected,
-            onClick = {
-              if (selectionManager?.isInSelectionMode == true) {
-                selectionManager.toggleFromUser(item.video)
-              } else if (openMovieDetailsOnTap || onPlayMedia == null) {
-                onOpenMovieDetails(item.video)
-              } else {
-                onPlayMedia(item.video)
-              }
-            },
-            onLongClick = { selectionManager?.handleLongClick(item.video) },
-          )
-        }
-      }
-    }
     }
   }
 }
@@ -465,28 +495,6 @@ private fun MoviePosterCard(
           }
         }
 
-        val rawProgress = item.progressPercentage
-        val watchedFraction = when {
-          rawProgress != null && rawProgress > 1f -> (rawProgress / 100f).coerceIn(0f, 1f)
-          rawProgress != null -> rawProgress.coerceIn(0f, 1f)
-          else -> 0f
-        }
-        if (watchedFraction > 0.01f) {
-          Box(
-            modifier = Modifier
-              .align(Alignment.BottomCenter)
-              .fillMaxWidth()
-              .height(4.dp)
-              .background(Color.Black.copy(alpha = 0.55f)),
-          ) {
-            Box(
-              modifier = Modifier
-                .fillMaxWidth(watchedFraction)
-                .height(4.dp)
-                .background(MaterialTheme.colorScheme.primary),
-            )
-          }
-        }
       }
 
       // Title below poster

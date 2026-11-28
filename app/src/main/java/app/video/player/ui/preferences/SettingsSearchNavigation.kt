@@ -67,11 +67,13 @@ private val settingsSearchListAnchors: Map<Screen, List<SettingsSearchListAnchor
     AppearancePreferencesScreen to
       listOf(
         SettingsSearchListAnchor(titleRes = R.string.pref_appearance_title, itemIndex = 0),
+        SettingsSearchListAnchor(titleRes = R.string.pref_settings_style_title, itemIndex = 1),
         SettingsSearchListAnchor(titleRes = R.string.pref_appearance_amoled_mode_title, itemIndex = 1),
         SettingsSearchListAnchor(titleRes = R.string.pref_app_icon_title, itemIndex = 1),
         SettingsSearchListAnchor(titleRes = R.string.pref_appearance_system_font_title, itemIndex = 1),
         SettingsSearchListAnchor(titleRes = R.string.pref_appearance_font_size_title, itemIndex = 1),
         SettingsSearchListAnchor(titleRes = R.string.pref_anim_speed_title, itemIndex = 1),
+        SettingsSearchListAnchor(titleRes = R.string.pref_nav_bar_style_title, itemIndex = 9),
         SettingsSearchListAnchor(titleRes = R.string.navbar_glow_title, itemIndex = 9),
         SettingsSearchListAnchor(titleRes = R.string.progressive_navigation_blur_title, itemIndex = 9),
         SettingsSearchListAnchor(titleRes = R.string.pref_appearance_unlimited_name_lines_title, itemIndex = 3),

@@ -17,6 +17,7 @@ import app.video.player.ui.utils.NavigationBackHandler as BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -185,7 +186,12 @@ enum class MediaLibraryTabItem {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalPermissionsApi::class)
 @Composable
-fun MediaLibraryContent(forceAudio: Boolean = false) {
+fun MediaLibraryContent(
+  forceAudio: Boolean = false,
+  forcedTab: MediaLibraryTabItem? = null,
+) {
+  val effectiveForcedTab = forcedTab ?: if (forceAudio) MediaLibraryTabItem.Audio else null
+  val isLockedTab = effectiveForcedTab != null
   val context = LocalContext.current
   val coroutineScope = rememberCoroutineScope()
   val backstack = LocalBackStack.current
@@ -239,7 +245,7 @@ fun MediaLibraryContent(forceAudio: Boolean = false) {
   // Permissions
   val permissionState =
     PermissionUtils.handleStoragePermission(
-      audioOnly = forceAudio,
+      audioOnly = effectiveForcedTab == MediaLibraryTabItem.Audio,
       onPermissionGranted = { viewModel.refresh() },
     )
 
@@ -284,7 +290,8 @@ fun MediaLibraryContent(forceAudio: Boolean = false) {
     cinematicShowHeroSpotlight || dualHorizonShowVideoRail || dualHorizonShowAudioPulsing || dualHorizonShowMusicRail
   val savedMediaType by browserPreferences.mediaLibraryType.collectAsState()
   val savedActiveTab by browserPreferences.mediaLibraryActiveTab.collectAsState()
-  val mediaType = if (forceAudio) MediaLibraryType.Audio else if (includeAudioBrowser || browserPreferences.folderViewMode.get() == app.video.player.preferences.FolderViewMode.DualHorizon) savedMediaType else MediaLibraryType.Video
+  val mediaType = effectiveForcedTab?.toLibraryType()
+    ?: if (includeAudioBrowser || browserPreferences.folderViewMode.get() == app.video.player.preferences.FolderViewMode.DualHorizon) savedMediaType else MediaLibraryType.Video
   val musicCoverArtSize by browserPreferences.musicCoverArtSize.collectAsState()
   val enabledMusicTabs by audioPreferences.enabledMusicTabs.collectAsState()
   val musicTabOrder by audioPreferences.musicTabOrder.collectAsState()
@@ -345,9 +352,9 @@ fun MediaLibraryContent(forceAudio: Boolean = false) {
     }
   }
   val mediaLibrarySubTabsOrder by browserPreferences.mediaLibrarySubTabsOrder.collectAsState()
-  val mediaLibraryTabs = remember(forceAudio, libraryShowMusicTab, libraryShowMoviesTab, isAnyDualHorizonSectionEnabled, mediaLibrarySubTabsOrder) {
-    if (forceAudio) {
-      listOf(MediaLibraryTabItem.Audio)
+  val mediaLibraryTabs = remember(effectiveForcedTab, libraryShowMusicTab, libraryShowMoviesTab, isAnyDualHorizonSectionEnabled, mediaLibrarySubTabsOrder) {
+    if (effectiveForcedTab != null) {
+      listOf(effectiveForcedTab)
     } else {
       val defaults = listOf("ALL", "MOVIES", "VIDEO", "AUDIO")
       val orderedIds = (mediaLibrarySubTabsOrder.filter { it in defaults } + defaults).distinct()
@@ -419,11 +426,8 @@ fun MediaLibraryContent(forceAudio: Boolean = false) {
       }
   }
 
-  val currentTab: MediaLibraryTabItem = if (forceAudio) {
-    MediaLibraryTabItem.Audio
-  } else {
-    mediaLibraryTabs.getOrNull(pagerState.currentPage) ?: MediaLibraryTabItem.fromLibraryType(savedMediaType)
-  }
+  val currentTab: MediaLibraryTabItem = effectiveForcedTab
+    ?: (mediaLibraryTabs.getOrNull(pagerState.currentPage) ?: MediaLibraryTabItem.fromLibraryType(savedMediaType))
 
   DisposableEffect(currentTab, dualHorizonShowAudioPulsing) {
     // When Audio Pulsing is enabled in Dual Horizon, suppress the mini-player
@@ -431,7 +435,7 @@ fun MediaLibraryContent(forceAudio: Boolean = false) {
     // When Audio Pulsing is turned off, allow the mini-player to show in all media.
     val hasAudioPulsingSpotlight = dualHorizonShowAudioPulsing
 
-    NavigationBarState.isAllMediaTabActive = (currentTab == MediaLibraryTabItem.All && hasAudioPulsingSpotlight)
+    NavigationBarState.isAllMediaTabActive = false
     onDispose {
       NavigationBarState.isAllMediaTabActive = false
     }
@@ -507,7 +511,7 @@ fun MediaLibraryContent(forceAudio: Boolean = false) {
   }
 
   val isRefreshing = remember { mutableStateOf(false) }
-  val sortDialogOpen = rememberBrowserSortDialogOpen(useHomeState = !forceAudio)
+  val sortDialogOpen = rememberBrowserSortDialogOpen(useHomeState = !isLockedTab)
   val deleteDialogOpen = rememberSaveable { mutableStateOf(false) }
   val renameDialogOpen = rememberSaveable { mutableStateOf(false) }
   val addToPlaylistDialogOpen = rememberSaveable { mutableStateOf(false) }
@@ -813,10 +817,11 @@ fun MediaLibraryContent(forceAudio: Boolean = false) {
       } else {
         BrowserTopBar(
           title =
-            if (forceAudio) {
-              androidx.compose.ui.res.stringResource(app.video.player.R.string.ui_music)
-            } else {
-              androidx.compose.ui.res.stringResource(app.video.player.R.string.app_name)
+            when (effectiveForcedTab) {
+              MediaLibraryTabItem.Audio -> androidx.compose.ui.res.stringResource(app.video.player.R.string.ui_music)
+              MediaLibraryTabItem.Movies -> androidx.compose.ui.res.stringResource(app.video.player.R.string.ui_movies)
+              MediaLibraryTabItem.Video -> androidx.compose.ui.res.stringResource(app.video.player.R.string.ui_videos)
+              else -> androidx.compose.ui.res.stringResource(app.video.player.R.string.app_name)
             },
           isInSelectionMode = selectionManager.isInSelectionMode,
           selectedCount = selectionManager.selectedCount,
@@ -1018,7 +1023,7 @@ fun MediaLibraryContent(forceAudio: Boolean = false) {
                 .fillMaxSize()
                 .padding(padding),
           ) {
-          if (!forceAudio) {
+          if (!isLockedTab) {
             val tabRowScrollState = rememberScrollState()
             LaunchedEffect(pagerState.currentPage, mediaLibraryTabs.size) {
               if (tabRowScrollState.maxValue > 0 && mediaLibraryTabs.size > 1) {
@@ -1243,6 +1248,10 @@ fun MediaLibraryContent(forceAudio: Boolean = false) {
                   modifier = Modifier.fillMaxSize(),
                 )
               } else if (pageType == MediaLibraryTabItem.Video && !isSearching) {
+                val videoPagerState = rememberPagerState(initialPage = videoSubTab) { 2 }
+                LaunchedEffect(videoPagerState.currentPage) {
+                  videoSubTab = videoPagerState.currentPage
+                }
                 Column(modifier = Modifier.fillMaxSize()) {
                   Row(
                     modifier = Modifier
@@ -1252,8 +1261,11 @@ fun MediaLibraryContent(forceAudio: Boolean = false) {
                     verticalAlignment = Alignment.CenterVertically,
                   ) {
                     androidx.compose.material3.FilterChip(
-                      selected = videoSubTab == 0,
-                      onClick = { videoSubTab = 0 },
+                      selected = videoPagerState.currentPage == 0,
+                      onClick = {
+                        videoSubTab = 0
+                        coroutineScope.launch { videoPagerState.animateScrollToPage(0) }
+                      },
                       label = { Text("Folders") },
                       leadingIcon = {
                         app.video.player.ui.icons.Icon(
@@ -1268,8 +1280,11 @@ fun MediaLibraryContent(forceAudio: Boolean = false) {
                       ),
                     )
                     androidx.compose.material3.FilterChip(
-                      selected = videoSubTab == 1,
-                      onClick = { videoSubTab = 1 },
+                      selected = videoPagerState.currentPage == 1,
+                      onClick = {
+                        videoSubTab = 1
+                        coroutineScope.launch { videoPagerState.animateScrollToPage(1) }
+                      },
                       label = { Text("All Videos (${pageVideosWithInfo.size})") },
                       leadingIcon = {
                         app.video.player.ui.icons.Icon(
@@ -1284,8 +1299,11 @@ fun MediaLibraryContent(forceAudio: Boolean = false) {
                       ),
                     )
                   }
-                  Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    if (videoSubTab == 0) {
+                  androidx.compose.foundation.pager.HorizontalPager(
+                    state = videoPagerState,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                  ) { subPage ->
+                    if (subPage == 0) {
                       app.video.player.ui.browser.folderlist.FolderListScreen.MediaStoreFolderListContent(
                         audioOnly = false,
                         videoOnly = true,
@@ -1455,8 +1473,17 @@ fun MediaLibraryContent(forceAudio: Boolean = false) {
                       }
                     }
                   }
-                  Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    when (currentAudioSubTab) {
+                  androidx.compose.animation.AnimatedContent(
+                    targetState = currentAudioSubTab,
+                    transitionSpec = {
+                      (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180)) +
+                        androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(200)) { it / 16 }) togetherWith
+                        androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(140))
+                    },
+                    label = "audio_subtab_transition",
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                  ) { activeAudioTab ->
+                    when (activeAudioTab) {
                       "ALL_MUSIC" -> {
                         VideoListContent(
                           folderId = "media_library_audio",
@@ -1795,7 +1822,7 @@ fun MediaLibraryContent(forceAudio: Boolean = false) {
           onSortTypeChange = { browserPreferences.videoSortType.set(it) },
           onSortOrderChange = { browserPreferences.videoSortOrder.set(it) },
           isFolderView = false,
-          enableViewModeOptions = !forceAudio && !isAllMediaTab && !isMoviesTab && !isAudioTab,
+          enableViewModeOptions = !isLockedTab && !isAllMediaTab && !isMoviesTab && !isAudioTab,
           enableLayoutModeOptions = !isAllMediaTab,
           enableManualGridOptions = !isMoviesTab,
           enableFieldOptions = !isAllMediaTab && !isMoviesTab,

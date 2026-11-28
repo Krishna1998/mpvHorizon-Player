@@ -6,6 +6,8 @@ package app.video.player.ui.liquidglass
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CornerBasedShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -13,6 +15,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
 import app.video.player.ui.theme.AppMotion
@@ -34,6 +37,11 @@ fun Modifier.playerGlassSurface(
   enabled: Boolean = true,
 ): Modifier {
   if (!enabled) return this
+  val safeShape = if (shape === RectangleShape || shape !is CornerBasedShape && shape::class.java.simpleName != "RoundedRectangularShape") {
+    ZeroCornerGlassShape
+  } else {
+    shape
+  }
   val settings = rememberLiquidGlassSettings()
   val reducedMotion = AppMotion.shouldReduceMotion()
   val tint = remember(containerColor) {
@@ -49,7 +57,7 @@ fun Modifier.playerGlassSurface(
   // Compose scene. Keep HDR untouched and show it through the same translucent backing; do not
   // sample stale frames or fake a blur.
   if (backdrop == null) {
-    return background(tint, shape).then(
+    return background(tint, safeShape).then(
       if (settings.highlightWidth > 0f && settings.highlightStrength > 0f) {
         Modifier.border(
           1.dp * settings.highlightWidth,
@@ -59,7 +67,7 @@ fun Modifier.playerGlassSurface(
               Color.White.copy(alpha = (0.04f * settings.highlightStrength).coerceIn(0f, 1f)),
             ),
           ),
-          shape,
+          safeShape,
         )
       } else Modifier,
     )
@@ -75,7 +83,7 @@ fun Modifier.playerGlassSurface(
   }
   return drawBackdrop(
     backdrop = backdrop,
-    shape = { shape },
+    shape = { safeShape },
     effects = {
       liquidGlassEffects(
         settings,
@@ -89,9 +97,11 @@ fun Modifier.playerGlassSurface(
     highlight = { rememberedHighlight },
     shadow = { rememberedShadow },
     innerShadow = { rememberedInnerShadow },
-    onDrawSurface = { drawShapeTint(shape, tint) },
+    onDrawSurface = { drawShapeTint(safeShape, tint) },
   )
 }
+
+private val ZeroCornerGlassShape = RoundedCornerShape(0.dp)
 
 /** Universal glass surface modifier for app-wide components (dialogs, cards, sheets, bars). */
 @Composable

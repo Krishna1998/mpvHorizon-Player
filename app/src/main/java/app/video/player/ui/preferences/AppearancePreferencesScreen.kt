@@ -49,6 +49,8 @@ import app.video.player.R
 import app.video.player.domain.thumbnail.ThumbnailRepository
 import app.video.player.preferences.AppearancePreferences
 import app.video.player.preferences.AudioPulsingProgressStyle
+import app.video.player.preferences.BottomNavigationBarStyle
+import app.video.player.preferences.SettingsScreenStyle
 import app.video.player.preferences.DualHorizonHeaderStyle
 import app.video.player.preferences.HeroSpotlightSeekbarStyle
 import app.video.player.preferences.BrowserPreferences
@@ -292,6 +294,26 @@ object AppearancePreferencesScreen : Screen {
             // Leave previews off a painted panel; only the actual preference controls
             // belong to the per-item connected background group.
             Column(modifier = Modifier.fillMaxWidth()) {
+              val settingsScreenStyle by preferences.settingsScreenStyle.collectAsState()
+              PreferenceCard {
+                ExpressivePreferenceItem(standalone = true) {
+                  ListPreference(
+                    modifier = Modifier.settingsSearchTarget(R.string.pref_settings_style_title),
+                    value = settingsScreenStyle,
+                    onValueChange = preferences.settingsScreenStyle::set,
+                    values = SettingsScreenStyle.entries,
+                    valueToText = { AnnotatedString(stringResource(it.titleRes)) },
+                    title = { Text(stringResource(R.string.pref_settings_style_title)) },
+                    summary = {
+                      Text(
+                        text = stringResource(settingsScreenStyle.titleRes),
+                        color = MaterialTheme.colorScheme.outline,
+                      )
+                    },
+                  )
+                }
+              }
+
               Row(
                 modifier =
                   Modifier
@@ -1543,71 +1565,6 @@ object AppearancePreferencesScreen : Screen {
           }
 
           item {
-            val librarySubTabsOrder by browserPreferences.mediaLibrarySubTabsOrder.collectAsState()
-            val libraryShowMusicTab by browserPreferences.libraryShowMusicTab.collectAsState()
-            val dualHorizonShowVideo by browserPreferences.dualHorizonShowVideoRail.collectAsState()
-            val dualHorizonShowPulsing by browserPreferences.dualHorizonShowAudioPulsing.collectAsState()
-            val dualHorizonShowMusic by browserPreferences.dualHorizonShowMusicRail.collectAsState()
-            val cinematicShowHeroSpotlight by browserPreferences.cinematicShowHeroSpotlight.collectAsState()
-            val isAllMediaActive = cinematicShowHeroSpotlight || dualHorizonShowVideo || dualHorizonShowPulsing || dualHorizonShowMusic
-            val subTabDefaults = listOf("ALL", "VIDEO", "AUDIO")
-            val orderedSubTabs = (librarySubTabsOrder.filter { it in subTabDefaults } + subTabDefaults).distinct()
-            val subTabItems = orderedSubTabs.map { id ->
-              when (id) {
-                "ALL" -> ReorderableTabItem(
-                  id = id,
-                  title = stringResource(R.string.ui_all_media),
-                  summary = if (isAllMediaActive) stringResource(R.string.pref_dual_horizon_show_video_card_summary) else stringResource(R.string.pref_dual_horizon_all_media_hidden_summary),
-                  enabled = isAllMediaActive,
-                  required = isAllMediaActive,
-                  titleRes = R.string.ui_all_media,
-                )
-                "VIDEO" -> ReorderableTabItem(
-                  id = id,
-                  title = stringResource(R.string.ui_videos),
-                  summary = stringResource(R.string.pref_appearance_show_video_thumbnails_summary),
-                  enabled = true,
-                  required = true,
-                  titleRes = R.string.ui_videos,
-                )
-                else -> ReorderableTabItem(
-                  id = id,
-                  title = stringResource(R.string.ui_music),
-                  summary = stringResource(R.string.pref_library_show_music_tab_summary),
-                  enabled = libraryShowMusicTab,
-                  titleRes = R.string.ui_music,
-                )
-              }
-            }
-            ExpressivePreferenceGroup {
-              Text(
-                text = stringResource(R.string.pref_library_sub_tabs_order_title),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-              )
-              ReorderableTabPreferences(
-                tabs = subTabItems,
-                onEnabledChange = { id, enabled ->
-                  if (id == "ALL") {
-                    browserPreferences.dualHorizonShowVideoRail.set(enabled)
-                    browserPreferences.dualHorizonShowAudioPulsing.set(enabled)
-                    browserPreferences.dualHorizonShowMusicRail.set(enabled)
-                  } else if (id == "AUDIO") {
-                    browserPreferences.libraryShowMusicTab.set(enabled)
-                  }
-                },
-                onMove = { id, destination ->
-                  val next = orderedSubTabs.toMutableList()
-                  next.remove(id)
-                  next.add(destination.coerceIn(0, next.size), id)
-                  browserPreferences.mediaLibrarySubTabsOrder.set(next)
-                },
-              )
-            }
-          }
-
-          item {
             PreferenceSectionHeader(
               position = if (television) PreferenceSectionPosition.Last else PreferenceSectionPosition.Middle,
               title = stringResource(R.string.pref_appearance_category_navigation),
@@ -1616,22 +1573,32 @@ object AppearancePreferencesScreen : Screen {
 
           item {
             val savedOrder by preferences.bottomNavigationOrder.collectAsState()
-            val names = listOf("HOME", "NETWORK")
+            val enabledTabs by preferences.enabledBottomNavTabs.collectAsState()
+            val names = listOf("HOME", "MOVIES", "VIDEOS", "MUSIC", "NETWORK")
             val ordered =
               listOf("HOME") +
                 (savedOrder.filter { it in names } + names)
                   .distinct()
                   .filterNot { it == "HOME" }
             val tabItems = ordered.map { id ->
+              val isEnabled = id == "HOME" || id in enabledTabs
               when (id) {
                 "HOME" -> ReorderableTabItem(id, stringResource(R.string.pref_nav_home_title), stringResource(R.string.pref_nav_home_summary), true, required = true)
-                else -> ReorderableTabItem(id, stringResource(R.string.pref_nav_network_title), stringResource(R.string.pref_nav_network_summary), true, required = true, titleRes = R.string.pref_nav_network_title)
+                "MOVIES" -> ReorderableTabItem(id, stringResource(R.string.ui_movies), stringResource(R.string.ui_movies), isEnabled, required = false, titleRes = R.string.ui_movies)
+                "VIDEOS" -> ReorderableTabItem(id, stringResource(R.string.ui_videos), stringResource(R.string.ui_videos), isEnabled, required = false, titleRes = R.string.ui_videos)
+                "MUSIC" -> ReorderableTabItem(id, stringResource(R.string.ui_music), stringResource(R.string.ui_music), isEnabled, required = false, titleRes = R.string.ui_music)
+                else -> ReorderableTabItem(id, stringResource(R.string.pref_nav_network_title), stringResource(R.string.pref_nav_network_summary), isEnabled, required = false, titleRes = R.string.pref_nav_network_title)
               }
             }
             ExpressivePreferenceGroup {
               ReorderableTabPreferences(
                 tabs = tabItems,
-                onEnabledChange = { _, _ -> },
+                onEnabledChange = { id, enabled ->
+                  if (id != "HOME") {
+                    val next = if (enabled) enabledTabs + id else enabledTabs - id
+                    preferences.enabledBottomNavTabs.set(next + "HOME")
+                  }
+                },
                 onMove = { id, destination ->
                   if (id != "HOME") {
                     val current = ordered.toMutableList()
@@ -1654,6 +1621,24 @@ object AppearancePreferencesScreen : Screen {
 
             item {
               ExpressivePreferenceGroup {
+                val navBarItemCount = 7
+                val bottomNavigationBarStyle by preferences.bottomNavigationBarStyle.collectAsState()
+                ExpressivePreferenceTile(index = 0, itemCount = navBarItemCount) {
+                  ListPreference(
+                    modifier = Modifier.settingsSearchTarget(R.string.pref_nav_bar_style_title),
+                    value = bottomNavigationBarStyle,
+                    onValueChange = preferences.bottomNavigationBarStyle::set,
+                    values = BottomNavigationBarStyle.entries,
+                    valueToText = { AnnotatedString(stringResource(it.titleRes)) },
+                    title = { Text(stringResource(R.string.pref_nav_bar_style_title)) },
+                    summary = {
+                      Text(
+                        text = stringResource(bottomNavigationBarStyle.titleRes),
+                        color = MaterialTheme.colorScheme.outline,
+                      )
+                    },
+                  )
+                }
                 val showQuickPlayFab by preferences.showQuickPlayFab.collectAsState()
                 SwitchPreference(
                   modifier = Modifier.settingsSearchTarget(R.string.pref_quick_play_fab_title),
@@ -1666,8 +1651,8 @@ object AppearancePreferencesScreen : Screen {
                       color = MaterialTheme.colorScheme.outline,
                     )
                   },
-                  groupIndex = 0,
-                  groupSize = 6,
+                  groupIndex = 1,
+                  groupSize = navBarItemCount,
                 )
                 val quickPlayFabDirect by preferences.quickPlayFabDirect.collectAsState()
                 SwitchPreference(
@@ -1682,8 +1667,8 @@ object AppearancePreferencesScreen : Screen {
                       color = MaterialTheme.colorScheme.outline,
                     )
                   },
-                  groupIndex = 1,
-                  groupSize = 6,
+                  groupIndex = 2,
+                  groupSize = navBarItemCount,
                 )
                 val navigationBarGlow by preferences.navigationBarGlow.collectAsState()
                 SwitchPreference(
@@ -1692,8 +1677,8 @@ object AppearancePreferencesScreen : Screen {
                   onValueChange = preferences.navigationBarGlow::set,
                   title = { Text(stringResource(R.string.navbar_glow_title)) },
                   summary = { Text(stringResource(R.string.navbar_glow_summary), color = MaterialTheme.colorScheme.outline) },
-                  groupIndex = 2,
-                  groupSize = 6,
+                  groupIndex = 3,
+                  groupSize = navBarItemCount,
                 )
                 val showContinueWatchingBadges by preferences.showContinueWatchingBadges.collectAsState()
                 SwitchPreference(
@@ -1715,8 +1700,8 @@ object AppearancePreferencesScreen : Screen {
                   onValueChange = preferences.hideNavigationBarLabels::set,
                   title = { Text(stringResource(R.string.pref_hide_navigation_bar_labels_title)) },
                   summary = { Text(stringResource(R.string.pref_hide_navigation_bar_labels_summary), color = MaterialTheme.colorScheme.outline) },
-                  groupIndex = 3,
-                  groupSize = 6,
+                  groupIndex = 4,
+                  groupSize = navBarItemCount,
                 )
                 val shrinkNavigationBarOnScroll by preferences.shrinkNavigationBarOnScroll.collectAsState()
                 SwitchPreference(
@@ -1726,8 +1711,8 @@ object AppearancePreferencesScreen : Screen {
                   enabled = !hideNavigationBarLabels,
                   title = { Text(stringResource(R.string.pref_shrink_navigation_bar_on_scroll_title)) },
                   summary = { Text(stringResource(R.string.pref_shrink_navigation_bar_on_scroll_summary), color = MaterialTheme.colorScheme.outline) },
-                  groupIndex = 4,
-                  groupSize = 6,
+                  groupIndex = 5,
+                  groupSize = navBarItemCount,
                 )
                 val progressiveNavigationBlur by preferences.progressiveNavigationBlur.collectAsState()
                 SwitchPreference(
@@ -1736,8 +1721,8 @@ object AppearancePreferencesScreen : Screen {
                   onValueChange = preferences.progressiveNavigationBlur::set,
                   title = { Text(stringResource(R.string.progressive_navigation_blur_title)) },
                   summary = { Text(stringResource(R.string.progressive_navigation_blur_summary), color = MaterialTheme.colorScheme.outline) },
-                  groupIndex = 5,
-                  groupSize = 6,
+                  groupIndex = 6,
+                  groupSize = navBarItemCount,
                 )
               }
             }

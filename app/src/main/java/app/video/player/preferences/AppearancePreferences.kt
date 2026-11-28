@@ -97,6 +97,10 @@ class AppearancePreferences(
   val liquidGlassHighlightWidth = preferenceStore.getFloat("liquid_glass_highlight_width", 1f)
   val liquidGlassHighlightBlur = preferenceStore.getFloat("liquid_glass_highlight_blur", 1f)
   val navigationBarGlow = preferenceStore.getBoolean("navigation_bar_glow", true)
+  val bottomNavigationBarStyle =
+    preferenceStore.getEnum("bottom_navigation_bar_style", BottomNavigationBarStyle.FloatingLiquidGlass)
+  val settingsScreenStyle =
+    preferenceStore.getEnum("settings_screen_style", SettingsScreenStyle.AuroraBento)
   val hideNavigationBarLabels = preferenceStore.getBoolean("hide_navigation_bar_labels", false)
   val shrinkNavigationBarOnScroll = preferenceStore.getBoolean("shrink_navigation_bar_on_scroll", false)
   val progressiveNavigationBlur = preferenceStore.getBoolean("progressive_navigation_blur", !DevicePerformance.isLowEnd)
@@ -139,15 +143,19 @@ class AppearancePreferences(
   /** Persistent visual order of bottom navigation tabs. Home remains the root destination. */
   val bottomNavigationOrder = preferenceStore.getObject(
     key = "bottom_navigation_tab_order",
-    defaultValue = listOf("HOME", "NETWORK"),
+    defaultValue = listOf("HOME", "MOVIES", "VIDEOS", "MUSIC", "NETWORK"),
     serializer = { order -> order.joinToString(",") },
     deserializer = { stored ->
-      val defaults = listOf("HOME", "NETWORK")
+      val defaults = listOf("HOME", "MOVIES", "VIDEOS", "MUSIC", "NETWORK")
       val parsed = stored.split(",").map(String::trim).filter { it in defaults }.distinct()
       listOf("HOME") + parsed.filterNot { it == "HOME" } + defaults.drop(1).filterNot { it in parsed }
     },
   )
-  val showQuickPlayFab = preferenceStore.getBoolean("show_quick_play_fab", true)
+  val showQuickPlayFab = preferenceStore.getBoolean("show_quick_play_fab", false)
+  val enabledBottomNavTabs = preferenceStore.getStringSet(
+    "enabled_bottom_nav_tabs",
+    setOf("HOME", "MOVIES", "VIDEOS", "MUSIC", "NETWORK"),
+  )
   val quickPlayFabDirect = preferenceStore.getBoolean("quick_play_fab_direct", false)
 
   // Background animation (see ui/background)
@@ -229,6 +237,53 @@ class AppearancePreferences(
       }.filter { it != PlayerButton.NONE }
       .filter { usedButtons.add(it) }
       .toList()
+}
+
+enum class BottomNavigationBarStyle(
+  @StringRes val titleRes: Int,
+  @StringRes val summaryRes: Int,
+) {
+  FloatingLiquidGlass(
+    R.string.pref_nav_bar_style_floating_glass_title,
+    R.string.pref_nav_bar_style_floating_glass_summary,
+  ),
+  FloatingGlow(
+    R.string.pref_nav_bar_style_floating_glow_title,
+    R.string.pref_nav_bar_style_floating_glow_summary,
+  ),
+  FullDocked(
+    R.string.pref_nav_bar_style_full_title,
+    R.string.pref_nav_bar_style_full_summary,
+  ),
+  FullDockedClean(
+    R.string.pref_nav_bar_style_full_clean_title,
+    R.string.pref_nav_bar_style_full_clean_summary,
+  );
+
+  val isFullDockedBar: Boolean
+    get() = this == FullDocked || this == FullDockedClean
+}
+
+enum class SettingsScreenStyle(
+  @StringRes val titleRes: Int,
+  @StringRes val summaryRes: Int,
+) {
+  AuroraBento(
+    R.string.pref_settings_style_aurora_title,
+    R.string.pref_settings_style_aurora_summary,
+  ),
+  ExpressivePills(
+    R.string.pref_settings_style_expressive_pills_title,
+    R.string.pref_settings_style_expressive_pills_summary,
+  ),
+  MatteExpressive(
+    R.string.pref_settings_style_matte_title,
+    R.string.pref_settings_style_matte_summary,
+  ),
+  Android17Blur(
+    R.string.pref_settings_style_android17_title,
+    R.string.pref_settings_style_android17_summary,
+  ),
 }
 
 enum class SeekbarPlacement {

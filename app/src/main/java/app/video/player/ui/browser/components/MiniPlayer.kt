@@ -39,7 +39,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -267,13 +270,7 @@ fun MiniPlayer(modifier: Modifier = Modifier) {
           targetOffsetY = { it / 2 },
         ) + fadeOut(animationSpec = tween(200, easing = FastOutLinearInEasing))
     },
-    modifier = if (androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
-      android.content.res.Configuration.ORIENTATION_LANDSCAPE
-    ) {
-      modifier.widthIn(max = 460.dp)
-    } else {
-      modifier
-    },
+    modifier = modifier,
   ) {
     MiniPlayerContent(
       context = context,
@@ -445,6 +442,140 @@ private fun MiniPlayerContent(
   }
 
   val miniPlayerShape = rememberMiniPlayerShape()
+  val discRotation = remember { androidx.compose.animation.core.Animatable(0f) }
+  LaunchedEffect(isPlaying) {
+    if (isPlaying) {
+      while (true) {
+        val start = discRotation.value % 360f
+        discRotation.snapTo(start)
+        discRotation.animateTo(
+          targetValue = start + 360f,
+          animationSpec = tween(durationMillis = 8000, easing = androidx.compose.animation.core.LinearEasing),
+        )
+      }
+    }
+  }
+  val dragOffsetX = remember { androidx.compose.animation.core.Animatable(0f) }
+  val dragOffsetY = remember { androidx.compose.animation.core.Animatable(0f) }
+  val discDismissAlpha = remember { androidx.compose.animation.core.Animatable(1f) }
+  var isDiscDismissing by remember { mutableStateOf(false) }
+  LaunchedEffect(itemId) {
+    isDiscDismissing = false
+    dragOffsetX.snapTo(0f)
+    dragOffsetY.snapTo(0f)
+    discDismissAlpha.snapTo(1f)
+  }
+
+  androidx.compose.material3.Surface(
+    shape = androidx.compose.foundation.shape.CircleShape,
+    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    shadowElevation = 6.dp,
+    border = androidx.compose.foundation.BorderStroke(
+      1.5.dp,
+      MaterialTheme.colorScheme.primary.copy(alpha = if (isPlaying) 0.7f else 0.25f),
+    ),
+    modifier = Modifier
+      .graphicsLayer {
+        translationX = dragOffsetX.value
+        translationY = dragOffsetY.value
+        alpha = discDismissAlpha.value
+      }
+      .size(NavigationBarState.miniPlayerHeight + 8.dp)
+      .clip(androidx.compose.foundation.shape.CircleShape)
+      .pointerInput(musicSheet) {
+        awaitEachGesture {
+          awaitFirstDown(requireUnconsumed = false)
+          musicSheet?.prewarm()
+        }
+      }
+      .pointerInput(Unit) {
+        detectDragGestures(
+          onDragEnd = {
+            if (isDiscDismissing) return@detectDragGestures
+            val dx = dragOffsetX.value
+            val dy = dragOffsetY.value
+            if (kotlin.math.abs(dx) > 90f || dy > 90f) {
+              isDiscDismissing = true
+              actionHaptics.confirm()
+              coroutineScope.launch {
+                val targetX = if (kotlin.math.abs(dx) >= dy) dx + kotlin.math.sign(dx.takeIf { it != 0f } ?: 1f) * 260f else dx * 1.4f
+                val targetY = if (dy > kotlin.math.abs(dx)) dy + 260f else dy
+                launch { dragOffsetX.animateTo(targetX, tween(180, easing = FastOutLinearInEasing)) }
+                launch { dragOffsetY.animateTo(targetY, tween(180, easing = FastOutLinearInEasing)) }
+                discDismissAlpha.animateTo(0f, tween(160))
+                currentOnDismiss()
+              }
+            } else {
+              coroutineScope.launch {
+                launch { dragOffsetX.animateTo(0f, DismissSettleSpring) }
+                dragOffsetY.animateTo(0f, DismissSettleSpring)
+              }
+            }
+          },
+          onDragCancel = {
+            if (!isDiscDismissing) {
+              coroutineScope.launch {
+                launch { dragOffsetX.animateTo(0f, DismissSettleSpring) }
+                dragOffsetY.animateTo(0f, DismissSettleSpring)
+              }
+            }
+          },
+          onDrag = { change, dragAmount ->
+            if (isDiscDismissing) return@detectDragGestures
+            change.consume()
+            coroutineScope.launch {
+              dragOffsetX.snapTo(dragOffsetX.value + dragAmount.x)
+              dragOffsetY.snapTo((dragOffsetY.value + dragAmount.y).coerceAtLeast(0f))
+            }
+          },
+        )
+      }
+      .clickable(enabled = !isDiscDismissing) { launchPlayer() },
+  ) {
+    Box(
+      modifier = Modifier.fillMaxSize(),
+      contentAlignment = Alignment.Center,
+    ) {
+      Box(
+        modifier = Modifier
+          .fillMaxSize()
+          .graphicsLayer { rotationZ = discRotation.value },
+        contentAlignment = Alignment.Center,
+      ) {
+        if (artwork?.bitmap != null) {
+          androidx.compose.foundation.Image(
+            bitmap = artwork.bitmap.asImageBitmap(),
+            contentDescription = title,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+          )
+        } else {
+          Icon(
+            imageVector = Icons.RoundedFilled.Audiotrack,
+            contentDescription = title,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(28.dp),
+          )
+        }
+      }
+      Box(
+        modifier = Modifier
+          .size(18.dp)
+          .clip(androidx.compose.foundation.shape.CircleShape)
+          .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.85f)),
+        contentAlignment = Alignment.Center,
+      ) {
+        AnimatedIcon(
+          imageVector = if (isPlaying) Icons.RoundedFilled.Pause else Icons.RoundedFilled.PlayArrow,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.onSurface,
+          modifier = Modifier.size(12.dp),
+          reduceMotion = reduceMotion,
+        )
+      }
+    }
+  }
+  return
 
   /**
    * Throws the card off the screen edge in [direction], keeping the release velocity and tilt.

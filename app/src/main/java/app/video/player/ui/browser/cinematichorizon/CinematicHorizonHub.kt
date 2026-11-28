@@ -270,9 +270,6 @@ fun DualHorizonHeader(
   val recentlyPlayedRepo = koinInject<RecentlyPlayedRepository>()
   val recentEntities by recentlyPlayedRepo.observeRecentlyPlayed(limit = 50).collectAsState(initial = emptyList())
   val browserPreferences = koinInject<BrowserPreferences>()
-  val dualHorizonHintDismissed by browserPreferences.dualHorizonHintDismissed.collectAsState()
-  val spotlightGesturesHintSeen by browserPreferences.spotlightGesturesHintSeen.collectAsState()
-  val spotlightGesturesShowEveryTime by browserPreferences.spotlightGesturesShowEveryTime.collectAsState()
   val showVideoRail by browserPreferences.dualHorizonShowVideoRail.collectAsState()
   val showAudioPulsing by browserPreferences.dualHorizonShowAudioPulsing.collectAsState()
   val showCinematicSpotlight by browserPreferences.cinematicShowHeroSpotlight.collectAsState()
@@ -643,9 +640,6 @@ private fun CinematicHorizonContent(
   onVideoAction: (Video) -> Unit,
 ) {
   val context = LocalContext.current
-  val browserPreferences = koinInject<BrowserPreferences>()
-  val spotlightGesturesHintSeen by browserPreferences.spotlightGesturesHintSeen.collectAsState()
-  val spotlightGesturesShowEveryTime by browserPreferences.spotlightGesturesShowEveryTime.collectAsState()
   val isPaused by PlaybackSession.propBoolean["pause"].collectAsState()
   val livePos = PlaybackSession.propInt["time-pos"].collectAsState().value?.toDouble()
 
@@ -660,15 +654,6 @@ private fun CinematicHorizonContent(
   val portraitHeroHeight = (290f * spotlightScale.coerceIn(0.7f, 1.3f)).dp
 
   val hasDualHeroLandscape = isLandscape && showSpotlight && spotlightItem != null && showAudioPulsing && heroToDisplay != null
-
-  var showGestureInfoPopup by rememberSaveable { mutableStateOf(false) }
-
-  // Automatically show the gestures hint guide ONE TIME on initial launch.
-  LaunchedEffect(spotlightGesturesHintSeen) {
-    if (!spotlightGesturesHintSeen) {
-      showGestureInfoPopup = true
-    }
-  }
 
   @Composable
   fun RenderAudioPulsingCard(
@@ -718,15 +703,9 @@ private fun CinematicHorizonContent(
       includeHorizontalPadding = includeHorizontalPadding,
       modifier = modifier,
       nextTrackTitle = nextTrackTitle,
-      onOpenGestureHint = { showGestureInfoPopup = true },
       onClick = {
         if (heroToDisplay.video.isAudio) {
-          if (isCurrentlyInSession) {
-            val currentPaused = isPaused ?: false
-            PlaybackSession.setPropertyBoolean("pause", !currentPaused)
-          } else {
-            playAudioInBackground(heroToDisplay.video, audioResumePos.takeIf { it > 0.0 })
-          }
+          onPlayMedia(heroToDisplay.video, audioResumePos.takeIf { it > 0.0 }, sortedAudioByTitle.map { it.video })
         } else {
           onPlayMedia(heroToDisplay.video, audioResumePos.takeIf { it > 0.0 }, videoItems.map { it.video })
         }
@@ -833,7 +812,6 @@ private fun CinematicHorizonContent(
           videoItems = videoItems,
           cardHeight = landscapeHeroHeight,
           modifier = Modifier.weight(1f),
-          onOpenGestureHint = { showGestureInfoPopup = true },
         )
 
         // Right: Audio Pulsing Hero Spotlight Card
@@ -874,7 +852,6 @@ private fun CinematicHorizonContent(
             .fillMaxWidth()
             .widthIn(max = 800.dp)
             .padding(horizontal = 16.dp),
-          onOpenGestureHint = { showGestureInfoPopup = true },
         )
       }
     }
@@ -946,189 +923,6 @@ private fun CinematicHorizonContent(
               }
             }
           }
-        }
-      }
-    }
-  }
-
-  if (showGestureInfoPopup) {
-    SpotlightGesturesInfoDialog(
-      initialShowEveryTime = spotlightGesturesShowEveryTime,
-      onDismiss = { showEveryTime ->
-        showGestureInfoPopup = false
-        browserPreferences.spotlightGesturesHintSeen.set(true)
-        browserPreferences.spotlightGesturesShowEveryTime.set(showEveryTime)
-      },
-    )
-  }
-}
-
-/**
- * DualHorizon Key Feature Discovery Card
- * Displays an elegant Liquid Glass card introducing Audio Pulsing gestures
- * and Horizon quick navigation right after permission setup.
- */
-@Composable
-fun DualHorizonFeatureHintCard(
-  onDismiss: () -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  val surfaceVariant = MaterialTheme.colorScheme.surfaceVariant
-  val primaryColor = MaterialTheme.colorScheme.primary
-  val tertiaryColor = MaterialTheme.colorScheme.tertiary
-
-  Surface(
-    modifier = modifier,
-    shape = RoundedCornerShape(20.dp),
-    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f),
-    tonalElevation = 4.dp,
-    shadowElevation = 8.dp,
-    border = BorderStroke(
-      1.dp,
-      Brush.linearGradient(
-        colors = listOf(
-          tertiaryColor.copy(alpha = 0.5f),
-          primaryColor.copy(alpha = 0.25f),
-          Color.Transparent,
-        ),
-      ),
-    ),
-  ) {
-    Column(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(16.dp),
-      verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          Surface(
-            shape = CircleShape,
-            color = tertiaryColor.copy(alpha = 0.18f),
-            modifier = Modifier.size(34.dp),
-          ) {
-            Box(contentAlignment = Alignment.Center) {
-              Text(
-                text = "✨",
-                fontSize = 16.sp,
-              )
-            }
-          }
-          Column {
-            Text(
-              text = "Fusion Features",
-              style = MaterialTheme.typography.titleMedium,
-              fontWeight = FontWeight.Bold,
-              color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-              text = "Audio Pulsing & Gesture Controls",
-              style = MaterialTheme.typography.labelSmall,
-              color = tertiaryColor,
-              fontWeight = FontWeight.SemiBold,
-            )
-          }
-        }
-
-        Surface(
-          shape = CircleShape,
-          color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-          modifier = Modifier
-            .size(32.dp)
-            .clickable(onClick = onDismiss),
-        ) {
-          Box(contentAlignment = Alignment.Center) {
-            Text(
-              text = "✕",
-              fontSize = 14.sp,
-              fontWeight = FontWeight.Bold,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-        }
-      }
-
-      Column(
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-      ) {
-        // Feature 1: Audio Pulsing Tap & Gestures
-        Row(
-          verticalAlignment = Alignment.Top,
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-          Text(
-            text = "🎵",
-            fontSize = 16.sp,
-            modifier = Modifier.padding(top = 2.dp),
-          )
-          Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-              text = "Live Audio Pulsing Gestures",
-              style = MaterialTheme.typography.bodyMedium,
-              fontWeight = FontWeight.SemiBold,
-              color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-              text = "Tap the hero card to Play/Pause with pulsing aura. Swipe left or right anywhere on the card to skip songs instantly with haptics!",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              lineHeight = 16.sp,
-            )
-          }
-        }
-
-        // Feature 2: Quick Long-Press Actions
-        Row(
-          verticalAlignment = Alignment.Top,
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-          Text(
-            text = "⚡",
-            fontSize = 16.sp,
-            modifier = Modifier.padding(top = 2.dp),
-          )
-          Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-              text = "Horizon Rails & Quick Actions",
-              style = MaterialTheme.typography.bodyMedium,
-              fontWeight = FontWeight.SemiBold,
-              color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-              text = "Long-press any media card to rename, hide, or delete. Long-press the Audio Pulsing hero card to expand into full player mode.",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              lineHeight = 16.sp,
-            )
-          }
-        }
-      }
-
-      // Action button
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.End,
-      ) {
-        Surface(
-          shape = RoundedCornerShape(12.dp),
-          color = MaterialTheme.colorScheme.primary,
-          modifier = Modifier
-            .clickable(onClick = onDismiss),
-        ) {
-          Text(
-            text = "Got it",
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onPrimary,
-          )
         }
       }
     }
@@ -1828,7 +1622,6 @@ private fun HeroSpotlightBox(
   videoItems: List<VideoWithPlaybackInfo>,
   cardHeight: androidx.compose.ui.unit.Dp,
   modifier: Modifier = Modifier,
-  onOpenGestureHint: () -> Unit = {},
 ) {
   val context = LocalContext.current
   val haptics = LocalHapticFeedback.current
@@ -2175,7 +1968,6 @@ private fun HeroSpotlightCard(
   cardHeight: androidx.compose.ui.unit.Dp? = null,
   includeHorizontalPadding: Boolean = true,
   nextTrackTitle: String? = null,
-  onOpenGestureHint: () -> Unit = {},
 ) {
   val appearancePreferences = koinInject<AppearancePreferences>()
   val browserPreferences = koinInject<BrowserPreferences>()
@@ -2273,7 +2065,7 @@ private fun HeroSpotlightCard(
           if (abs(diff.y) > touchSlop && abs(diff.y) > abs(diff.x)) {
             return@withTimeoutOrNull BentoCardGesture.VerticalScroll
           }
-          if (isAudio && abs(diff.x) > touchSlop) {
+          if (!isAudio && abs(diff.x) > touchSlop) {
             initialDeltaX = diff.x
             return@withTimeoutOrNull BentoCardGesture.Drag
           }
@@ -2294,8 +2086,10 @@ private fun HeroSpotlightCard(
         }
         null -> {
           // Long press triggered
-          haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-          onLongClickState()
+          if (!isAudio) {
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            onLongClickState()
+          }
           while (true) {
             val event = awaitPointerEvent()
             val change = event.changes.firstOrNull { it.id == pointerId } ?: break
@@ -2459,7 +2253,6 @@ private fun HeroSpotlightCard(
             wave3Color = wave3Color,
             scale = scale,
             nextTrackTitle = nextTrackTitle,
-            onOpenGestureHint = onOpenGestureHint,
           )
         } else {
           // Clean original portrait mode Audio Pulsing OR Video Spotlight Card
@@ -2763,7 +2556,6 @@ private fun LandscapeAudioPulsingConcept3(
   wave3Color: Color,
   scale: Float = 1.0f,
   nextTrackTitle: String? = null,
-  onOpenGestureHint: () -> Unit = {},
 ) {
   val playbackSessionState by PlaybackSession.state.collectAsState()
   val isPaused by PlaybackSession.propBoolean["pause"].collectAsState()
@@ -3390,275 +3182,6 @@ private fun VuChannelBar(
               ),
             ),
           ),
-      )
-    }
-  }
-}
-
-/**
- * Spotlight Gestures Information Modal Dialog
- * Liquid-glass interactive guide explaining touch gestures for Continue Watching & Audio Pulsing cards.
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun SpotlightGesturesInfoDialog(
-  initialShowEveryTime: Boolean = false,
-  onDismiss: (showEveryTime: Boolean) -> Unit,
-) {
-  var showEveryTime by remember { mutableStateOf(initialShowEveryTime) }
-
-  BasicAlertDialog(
-    onDismissRequest = { onDismiss(showEveryTime) },
-    properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
-  ) {
-    Surface(
-      shape = RoundedCornerShape(28.dp),
-      color = MaterialTheme.colorScheme.surfaceContainerHigh,
-      border = BorderStroke(
-        width = 1.dp,
-        brush = Brush.linearGradient(
-          listOf(
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
-            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f),
-            Color.Transparent,
-          ),
-        ),
-      ),
-      tonalElevation = 6.dp,
-      modifier = Modifier
-        .fillMaxWidth(0.92f)
-        .widthIn(max = 460.dp)
-        .padding(vertical = 24.dp),
-    ) {
-      Column(
-        modifier = Modifier
-          .fillMaxWidth()
-          .verticalScroll(rememberScrollState())
-          .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-      ) {
-        // Dialog Title Row
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-          ) {
-            Box(
-              modifier = Modifier
-                .size(38.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(
-                  Brush.linearGradient(
-                    listOf(
-                      MaterialTheme.colorScheme.primary,
-                      MaterialTheme.colorScheme.tertiary,
-                    ),
-                  ),
-                ),
-              contentAlignment = Alignment.Center,
-            ) {
-              Text(text = "✨", fontSize = 18.sp)
-            }
-            Column {
-              Text(
-                text = "Spotlight Gestures Guide",
-                style = MaterialTheme.typography.titleMedium.copy(
-                  fontWeight = FontWeight.ExtraBold,
-                ),
-                color = MaterialTheme.colorScheme.onSurface,
-              )
-              Text(
-                text = "Touch controls for quick playback",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-          }
-
-          IconButton(
-            onClick = { onDismiss(showEveryTime) },
-            modifier = Modifier.size(32.dp),
-          ) {
-            Text(
-              text = "✕",
-              style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-        }
-
-        // Section 1: Continue Watching (Video Card)
-        Surface(
-          shape = RoundedCornerShape(18.dp),
-          color = MaterialTheme.colorScheme.surfaceContainerLowest,
-          border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-          ) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Text(
-                text = "🎬 CONTINUE WATCHING",
-                style = MaterialTheme.typography.labelSmall.copy(
-                  fontWeight = FontWeight.Black,
-                  letterSpacing = 0.8.sp,
-                ),
-                color = MaterialTheme.colorScheme.primary,
-              )
-              Text(
-                text = "Video",
-                style = MaterialTheme.typography.labelSmall.copy(
-                  fontSize = 8.sp,
-                  fontWeight = FontWeight.SemiBold,
-                ),
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-              )
-            }
-
-            GestureGuideItem(
-              icon = "👆",
-              gestureName = "Single Tap",
-              description = "Resume video from saved position",
-              accentColor = MaterialTheme.colorScheme.primary,
-            )
-
-            GestureGuideItem(
-              icon = "⏳",
-              gestureName = "Long Press",
-              description = "Options menu (Rename, Hide in Secure Folder, Delete)",
-              accentColor = MaterialTheme.colorScheme.primary,
-            )
-          }
-        }
-
-        // Section 2: Audio Pulsing (Music Card)
-        Surface(
-          shape = RoundedCornerShape(18.dp),
-          color = MaterialTheme.colorScheme.surfaceContainerLowest,
-          border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-          ) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Text(
-                text = "🎵 AUDIO PULSING",
-                style = MaterialTheme.typography.labelSmall.copy(
-                  fontWeight = FontWeight.Black,
-                  letterSpacing = 0.8.sp,
-                ),
-                color = MaterialTheme.colorScheme.tertiary,
-              )
-              Text(
-                text = "Music",
-                style = MaterialTheme.typography.labelSmall.copy(
-                  fontSize = 8.sp,
-                  fontWeight = FontWeight.SemiBold,
-                ),
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-              )
-            }
-
-            GestureGuideItem(
-              icon = "👆",
-              gestureName = "Single Tap",
-              description = "Play / Pause background audio",
-              accentColor = MaterialTheme.colorScheme.tertiary,
-            )
-
-            GestureGuideItem(
-              icon = "↔️",
-              gestureName = "Horizontal Swipe",
-              description = "Swipe left for next • Swipe right for previous track",
-              accentColor = MaterialTheme.colorScheme.tertiary,
-            )
-
-            GestureGuideItem(
-              icon = "⏳",
-              gestureName = "Long Press",
-              description = "Open full music player & queue screen",
-              accentColor = MaterialTheme.colorScheme.tertiary,
-            )
-          }
-        }
-
-        // Dismiss Button
-        Button(
-          onClick = { onDismiss(showEveryTime) },
-          shape = RoundedCornerShape(999.dp),
-          colors = ButtonDefaults.buttonColors(
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
-          ),
-          modifier = Modifier
-            .fillMaxWidth()
-            .height(46.dp),
-        ) {
-          Text(
-            text = "Got It",
-            style = MaterialTheme.typography.labelLarge.copy(
-              fontWeight = FontWeight.Bold,
-            ),
-          )
-        }
-      }
-    }
-  }
-}
-
-@Composable
-private fun GestureGuideItem(
-  icon: String,
-  gestureName: String,
-  description: String,
-  accentColor: Color,
-  modifier: Modifier = Modifier,
-) {
-  Row(
-    modifier = modifier.fillMaxWidth(),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(10.dp),
-  ) {
-    Surface(
-      shape = RoundedCornerShape(10.dp),
-      color = accentColor.copy(alpha = 0.12f),
-      border = BorderStroke(0.8.dp, accentColor.copy(alpha = 0.30f)),
-      modifier = Modifier.size(34.dp),
-    ) {
-      Box(contentAlignment = Alignment.Center) {
-        Text(text = icon, fontSize = 14.sp)
-      }
-    }
-    Column(modifier = Modifier.weight(1f)) {
-      Text(
-        text = gestureName,
-        style = MaterialTheme.typography.labelMedium.copy(
-          fontWeight = FontWeight.Bold,
-        ),
-        color = MaterialTheme.colorScheme.onSurface,
-      )
-      Text(
-        text = description,
-        style = MaterialTheme.typography.bodySmall.copy(
-          fontSize = 11.sp,
-        ),
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
     }
   }

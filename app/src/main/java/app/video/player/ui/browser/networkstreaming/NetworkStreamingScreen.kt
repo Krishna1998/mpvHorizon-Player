@@ -244,14 +244,7 @@ object NetworkStreamingScreen : Screen {
       searchQuery = ""
     }
 
-    val headerContainerColor =
-      if (app.video.player.ui.theme.LocalAppWallpaperActive.current) {
-        Color.Transparent
-      } else if (MaterialTheme.colorScheme.background == Color.Black) {
-        Color.Black
-      } else {
-        MaterialTheme.colorScheme.surfaceContainer
-      }
+    val headerContainerColor = Color.Transparent
 
     Scaffold(
       containerColor = app.video.player.ui.theme.wallpaperAwareBackgroundColor(),

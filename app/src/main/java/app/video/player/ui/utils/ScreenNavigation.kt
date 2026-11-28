@@ -183,7 +183,7 @@ internal fun ScreenNavDisplay(
           LocalCurrentScreen provides route,
           LocalNavigationBarHeight provides if (insetByHost) 0.dp else inheritedClearance,
         ) {
-          Surface(Modifier.fillMaxSize(), color = entryColor) {
+          Surface(Modifier.fillMaxSize().clipToBounds(), color = entryColor) {
             Box(Modifier.fillMaxSize().padding(bottom = if (insetByHost) bottomOverlayClearance else 0.dp)) {
               // TV: predictable initial focus, focus restored on Back, and overscan-safe content.
               TvScreenFocusHost(
@@ -312,7 +312,7 @@ private fun screenNavTransition(
             ) +
               fadeOut(
                 tween(durationMillis = alphaDuration, easing = NavigationExitEasing),
-                targetAlpha = 0.72f,
+                targetAlpha = 0f,
               )
             )
       } else {
@@ -345,7 +345,7 @@ private fun screenNavTransition(
         (
           slideInHorizontally(
             animationSpec = tween(durationMillis = duration, easing = NavigationEnterEasing),
-          ) { fullWidth -> fullWidth * direction / 5 } +
+          ) { fullWidth -> fullWidth * direction / 12 } +
             fadeIn(
               tween(durationMillis = alphaDuration, easing = NavigationEnterEasing),
             )
@@ -353,10 +353,10 @@ private fun screenNavTransition(
           (
             slideOutHorizontally(
               animationSpec = tween(durationMillis = duration, easing = NavigationExitEasing),
-            ) { fullWidth -> -fullWidth * direction / 12 } +
+            ) { fullWidth -> -fullWidth * direction / 16 } +
               fadeOut(
                 tween(durationMillis = alphaDuration, easing = NavigationExitEasing),
-                targetAlpha = 0.90f,
+                targetAlpha = 0f,
               )
             )
       } else {

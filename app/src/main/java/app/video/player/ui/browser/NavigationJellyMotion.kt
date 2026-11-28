@@ -6,12 +6,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlin.math.cos
@@ -93,8 +97,13 @@ internal class NavigationJellyMotion(initialIndex: Int, private val tabCount: In
   }
 
   fun select(index: Int) {
+    val clamped = index.coerceIn(0, maxIndex).toDouble()
+    if (!dragging && abs(clamped - position.value) < 0.001 && !running) {
+      target = clamped
+      return
+    }
     dragging = false
-    target = index.coerceIn(0, maxIndex).toDouble()
+    target = clamped
     releasePending = true
     pressTarget = 0.0
     shapeTarget = 1.0
@@ -149,7 +158,21 @@ internal class NavigationJellyMotion(initialIndex: Int, private val tabCount: In
   }
 
   fun advance(seconds: Double) {
-    val delta = seconds.coerceIn(0.0, 0.064)
+    // Sub-step large initial/hitch deltas so spring integration stays smooth and stable
+    val clamped = seconds.coerceIn(0.0, 0.05)
+    val subSteps = if (clamped > 0.012) 2 else 1
+    val stepDelta = clamped / subSteps
+    repeat(subSteps) {
+      stepAdvance(stepDelta)
+    }
+    publish()
+    running = dragging || releasePending || !position.isAtRest(target) || !velocity.isAtRest(0.0) ||
+      !press.isAtRest(0.0) || !scaleX.isAtRest(1.0) || !scaleY.isAtRest(1.0) ||
+      !panel.isAtRest(0.0) || !trackY.isAtRest(0.0) || !trackX.isAtRest(1.0) ||
+      !trackPress.isAtRest(1.0) || !glow.isAtRest(0.0)
+  }
+
+  private fun stepAdvance(delta: Double) {
     position.advance(target, delta)
     velocity.advance(if (dragging && maxIndex > 0) position.velocity / maxIndex else 0.0, delta)
     if (!dragging) panel.advance(0.0, delta)
@@ -168,11 +191,6 @@ internal class NavigationJellyMotion(initialIndex: Int, private val tabCount: In
       trackX.advance(1.0, delta)
       if (trackX.isAtRest(1.0)) originX = width / 2
     }
-    publish()
-    running = dragging || releasePending || !position.isAtRest(target) || !velocity.isAtRest(0.0) ||
-      !press.isAtRest(0.0) || !scaleX.isAtRest(1.0) || !scaleY.isAtRest(1.0) ||
-      !panel.isAtRest(0.0) || !trackY.isAtRest(0.0) || !trackX.isAtRest(1.0) ||
-      !trackPress.isAtRest(1.0) || !glow.isAtRest(0.0)
   }
 
   private fun indexAt(positionX: Double): Int = floor((positionX - 4) / tabWidth).toInt().coerceIn(0, maxIndex)
@@ -257,6 +275,129 @@ internal fun DrawScope.navigationJellyPath(frame: NavigationJellyFrame, count: I
     addRoundRect(RoundRect(centerX - halfWidth, size.height / 2 - halfHeight, centerX + halfWidth,
       size.height / 2 + halfHeight, CornerRadius(radius * frame.pillScaleX, radius * frame.pillScaleY)))
   }
+}
+
+internal fun DrawScope.navigationPillCenterX(frame: NavigationJellyFrame, count: Int): Float {
+  val inset = 4.dp.toPx()
+  val tabWidth = ((size.width - 2 * inset) / count.coerceAtLeast(1)).coerceAtLeast(0f)
+  return inset + (frame.position + 0.5f) * tabWidth
+}
+
+internal fun DrawScope.drawNavigationOuterTabBloom(
+  frame: NavigationJellyFrame,
+  count: Int,
+  color: Color,
+  intensity: Float = 1f,
+) {
+  if (intensity <= 0f || size.width <= 0f || size.height <= 0f) return
+  val centerX = navigationPillCenterX(frame, count)
+  val radius = 78.dp.toPx()
+  val peak = (0.42f * intensity).coerceIn(0f, 0.75f)
+  drawRect(
+    brush = Brush.radialGradient(
+      0f to color.copy(alpha = peak),
+      0.42f to color.copy(alpha = peak * 0.42f),
+      0.75f to color.copy(alpha = peak * 0.12f),
+      1f to Color.Transparent,
+      center = Offset(centerX, size.height * 0.5f),
+      radius = radius,
+    ),
+    topLeft = Offset(-36.dp.toPx(), -26.dp.toPx()),
+    size = Size(size.width + 72.dp.toPx(), size.height + 52.dp.toPx()),
+  )
+}
+
+internal fun DrawScope.drawNavigationInnerTabGlow(
+  frame: NavigationJellyFrame,
+  count: Int,
+  color: Color,
+  isDark: Boolean,
+  intensity: Float = 1f,
+) {
+  if (intensity <= 0f || size.width <= 0f || size.height <= 0f) return
+  val centerX = navigationPillCenterX(frame, count)
+  val tabWidth = ((size.width - 8.dp.toPx()) / count.coerceAtLeast(1)).coerceAtLeast(size.height)
+  val radius = tabWidth * 0.88f
+  val peak = ((if (isDark) 0.44f else 0.30f) * intensity).coerceIn(0f, 0.72f)
+  drawRect(
+    brush = Brush.radialGradient(
+      0f to color.copy(alpha = peak),
+      0.55f to color.copy(alpha = peak * 0.48f),
+      1f to color.copy(alpha = peak * 0.12f),
+      center = Offset(centerX, size.height * 0.45f),
+      radius = radius,
+    ),
+  )
+}
+
+internal fun DrawScope.drawNavigationDockedHeaderTopAccent(
+  frame: NavigationJellyFrame,
+  count: Int,
+  color: Color,
+  isDark: Boolean,
+  drawAccentBar: Boolean = true,
+  cornerRadius: Dp = 24.dp,
+) {
+  if (size.width <= 0f || size.height <= 0f) return
+  val horizontalPadding = 8.dp.toPx()
+  val usableWidth = (size.width - horizontalPadding * 2).coerceAtLeast(0f)
+  val inset = 4.dp.toPx()
+  val tabWidth = ((usableWidth - inset * 2) / count.coerceAtLeast(1)).coerceAtLeast(0f)
+  val centerX = horizontalPadding + inset + (frame.position + 0.5f) * tabWidth
+  val r = cornerRadius.toPx().coerceIn(0f, minOf(size.width / 2f, size.height))
+  val strokeHalf = 0.4.dp.toPx()
+
+  // Subtle top header divider hairline following rounded corners
+  val topEdgePath = Path().apply {
+    if (r > strokeHalf) {
+      moveTo(strokeHalf, r)
+      arcTo(
+        rect = Rect(strokeHalf, strokeHalf, 2f * r - strokeHalf, 2f * r - strokeHalf),
+        startAngleDegrees = 180f,
+        sweepAngleDegrees = 90f,
+        forceMoveTo = false,
+      )
+      lineTo(size.width - r, strokeHalf)
+      arcTo(
+        rect = Rect(size.width - 2f * r + strokeHalf, strokeHalf, size.width - strokeHalf, 2f * r - strokeHalf),
+        startAngleDegrees = 270f,
+        sweepAngleDegrees = 90f,
+        forceMoveTo = false,
+      )
+    } else {
+      moveTo(0f, strokeHalf)
+      lineTo(size.width, strokeHalf)
+    }
+  }
+  drawPath(
+    path = topEdgePath,
+    color = if (isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.08f),
+    style = Stroke(width = 0.8.dp.toPx(), cap = StrokeCap.Round),
+  )
+
+  if (!drawAccentBar) return
+
+  // Luminous top accent indicator aligned to the active tab (kept inside flat top span)
+  val barWidth = (tabWidth * 0.44f).coerceAtLeast(24.dp.toPx())
+  val minEdge = r.coerceAtLeast(0f)
+  val maxEdge = (size.width - r).coerceAtLeast(minEdge)
+  val barLeft = (centerX - barWidth / 2f).coerceIn(minEdge, maxEdge)
+  val barRight = (centerX + barWidth / 2f).coerceIn(barLeft, maxEdge)
+  val clampedWidth = barRight - barLeft
+  if (clampedWidth <= 1f) return
+  val barHeight = 2.5.dp.toPx()
+  drawRoundRect(
+    brush = Brush.horizontalGradient(
+      0f to color.copy(alpha = 0.35f),
+      0.5f to color,
+      1f to color.copy(alpha = 0.35f),
+      startX = barLeft,
+      endX = barRight,
+    ),
+    topLeft = Offset(barLeft, 0f),
+    size = Size(clampedWidth, barHeight),
+    cornerRadius = CornerRadius(barHeight / 2f, barHeight / 2f),
+  )
 }
 
 internal fun DrawScope.drawNavigationJellyGlow(frame: NavigationJellyFrame, color: Color) {
