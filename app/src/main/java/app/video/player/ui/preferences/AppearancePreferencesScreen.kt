@@ -1636,23 +1636,6 @@ object AppearancePreferencesScreen : Screen {
             item {
               ExpressivePreferenceGroup {
                 val navBarItemCount = 7
-                val bottomNavigationBarStyle by preferences.bottomNavigationBarStyle.collectAsState()
-                ExpressivePreferenceTile(index = 0, itemCount = navBarItemCount) {
-                  ListPreference(
-                    modifier = Modifier.settingsSearchTarget(R.string.pref_nav_bar_style_title),
-                    value = bottomNavigationBarStyle,
-                    onValueChange = preferences.bottomNavigationBarStyle::set,
-                    values = BottomNavigationBarStyle.entries,
-                    valueToText = { AnnotatedString(stringResource(it.titleRes)) },
-                    title = { Text(stringResource(R.string.pref_nav_bar_style_title)) },
-                    summary = {
-                      Text(
-                        text = stringResource(bottomNavigationBarStyle.titleRes),
-                        color = MaterialTheme.colorScheme.outline,
-                      )
-                    },
-                  )
-                }
                 val showQuickPlayFab by preferences.showQuickPlayFab.collectAsState()
                 SwitchPreference(
                   modifier = Modifier.settingsSearchTarget(R.string.pref_quick_play_fab_title),
@@ -1665,7 +1648,7 @@ object AppearancePreferencesScreen : Screen {
                       color = MaterialTheme.colorScheme.outline,
                     )
                   },
-                  groupIndex = 1,
+                  groupIndex = 0,
                   groupSize = navBarItemCount,
                 )
                 val quickPlayFabDirect by preferences.quickPlayFabDirect.collectAsState()
@@ -1681,7 +1664,7 @@ object AppearancePreferencesScreen : Screen {
                       color = MaterialTheme.colorScheme.outline,
                     )
                   },
-                  groupIndex = 2,
+                  groupIndex = 1,
                   groupSize = navBarItemCount,
                 )
                 val navigationBarGlow by preferences.navigationBarGlow.collectAsState()
@@ -1691,7 +1674,7 @@ object AppearancePreferencesScreen : Screen {
                   onValueChange = preferences.navigationBarGlow::set,
                   title = { Text(stringResource(R.string.navbar_glow_title)) },
                   summary = { Text(stringResource(R.string.navbar_glow_summary), color = MaterialTheme.colorScheme.outline) },
-                  groupIndex = 3,
+                  groupIndex = 2,
                   groupSize = navBarItemCount,
                 )
                 val showContinueWatchingBadges by preferences.showContinueWatchingBadges.collectAsState()
@@ -1706,6 +1689,8 @@ object AppearancePreferencesScreen : Screen {
                       color = MaterialTheme.colorScheme.outline,
                     )
                   },
+                  groupIndex = 3,
+                  groupSize = navBarItemCount,
                 )
                 val hideNavigationBarLabels by preferences.hideNavigationBarLabels.collectAsState()
                 SwitchPreference(

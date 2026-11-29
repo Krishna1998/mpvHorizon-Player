@@ -100,7 +100,7 @@ class AppearancePreferences(
   val bottomNavigationBarStyle =
     preferenceStore.getEnum("bottom_navigation_bar_style", BottomNavigationBarStyle.FloatingLiquidGlass)
   val settingsScreenStyle =
-    preferenceStore.getEnum("settings_screen_style", SettingsScreenStyle.AuroraBento)
+    preferenceStore.getEnum("settings_screen_style", SettingsScreenStyle.Android17Blur)
   val hideNavigationBarLabels = preferenceStore.getBoolean("hide_navigation_bar_labels", false)
   val shrinkNavigationBarOnScroll = preferenceStore.getBoolean("shrink_navigation_bar_on_scroll", false)
   val progressiveNavigationBlur = preferenceStore.getBoolean("progressive_navigation_blur", !DevicePerformance.isLowEnd)

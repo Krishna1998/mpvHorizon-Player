@@ -1392,10 +1392,19 @@ object SearchablePreferences {
           R.string.pref_settings_style_title,
           listOf("settings", "style", "layout", "aurora", "android 17", "matte", "expressive", "pill", "theme"),
         ),
-        SearchEntrySpec(
-          R.string.pref_nav_bar_style_title,
-          listOf("navigation bar", "style", "floating", "full", "liquid glass", "glow", "navbar", "docked"),
+      )
+      add(
+        SearchablePreference(
+          titleRes = R.string.pref_nav_bar_style_title,
+          keywords = listOf("navigation bar", "style", "floating", "full", "liquid glass", "glow", "navbar", "docked"),
+          category = "Appearance",
+          screen = PreferencesScreen,
         ),
+      )
+      addSearchEntries(
+        category = "Appearance",
+        screen = AppearancePreferencesScreen,
+        anchorItemIndex = 7,
         SearchEntrySpec(R.string.navbar_glow_title, listOf("glass", "glow", "navbar", "rim", "highlight", "liquid glass")),
         SearchEntrySpec(
           R.string.pref_hide_navigation_bar_labels_title,

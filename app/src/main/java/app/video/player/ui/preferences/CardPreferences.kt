@@ -39,14 +39,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.sp
-import app.video.player.preferences.AppearancePreferences
 import app.video.player.preferences.SettingsScreenStyle
-import app.video.player.preferences.preference.collectAsState
 import app.video.player.ui.liquidglass.appGlassSurface
 import app.video.player.ui.liquidglass.liquidGlassActive
 import app.video.player.ui.theme.LocalAppWallpaperActive
 import app.video.player.ui.theme.wallpaperAwareBackgroundColor
-import org.koin.compose.koinInject
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.CompositionLocalProvider
@@ -89,14 +86,12 @@ internal const val SelectedPreferenceTile = "horizonplayer-settings-selected-til
 
 private data class ConnectedPreferenceFrame(val top: Int, val bottom: Int, val selected: Boolean)
 
-/** Returns true when Android 17 Frosted Depth styling should apply to full-screen settings pages. */
+/**
+ * Full-screen settings sub-pages always use Android 17 Frosted Depth styling
+ * regardless of the root [SettingsScreenStyle]; only the floating in-player panel opts out.
+ */
 @Composable
-internal fun isAndroid17SettingsStyle(): Boolean {
-  if (LocalPlayerSettingsPanel.current) return false
-  val appearancePreferences = koinInject<AppearancePreferences>()
-  val style by appearancePreferences.settingsScreenStyle.collectAsState()
-  return style == SettingsScreenStyle.Android17Blur
-}
+internal fun isAndroid17SettingsStyle(): Boolean = !LocalPlayerSettingsPanel.current
 
 @Composable
 internal fun settingsFrostedCardColor(

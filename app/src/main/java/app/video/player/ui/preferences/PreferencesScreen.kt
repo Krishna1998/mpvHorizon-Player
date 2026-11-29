@@ -137,11 +137,29 @@ object PreferencesScreen : Screen {
     val decoderPreferences = koinInject<DecoderPreferences>()
     val secureFolderPreferences = koinInject<SecureFolderPreferences>()
     val settingsStyle by appearancePreferences.settingsScreenStyle.collectAsState()
+    val bottomNavStyle by appearancePreferences.bottomNavigationBarStyle.collectAsState()
+    var showNavBarStyleDialog by remember { mutableStateOf(false) }
+
+    if (showNavBarStyleDialog) {
+      app.video.player.presentation.components.AppSingleChoiceDialog(
+        value = bottomNavStyle,
+        values = BottomNavigationBarStyle.entries,
+        onValueChange = { style ->
+          appearancePreferences.bottomNavigationBarStyle.set(style)
+        },
+        onDismissRequest = { showNavBarStyleDialog = false },
+        title = { Text(stringResource(R.string.pref_nav_bar_style_title)) },
+        valueToText = {
+          androidx.compose.ui.text.AnnotatedString(stringResource(it.titleRes))
+        },
+      )
+    }
 
     val sections = settingsSections(
       appearancePreferences = appearancePreferences,
       decoderPreferences = decoderPreferences,
       secureFolderPreferences = secureFolderPreferences,
+      onNavBarStyleClick = { showNavBarStyleDialog = true },
     ).mapNotNull { section ->
       val items = section.items.filter { !television || TvSettingsPolicy.supportsScreen(it.screen) }
       section.copy(items = items).takeIf { items.isNotEmpty() }
@@ -412,6 +430,7 @@ object PreferencesScreen : Screen {
     appearancePreferences: AppearancePreferences,
     decoderPreferences: DecoderPreferences,
     secureFolderPreferences: SecureFolderPreferences,
+    onNavBarStyleClick: () -> Unit,
   ): List<SettingsSection> {
     val colorScheme = MaterialTheme.colorScheme
     val isSecureFolderEntryHidden by secureFolderPreferences.isEntryPointHidden.collectAsState()
@@ -444,9 +463,10 @@ object PreferencesScreen : Screen {
             title = stringResource(R.string.pref_nav_bar_style_title),
             summary = navStyleSummary,
             icon = Icons.RoundedFilled.GridView,
-            screen = AppearancePreferencesScreen,
+            screen = PreferencesScreen,
             gradient = listOf(Color(0xFF00E5FF), Color(0xFF2979FF)),
             pastelColor = Color(0xFFBCE0FF),
+            onCustomClick = onNavBarStyleClick,
           ),
           SettingsDestination(
             title = stringResource(R.string.pref_appearance_category_liquid_glass),
