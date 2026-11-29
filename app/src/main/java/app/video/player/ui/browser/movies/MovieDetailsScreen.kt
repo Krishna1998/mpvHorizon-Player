@@ -162,8 +162,13 @@ data class MovieDetailsScreen(
     val thumbnailRepository = koinInject<ThumbnailRepository>()
     val playbackStateRepo = koinInject<PlaybackStateRepository>()
 
-    var video by remember { mutableStateOf<Video?>(null) }
-    var metadata by remember { mutableStateOf<MovieMetadata?>(null) }
+    val initialQuickVideo = remember(videoPath) {
+      MediaFileRepository.createQuickVideo(File(videoPath))
+    }
+    var video by remember(videoPath) { mutableStateOf(initialQuickVideo) }
+    var metadata by remember(videoPath) {
+      mutableStateOf(initialQuickVideo?.let { movieMetadataRepo.getMemoryCachedMetadata(it) })
+    }
     var isRefreshing by remember { mutableStateOf(false) }
     var isLoadingEpisodes by remember { mutableStateOf(false) }
     var isWatched by remember { mutableStateOf(false) }
@@ -228,62 +233,82 @@ data class MovieDetailsScreen(
       }
     }
 
-    // Initial load: video, series sibling scan, cached metadata + network enrichment, and playback progress
+    // Initial load: show cached data immediately, resolve MediaStore folder + network enrichment in parallel
     LaunchedEffect(videoPath) {
       withContext(Dispatchers.IO) {
-        val resolved = MediaFileRepository.getVideosFromFiles(context, listOf(File(videoPath))).firstOrNull()
-        withContext(Dispatchers.Main) {
-          video = resolved
-        }
-        if (resolved == null) return@withContext
-
-        val cached = movieMetadataRepo.getCachedMetadata(resolved)
+        val targetFile = File(videoPath)
+        val quickVideo = initialQuickVideo ?: MediaFileRepository.createQuickVideo(targetFile) ?: return@withContext
+        val cached = movieMetadataRepo.getCachedMetadata(quickVideo)
         if (cached != null) {
           withContext(Dispatchers.Main) {
             metadata = cached
           }
         }
 
+        val initialSeriesInfo = MovieClassifier.extractSeriesEpisodeInfo(quickVideo)
+        val parentPath = targetFile.parent.orEmpty()
+
         coroutineScope {
-          val seriesJob = async {
-            val seriesInfo = MovieClassifier.extractSeriesEpisodeInfo(resolved)
-            if (seriesInfo != null) {
-              withContext(Dispatchers.Main) { isLoadingEpisodes = true }
-              val parentDir = File(resolved.path).parentFile
-              val siblingFiles = parentDir?.listFiles()?.filter { it.isFile } ?: emptyList()
-              val siblingVideos = MediaFileRepository.getVideosFromFiles(context, siblingFiles)
-              val matched = siblingVideos.mapNotNull { v ->
-                val info = MovieClassifier.extractSeriesEpisodeInfo(v)
-                if (info != null && info.seriesKey == seriesInfo.seriesKey) v to info else null
-              }.sortedWith(compareBy({ it.second.season }, { it.second.episode }, { it.first.displayName }))
-              if (matched.size > 1) matched else emptyList()
+          val folderVideosJob = async {
+            if (parentPath.isNotBlank()) {
+              MediaFileRepository.getVideosInFolder(
+                context = context,
+                bucketId = parentPath,
+                scope = app.video.player.preferences.HiddenScanScope.LIBRARY,
+              )
             } else {
               emptyList()
             }
           }
 
-          val resolvedEpisodes = seriesJob.await()
-          val seasonsPresent = resolvedEpisodes.map { it.second.season }.distinct().sorted()
-
           val metaJob = async {
             if (cached == null) {
               withContext(Dispatchers.Main) { isRefreshing = true }
             }
+            val initialSeasons = listOfNotNull(initialSeriesInfo?.season)
             val fetched = movieMetadataRepo.getOrFetchMetadata(
-              video = resolved,
+              video = quickVideo,
               forceRefresh = false,
-              seasonsToEnrich = seasonsPresent,
+              seasonsToEnrich = initialSeasons,
             )
             withContext(Dispatchers.Main) {
               metadata = fetched
               isRefreshing = false
             }
+            fetched
           }
 
-          val playbackJob = async {
-            computePlaybackSnapshot(resolved, resolvedEpisodes)
+          val folderVideos = folderVideosJob.await()
+          val resolved = folderVideos.firstOrNull { it.path == videoPath }
+            ?: MediaFileRepository.getVideosFromFiles(context, listOf(targetFile)).firstOrNull()
+            ?: quickVideo
+
+          withContext(Dispatchers.Main) {
+            video = resolved
           }
 
+          val resolvedEpisodes = if (initialSeriesInfo != null) {
+            withContext(Dispatchers.Main) { isLoadingEpisodes = true }
+            val byPath = folderVideos.associateBy { it.path }
+            val matchedFromFolder = folderVideos.mapNotNull { v ->
+              val info = MovieClassifier.extractSeriesEpisodeInfo(v)
+              if (info != null && info.seriesKey == initialSeriesInfo.seriesKey) v to info else null
+            }
+            val extraUnindexed = targetFile.parentFile?.listFiles()?.filter { file ->
+              file.isFile && !byPath.containsKey(file.absolutePath)
+            }.orEmpty().mapNotNull { file ->
+              val stub = MediaFileRepository.createQuickVideo(file) ?: return@mapNotNull null
+              val info = MovieClassifier.extractSeriesEpisodeInfo(stub)
+              if (info != null && info.seriesKey == initialSeriesInfo.seriesKey) stub to info else null
+            }
+            val combined = (matchedFromFolder + extraUnindexed)
+              .sortedWith(compareBy({ it.second.season }, { it.second.episode }, { it.first.displayName }))
+            if (combined.size > 1) combined else emptyList()
+          } else {
+            emptyList()
+          }
+
+          val seasonsPresent = resolvedEpisodes.map { it.second.season }.distinct().sorted()
           withContext(Dispatchers.Main) {
             seriesEpisodes = resolvedEpisodes
             isLoadingEpisodes = false
@@ -293,7 +318,23 @@ data class MovieDetailsScreen(
             }
           }
 
-          metaJob.await()
+          val playbackJob = async {
+            computePlaybackSnapshot(resolved, resolvedEpisodes)
+          }
+
+          val baseMeta = metaJob.await()
+          if (initialSeriesInfo != null && seasonsPresent.isNotEmpty()) {
+            val enriched = movieMetadataRepo.enrichSeriesEpisodes(
+              video = resolved,
+              metadata = baseMeta,
+              seasons = seasonsPresent,
+              forceRefresh = false,
+            )
+            withContext(Dispatchers.Main) {
+              metadata = enriched
+            }
+          }
+
           playbackJob.await()
         }
       }
@@ -561,7 +602,7 @@ data class MovieDetailsScreen(
               var mediaInfoBadges by remember(currentVideo.path) {
                 mutableStateOf(videoToFormatBadges(currentVideo))
               }
-              LaunchedEffect(currentVideo.path) {
+              LaunchedEffect(currentVideo.path, currentVideo.uri) {
                 withContext(Dispatchers.IO) {
                   MediaInfoOps
                     .getMediaInfoReport(context, currentVideo.uri, currentVideo.displayName)

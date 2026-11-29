@@ -82,7 +82,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
@@ -1266,63 +1268,16 @@ fun MediaLibraryContent(
                 LaunchedEffect(videoPagerState.currentPage) {
                   videoSubTab = videoPagerState.currentPage
                 }
-                Column(
-                  modifier = Modifier
-                    .fillMaxSize()
-                    .padding(top = LocalBrowserTopBarContentPadding.current),
-                ) {
-                  Row(
-                    modifier = Modifier
-                      .fillMaxWidth()
-                      .padding(horizontal = 16.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                  ) {
-                    androidx.compose.material3.FilterChip(
-                      selected = videoPagerState.currentPage == 0,
-                      onClick = {
-                        videoSubTab = 0
-                        coroutineScope.launch { videoPagerState.animateScrollToPage(0) }
-                      },
-                      label = { Text("Folders") },
-                      leadingIcon = {
-                        app.video.player.ui.icons.Icon(
-                          imageVector = app.video.player.ui.icons.Icons.RoundedFilled.Folder,
-                          contentDescription = null,
-                          modifier = Modifier.size(16.dp),
-                        )
-                      },
-                      colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                      ),
-                    )
-                    androidx.compose.material3.FilterChip(
-                      selected = videoPagerState.currentPage == 1,
-                      onClick = {
-                        videoSubTab = 1
-                        coroutineScope.launch { videoPagerState.animateScrollToPage(1) }
-                      },
-                      label = { Text("All Videos (${pageVideosWithInfo.size})") },
-                      leadingIcon = {
-                        app.video.player.ui.icons.Icon(
-                          imageVector = app.video.player.ui.icons.Icons.RoundedFilled.VideoLibrary,
-                          contentDescription = null,
-                          modifier = Modifier.size(16.dp),
-                        )
-                      },
-                      colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                      ),
-                    )
-                  }
+                val baseTopPadding = LocalBrowserTopBarContentPadding.current
+                val density = LocalDensity.current
+                var videoChipsHeight by remember { mutableStateOf(44.dp) }
+                Box(modifier = Modifier.fillMaxSize()) {
                   androidx.compose.runtime.CompositionLocalProvider(
-                    LocalBrowserTopBarContentPadding provides 0.dp,
+                    LocalBrowserTopBarContentPadding provides (baseTopPadding + videoChipsHeight),
                   ) {
                     androidx.compose.foundation.pager.HorizontalPager(
                       state = videoPagerState,
-                      modifier = Modifier.weight(1f).fillMaxWidth(),
+                      modifier = Modifier.fillMaxSize(),
                     ) { subPage ->
                       if (subPage == 0) {
                         app.video.player.ui.browser.folderlist.FolderListScreen.MediaStoreFolderListContent(
@@ -1365,20 +1320,232 @@ fun MediaLibraryContent(
                       }
                     }
                   }
+
+                  val chipColors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.82f),
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                  )
+                  Row(
+                    modifier = Modifier
+                      .align(Alignment.TopStart)
+                      .fillMaxWidth()
+                      .padding(top = baseTopPadding)
+                      .onSizeChanged { size ->
+                        videoChipsHeight = with(density) { size.height.toDp() }
+                      }
+                      .padding(horizontal = 16.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    androidx.compose.material3.FilterChip(
+                      selected = videoPagerState.currentPage == 0,
+                      onClick = {
+                        videoSubTab = 0
+                        coroutineScope.launch { videoPagerState.animateScrollToPage(0) }
+                      },
+                      label = { Text("Folders") },
+                      leadingIcon = {
+                        app.video.player.ui.icons.Icon(
+                          imageVector = app.video.player.ui.icons.Icons.RoundedFilled.Folder,
+                          contentDescription = null,
+                          modifier = Modifier.size(16.dp),
+                        )
+                      },
+                      colors = chipColors,
+                    )
+                    androidx.compose.material3.FilterChip(
+                      selected = videoPagerState.currentPage == 1,
+                      onClick = {
+                        videoSubTab = 1
+                        coroutineScope.launch { videoPagerState.animateScrollToPage(1) }
+                      },
+                      label = { Text("All Videos (${pageVideosWithInfo.size})") },
+                      leadingIcon = {
+                        app.video.player.ui.icons.Icon(
+                          imageVector = app.video.player.ui.icons.Icons.RoundedFilled.VideoLibrary,
+                          contentDescription = null,
+                          modifier = Modifier.size(16.dp),
+                        )
+                      },
+                      colors = chipColors,
+                    )
+                  }
                 }
               } else if (pageType == MediaLibraryTabItem.Audio && !isSearching) {
                 val pageFavoriteAudioVideos = remember(pageVideosWithInfo, favoriteAudioPaths) {
                   pageVideosWithInfo.filter { favoriteAudioPaths.contains(it.video.path) }
                 }
-                Column(
-                  modifier = Modifier
-                    .fillMaxSize()
-                    .padding(top = LocalBrowserTopBarContentPadding.current),
-                ) {
+                val baseTopPadding = LocalBrowserTopBarContentPadding.current
+                val density = LocalDensity.current
+                var audioChipsHeight by remember(activeMusicSubTabs.size) {
+                  mutableStateOf(if (activeMusicSubTabs.size > 1) 44.dp else 0.dp)
+                }
+                Box(modifier = Modifier.fillMaxSize()) {
+                  androidx.compose.runtime.CompositionLocalProvider(
+                    LocalBrowserTopBarContentPadding provides (baseTopPadding + audioChipsHeight),
+                  ) {
+                    androidx.compose.animation.AnimatedContent(
+                      targetState = currentAudioSubTab,
+                      transitionSpec = {
+                        (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180)) +
+                          androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(200)) { it / 16 }) togetherWith
+                          androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(140))
+                      },
+                      label = "audio_subtab_transition",
+                      modifier = Modifier.fillMaxSize(),
+                    ) { activeAudioTab ->
+                      when (activeAudioTab) {
+                        "ALL_MUSIC" -> {
+                          VideoListContent(
+                            folderId = "media_library_audio",
+                            videosWithInfo = pageVideosWithInfo,
+                            isLoading = isLoading && videos.isEmpty(),
+                            isRefreshing = isRefreshing,
+                            recentlyPlayedFilePath = recentlyPlayedFilePath,
+                            videosWereDeletedOrMoved = videosWereDeletedOrMoved,
+                            autoScrollToLastPlayed = autoScrollToLastPlayed,
+                            onRefresh = { viewModel.refresh() },
+                            selectionManager = selectionManager,
+                            onVideoClick = { video ->
+                              if (selectionManager.isInSelectionMode) {
+                                selectionManager.toggleFromUser(video)
+                              } else {
+                                playFromMediaLibrary(video)
+                              }
+                            },
+                            onVideoLongClick = { video -> selectionManager.handleLongClick(video) },
+                            isFabVisible = isFabVisible,
+                            modifier = Modifier.fillMaxSize(),
+                            showFloatingBottomBar = showFloatingBottomBar,
+                            mediaLayoutMode = mediaLayoutMode,
+                            isAudio = true,
+                            musicCoverArtSize = musicCoverArtSize,
+                            isFabExpanded = isFabExpanded.value,
+                            onFabExpandedChange = { isFabExpanded.value = it },
+                            headerContent = null,
+                          )
+                        }
+                        "FAVORITES" -> {
+                          if (pageFavoriteAudioVideos.isEmpty()) {
+                            Box(
+                              modifier = Modifier
+                                .fillMaxSize()
+                                .padding(top = LocalBrowserTopBarContentPadding.current),
+                              contentAlignment = Alignment.Center,
+                            ) {
+                              app.video.player.ui.browser.states.EmptyState(
+                                icon = app.video.player.ui.icons.Icons.RoundedFilled.Favorite,
+                                title = "No Favorite Songs",
+                                message = "Songs you mark as favorite will appear here",
+                              )
+                            }
+                          } else {
+                            VideoListContent(
+                              folderId = "media_library_audio_favorites",
+                              videosWithInfo = pageFavoriteAudioVideos,
+                              isLoading = false,
+                              isRefreshing = isRefreshing,
+                              recentlyPlayedFilePath = recentlyPlayedFilePath,
+                              videosWereDeletedOrMoved = videosWereDeletedOrMoved,
+                              autoScrollToLastPlayed = autoScrollToLastPlayed,
+                              onRefresh = { viewModel.refresh() },
+                              selectionManager = selectionManager,
+                              onVideoClick = { video ->
+                                if (selectionManager.isInSelectionMode) {
+                                  selectionManager.toggleFromUser(video)
+                                } else {
+                                  playFromMediaLibrary(video, customPlaylist = pageFavoriteAudioVideos.map { it.video })
+                                }
+                              },
+                              onVideoLongClick = { video -> selectionManager.handleLongClick(video) },
+                              isFabVisible = isFabVisible,
+                              modifier = Modifier.fillMaxSize(),
+                              showFloatingBottomBar = showFloatingBottomBar,
+                              mediaLayoutMode = mediaLayoutMode,
+                              isAudio = true,
+                              musicCoverArtSize = musicCoverArtSize,
+                              isFabExpanded = isFabExpanded.value,
+                              onFabExpandedChange = { isFabExpanded.value = it },
+                              headerContent = null,
+                            )
+                          }
+                        }
+                        "PLAYLISTS" -> {
+                          app.video.player.ui.browser.playlist.PlaylistScreen.PlaylistScreenContent(
+                            audioOnly = true,
+                            embedded = true,
+                            searchQuery = searchQuery,
+                          )
+                        }
+                        "FOLDERS" -> {
+                          app.video.player.ui.browser.folderlist.FolderListScreen.MediaStoreFolderListContent(
+                            audioOnly = true,
+                            videoOnly = false,
+                            embedded = true,
+                            searchQuery = searchQuery,
+                          )
+                        }
+                        "ALBUMS" -> {
+                          AlbumsTabContent(
+                            albums = musicAlbums,
+                            viewMode = musicViewMode,
+                            coverArtSizeDp = musicCoverArtSize,
+                            gridCoverArtSizeDp = gridCoverArtSizeDp,
+                            onAlbumClick = { album ->
+                              if (albumSelectionManager.isInSelectionMode) {
+                                albumSelectionManager.toggleFromUser(album)
+                              } else {
+                                musicViewModel.selectAlbum(album)
+                              }
+                            },
+                            onAlbumLongClick = { album ->
+                              albumSelectionManager.toggle(album)
+                            },
+                            selectionManager = albumSelectionManager,
+                            listState = albumsListState,
+                            gridState = albumsGridState,
+                          )
+                        }
+                        "ARTISTS" -> {
+                          ArtistsTabContent(
+                            artists = musicArtists,
+                            viewMode = musicViewMode,
+                            coverArtSizeDp = musicCoverArtSize,
+                            gridCoverArtSizeDp = gridCoverArtSizeDp,
+                            onArtistClick = { artist ->
+                              if (artistSelectionManager.isInSelectionMode) {
+                                artistSelectionManager.toggleFromUser(artist)
+                              } else {
+                                musicViewModel.selectArtist(artist)
+                              }
+                            },
+                            onArtistLongClick = { artist ->
+                              artistSelectionManager.toggle(artist)
+                            },
+                            selectionManager = artistSelectionManager,
+                            listState = artistsListState,
+                            gridState = artistsGridState,
+                          )
+                        }
+                      }
+                    }
+                  }
+
                   if (activeMusicSubTabs.size > 1) {
+                    val audioChipColors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                      containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.82f),
+                      selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                      selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
                     Row(
                       modifier = Modifier
+                        .align(Alignment.TopStart)
                         .fillMaxWidth()
+                        .padding(top = baseTopPadding)
+                        .onSizeChanged { size ->
+                          audioChipsHeight = with(density) { size.height.toDp() }
+                        }
                         .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp, vertical = 2.dp),
                       horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1398,10 +1565,7 @@ fun MediaLibraryContent(
                                   modifier = Modifier.size(16.dp),
                                 )
                               },
-                              colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                              ),
+                              colors = audioChipColors,
                             )
                           }
                           "FAVORITES" -> {
@@ -1417,10 +1581,7 @@ fun MediaLibraryContent(
                                   tint = if (currentAudioSubTab == "FAVORITES") Color(0xFFFF4081) else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                               },
-                              colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                              ),
+                              colors = audioChipColors,
                             )
                           }
                           "PLAYLISTS" -> {
@@ -1435,10 +1596,7 @@ fun MediaLibraryContent(
                                   modifier = Modifier.size(16.dp),
                                 )
                               },
-                              colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                              ),
+                              colors = audioChipColors,
                             )
                           }
                           "FOLDERS" -> {
@@ -1453,10 +1611,7 @@ fun MediaLibraryContent(
                                   modifier = Modifier.size(16.dp),
                                 )
                               },
-                              colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                              ),
+                              colors = audioChipColors,
                             )
                           }
                           "ALBUMS" -> {
@@ -1471,10 +1626,7 @@ fun MediaLibraryContent(
                                   modifier = Modifier.size(16.dp),
                                 )
                               },
-                              colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                              ),
+                              colors = audioChipColors,
                             )
                           }
                           "ARTISTS" -> {
@@ -1489,153 +1641,10 @@ fun MediaLibraryContent(
                                   modifier = Modifier.size(16.dp),
                                 )
                               },
-                              colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                              ),
+                              colors = audioChipColors,
                             )
                           }
                         }
-                      }
-                    }
-                  }
-                  androidx.compose.animation.AnimatedContent(
-                    targetState = currentAudioSubTab,
-                    transitionSpec = {
-                      (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180)) +
-                        androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(200)) { it / 16 }) togetherWith
-                        androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(140))
-                    },
-                    label = "audio_subtab_transition",
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                  ) { activeAudioTab ->
-                    when (activeAudioTab) {
-                      "ALL_MUSIC" -> {
-                        VideoListContent(
-                          folderId = "media_library_audio",
-                          videosWithInfo = pageVideosWithInfo,
-                          isLoading = isLoading && videos.isEmpty(),
-                          isRefreshing = isRefreshing,
-                          recentlyPlayedFilePath = recentlyPlayedFilePath,
-                          videosWereDeletedOrMoved = videosWereDeletedOrMoved,
-                          autoScrollToLastPlayed = autoScrollToLastPlayed,
-                          onRefresh = { viewModel.refresh() },
-                          selectionManager = selectionManager,
-                          onVideoClick = { video ->
-                            if (selectionManager.isInSelectionMode) {
-                              selectionManager.toggleFromUser(video)
-                            } else {
-                              playFromMediaLibrary(video)
-                            }
-                          },
-                          onVideoLongClick = { video -> selectionManager.handleLongClick(video) },
-                          isFabVisible = isFabVisible,
-                          modifier = Modifier.fillMaxSize(),
-                          showFloatingBottomBar = showFloatingBottomBar,
-                          mediaLayoutMode = mediaLayoutMode,
-                          isAudio = true,
-                          musicCoverArtSize = musicCoverArtSize,
-                          isFabExpanded = isFabExpanded.value,
-                          onFabExpandedChange = { isFabExpanded.value = it },
-                          headerContent = null,
-                        )
-                      }
-                      "FAVORITES" -> {
-                        if (pageFavoriteAudioVideos.isEmpty()) {
-                          Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            app.video.player.ui.browser.states.EmptyState(
-                              icon = app.video.player.ui.icons.Icons.RoundedFilled.Favorite,
-                              title = "No Favorite Songs",
-                              message = "Songs you mark as favorite will appear here",
-                            )
-                          }
-                        } else {
-                          VideoListContent(
-                            folderId = "media_library_audio_favorites",
-                            videosWithInfo = pageFavoriteAudioVideos,
-                            isLoading = false,
-                            isRefreshing = isRefreshing,
-                            recentlyPlayedFilePath = recentlyPlayedFilePath,
-                            videosWereDeletedOrMoved = videosWereDeletedOrMoved,
-                            autoScrollToLastPlayed = autoScrollToLastPlayed,
-                            onRefresh = { viewModel.refresh() },
-                            selectionManager = selectionManager,
-                            onVideoClick = { video ->
-                              if (selectionManager.isInSelectionMode) {
-                                selectionManager.toggleFromUser(video)
-                              } else {
-                                playFromMediaLibrary(video, customPlaylist = pageFavoriteAudioVideos.map { it.video })
-                              }
-                            },
-                            onVideoLongClick = { video -> selectionManager.handleLongClick(video) },
-                            isFabVisible = isFabVisible,
-                            modifier = Modifier.fillMaxSize(),
-                            showFloatingBottomBar = showFloatingBottomBar,
-                            mediaLayoutMode = mediaLayoutMode,
-                            isAudio = true,
-                            musicCoverArtSize = musicCoverArtSize,
-                            isFabExpanded = isFabExpanded.value,
-                            onFabExpandedChange = { isFabExpanded.value = it },
-                            headerContent = null,
-                          )
-                        }
-                      }
-                      "PLAYLISTS" -> {
-                        app.video.player.ui.browser.playlist.PlaylistScreen.PlaylistScreenContent(
-                          audioOnly = true,
-                          embedded = true,
-                          searchQuery = searchQuery,
-                        )
-                      }
-                      "FOLDERS" -> {
-                        app.video.player.ui.browser.folderlist.FolderListScreen.MediaStoreFolderListContent(
-                          audioOnly = true,
-                          videoOnly = false,
-                          embedded = true,
-                          searchQuery = searchQuery,
-                        )
-                      }
-                      "ALBUMS" -> {
-                        AlbumsTabContent(
-                          albums = musicAlbums,
-                          viewMode = musicViewMode,
-                          coverArtSizeDp = musicCoverArtSize,
-                          gridCoverArtSizeDp = gridCoverArtSizeDp,
-                          onAlbumClick = { album ->
-                            if (albumSelectionManager.isInSelectionMode) {
-                              albumSelectionManager.toggleFromUser(album)
-                            } else {
-                              musicViewModel.selectAlbum(album)
-                            }
-                          },
-                          onAlbumLongClick = { album ->
-                            albumSelectionManager.toggle(album)
-                          },
-                          selectionManager = albumSelectionManager,
-                          listState = albumsListState,
-                          gridState = albumsGridState,
-                        )
-                      }
-                      "ARTISTS" -> {
-                        ArtistsTabContent(
-                          artists = musicArtists,
-                          viewMode = musicViewMode,
-                          coverArtSizeDp = musicCoverArtSize,
-                          gridCoverArtSizeDp = gridCoverArtSizeDp,
-                          onArtistClick = { artist ->
-                            if (artistSelectionManager.isInSelectionMode) {
-                              artistSelectionManager.toggleFromUser(artist)
-                            } else {
-                              musicViewModel.selectArtist(artist)
-                            }
-                          },
-                          onArtistLongClick = { artist ->
-                            artistSelectionManager.toggle(artist)
-                          },
-                          selectionManager = artistSelectionManager,
-                          listState = artistsListState,
-                          gridState = artistsGridState,
-                        )
                       }
                     }
                   }

@@ -23,6 +23,9 @@ import app.video.player.repository.subtitle.SubtitleProvider
 import app.video.player.utils.media.resolveSubtitleStorageDirectory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -772,20 +775,24 @@ class WyzieSearchRepository(
   ): Result<WyzieTmdbResult?> =
     withContext(Dispatchers.IO) {
       try {
+        var cinemetaFallbackCache: List<WyzieTmdbResult>? = null
         val candidates = buildList {
           addAll(runCatching { tmdbSearch(query) }.getOrDefault(emptyList()))
           if (isEmpty() && !year.isNullOrBlank()) {
             addAll(runCatching { tmdbSearch("$query $year") }.getOrDefault(emptyList()))
           }
           if (isEmpty()) {
-            addAll(runCatching { cinemetaSearchMedia(query) }.getOrDefault(emptyList()))
+            val cinemeta = runCatching { cinemetaSearchMedia(query) }.getOrDefault(emptyList())
+            cinemetaFallbackCache = cinemeta
+            addAll(cinemeta)
           }
         }
         val matched = when {
           expectedMediaType != null -> {
             WyzieMediaMatcher.pickBest(candidates, expectedMediaType, query, year)
               ?: run {
-                val cinemetaCandidates = runCatching { cinemetaSearchMedia(query) }.getOrDefault(emptyList())
+                val cinemetaCandidates = cinemetaFallbackCache
+                  ?: runCatching { cinemetaSearchMedia(query) }.getOrDefault(emptyList())
                 WyzieMediaMatcher.pickBest(cinemetaCandidates, expectedMediaType, query, year)
               }
               ?: bestTmdbResult(candidates.filter { it.mediaType.equals(expectedMediaType, ignoreCase = true) }, year)
@@ -896,43 +903,46 @@ class WyzieSearchRepository(
       }
     }
 
-  private suspend fun cinemetaSearchMedia(query: String): List<WyzieTmdbResult> {
+  private suspend fun cinemetaSearchMedia(query: String): List<WyzieTmdbResult> = coroutineScope {
     val encoded = URLEncoder.encode(query, "UTF-8")
-    val results = mutableListOf<WyzieTmdbResult>()
-    listOf("series" to "tv", "movie" to "movie").forEach { (catalogType, mediaType) ->
-      val url = "$cinemetaBase/catalog/$catalogType/top/search=$encoded.json"
-      try {
-        val req = Request.Builder().url(url).header("User-Agent", "Mozilla/5.0 (Linux; Android 14)").build()
-        client.newCall(req).awaitResponse().use { resp ->
-          if (!resp.isSuccessful) return@forEach
-          val body = resp.body.string()
-          val parsed = json.decodeFromString<CinemetaSearchResponse>(body)
-          parsed.metas.take(10).forEach { meta ->
-            val ttId = meta.id.takeIf { it.startsWith("tt") } ?: meta.imdbId
-            val numericId = meta.id.removePrefix("tt").toIntOrNull() ?: meta.id.hashCode()
-            if (ttId != null) {
-              idToTtCache[numericId] = ttId
+    val perCatalogResults = listOf("series" to "tv", "movie" to "movie").map { (catalogType, mediaType) ->
+      async {
+        val url = "$cinemetaBase/catalog/$catalogType/top/search=$encoded.json"
+        val found = mutableListOf<WyzieTmdbResult>()
+        try {
+          val req = Request.Builder().url(url).header("User-Agent", "Mozilla/5.0 (Linux; Android 14)").build()
+          client.newCall(req).awaitResponse().use { resp ->
+            if (!resp.isSuccessful) return@use
+            val body = resp.body.string()
+            val parsed = json.decodeFromString<CinemetaSearchResponse>(body)
+            parsed.metas.take(10).forEach { meta ->
+              val ttId = meta.id.takeIf { it.startsWith("tt") } ?: meta.imdbId
+              val numericId = meta.id.removePrefix("tt").toIntOrNull() ?: meta.id.hashCode()
+              if (ttId != null) {
+                idToTtCache[numericId] = ttId
+              }
+              found.add(
+                WyzieTmdbResult(
+                  id = numericId,
+                  mediaType = mediaType,
+                  title = meta.name,
+                  releaseYear = meta.releaseInfo?.take(4),
+                  poster = meta.poster,
+                  backdrop = meta.background,
+                  overview = meta.description ?: meta.overview,
+                  imdbId = ttId,
+                ),
+              )
             }
-            results.add(
-              WyzieTmdbResult(
-                id = numericId,
-                mediaType = mediaType,
-                title = meta.name,
-                releaseYear = meta.releaseInfo?.take(4),
-                poster = meta.poster,
-                backdrop = meta.background,
-                overview = meta.description ?: meta.overview,
-                imdbId = ttId,
-              ),
-            )
           }
+        } catch (cancellation: CancellationException) {
+          throw cancellation
+        } catch (_: Exception) {
         }
-      } catch (cancellation: CancellationException) {
-        throw cancellation
-      } catch (_: Exception) {
+        found
       }
-    }
-    return results.distinctBy { it.id to it.mediaType }
+    }.awaitAll().flatten()
+    perCatalogResults.distinctBy { it.id to it.mediaType }
   }
 
   private suspend fun cinemetaGetTvShowDetails(ttId: String, originalId: Int): WyzieTvShowDetails {

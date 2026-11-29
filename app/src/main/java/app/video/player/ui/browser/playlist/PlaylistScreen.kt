@@ -84,7 +84,10 @@ import app.video.player.ui.browser.cards.MediaSelectionListGap
 import app.video.player.ui.browser.cards.mediaSelectionNeighbors
 import app.video.player.ui.browser.components.BrowserTopBar
 import app.video.player.ui.browser.components.ExpressiveScrollBar
+import app.video.player.ui.browser.components.LocalBrowserTopBarContentPadding
+import app.video.player.ui.browser.components.ProvideBrowserTopBarBackdrop
 import app.video.player.ui.browser.components.fastScrollGlyph
+import app.video.player.ui.browser.components.withoutTop
 import app.video.player.ui.browser.dialogs.DeleteConfirmationDialog
 import app.video.player.ui.browser.dialogs.PlaylistSortDialog
 import app.video.player.ui.browser.fab.FabPlacement
@@ -293,6 +296,7 @@ object PlaylistScreen : Screen {
       )
     }
 
+    ProvideBrowserTopBarBackdrop { topBarSourceModifier ->
     Scaffold(
       containerColor = wallpaperAwareBackgroundColor(),
       contentWindowInsets = if (embedded) WindowInsets(0, 0, 0, 0) else ScaffoldDefaults.contentWindowInsets,
@@ -361,16 +365,27 @@ object PlaylistScreen : Screen {
         }
       },
     ) { paddingValues ->
+      val screenTopPadding = if (embedded) LocalBrowserTopBarContentPadding.current else paddingValues.calculateTopPadding()
+      val bodyPadding = if (embedded) paddingValues else paddingValues.withoutTop()
+      val bodyModifier = if (embedded) {
+        Modifier.fillMaxSize().padding(bodyPadding)
+      } else {
+        Modifier.fillMaxSize().then(topBarSourceModifier).padding(bodyPadding)
+      }
+      androidx.compose.runtime.CompositionLocalProvider(
+        LocalBrowserTopBarContentPadding provides (if (audioOnly) screenTopPadding else 0.dp),
+      ) {
       Column(
         modifier =
-          Modifier
-            .fillMaxSize()
-            .padding(paddingValues)
+          bodyModifier
             .onSizeChanged { contentWidthDp = with(density) { it.width.toDp().value.toInt() } },
       ) {
         if (!audioOnly) {
           SingleChoiceSegmentedButtonRow(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(top = screenTopPadding)
+              .padding(horizontal = 16.dp, vertical = 8.dp),
           ) {
             MediaLibraryType.entries.forEachIndexed { index, type ->
               SegmentedButton(
@@ -501,6 +516,8 @@ object PlaylistScreen : Screen {
           }
         }
       }
+      }
+    }
     }
 
     PlaylistActionSheet(
@@ -663,6 +680,7 @@ object PlaylistScreen : Screen {
       listState = listState,
       modifier = modifier.fillMaxSize(),
     ) {
+      val topBarPadding = LocalBrowserTopBarContentPadding.current
       if (isGridMode) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
           val configuration = androidx.compose.ui.platform.LocalConfiguration.current
@@ -680,7 +698,7 @@ object PlaylistScreen : Screen {
             columns = GridCells.Fixed(folderGridColumns),
             state = gridState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = bottomPadding),
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = topBarPadding + 4.dp, bottom = bottomPadding),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
           ) {
@@ -719,7 +737,7 @@ object PlaylistScreen : Screen {
               modifier =
                 Modifier
                   .align(Alignment.CenterEnd)
-                  .padding(end = 2.dp, top = 6.dp, bottom = bottomOverlayClearance + 6.dp)
+                  .padding(end = 2.dp, top = topBarPadding + 6.dp, bottom = bottomOverlayClearance + 6.dp)
                   .graphicsLayer { alpha = scrollbarAlpha },
             )
           }
@@ -729,7 +747,7 @@ object PlaylistScreen : Screen {
           LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = bottomPadding),
+            contentPadding = PaddingValues(start = 8.dp, top = topBarPadding, end = 8.dp, bottom = bottomPadding),
             verticalArrangement = Arrangement.spacedBy(MediaSelectionListGap),
           ) {
             items(count = playlistsWithCount.size, key = { playlistsWithCount[it].playlist.id }) { index ->
@@ -755,7 +773,7 @@ object PlaylistScreen : Screen {
               modifier =
                 Modifier
                   .align(Alignment.CenterEnd)
-                  .padding(end = 2.dp, top = 6.dp, bottom = bottomOverlayClearance + 6.dp)
+                  .padding(end = 2.dp, top = topBarPadding + 6.dp, bottom = bottomOverlayClearance + 6.dp)
                   .graphicsLayer { alpha = scrollbarAlpha },
             )
           }

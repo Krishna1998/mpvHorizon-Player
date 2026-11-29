@@ -84,6 +84,7 @@ import androidx.compose.material3.animateFloatingActionButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -106,7 +107,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -139,6 +142,9 @@ import app.video.player.presentation.components.captureLiquidGlassBackdrop
 import app.video.player.ui.browser.components.BrowserBottomBar
 import app.video.player.ui.browser.components.rememberBrowserBottomBarBackdrop
 import app.video.player.ui.browser.components.BrowserTopBar
+import app.video.player.ui.browser.components.LocalBrowserTopBarContentPadding
+import app.video.player.ui.browser.components.ProvideBrowserTopBarBackdrop
+import app.video.player.ui.browser.components.withoutTop
 import app.video.player.ui.browser.components.QueueInsertion
 import app.video.player.ui.browser.components.addVideosToPlaybackQueue
 import app.video.player.ui.browser.components.rememberSwipePlaybackInfo
@@ -483,24 +489,13 @@ fun MusicLibraryContent(
 
   val bottomBarBackdrop = rememberBrowserBottomBarBackdrop()
 
+  ProvideBrowserTopBarBackdrop { topBarSourceModifier ->
   Box(modifier = modifier.fillMaxSize()) {
     Scaffold(
       modifier = Modifier.fillMaxSize().captureLiquidGlassBackdrop(bottomBarBackdrop),
       containerColor = app.video.player.ui.theme.wallpaperAwareBackgroundColor(),
     topBar = {
-      Column(
-        modifier = Modifier
-          .fillMaxWidth()
-          .background(
-            if (app.video.player.ui.theme.LocalAppWallpaperActive.current) {
-              Color.Transparent
-            } else if (MaterialTheme.colorScheme.background == Color.Black) {
-              Color.Black
-            } else {
-              MaterialTheme.colorScheme.surfaceContainer
-            }
-          )
-      ) {
+      Column(modifier = Modifier.fillMaxWidth()) {
         if (isSearchActive) {
           InlineSearchBar(
             query = searchQuery,
@@ -634,100 +629,6 @@ fun MusicLibraryContent(
             availableFields = selectedTab.availableSortFields,
           )
         }
-
-        LazyRow(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          items(visibleTabs.size, key = { visibleTabs[it].name }) { index ->
-            val tab = visibleTabs[index]
-            val isSelected = pagerState.currentPage == index
-            val count = when (tab) {
-              MusicTab.SONGS -> songs.size
-              MusicTab.ALBUMS -> albums.size
-              MusicTab.ARTISTS -> artists.size
-              MusicTab.PLAYLISTS -> playlists.size
-              MusicTab.FAVORITES -> favoriteSongs.size
-              MusicTab.FOLDERS -> null
-            }
-            val tabIcon = when (tab) {
-              MusicTab.SONGS -> Icons.RoundedFilled.Audiotrack
-              MusicTab.ALBUMS -> Icons.RoundedFilled.VideoLibrary
-              MusicTab.ARTISTS -> Icons.RoundedFilled.Person
-              MusicTab.PLAYLISTS -> Icons.RoundedFilled.QueueMusic
-              MusicTab.FOLDERS -> Icons.RoundedFilled.Folder
-              MusicTab.FAVORITES -> Icons.RoundedFilled.Favorite
-            }
-            val pillShape = RoundedCornerShape(14.dp)
-            val pillContainerColor by androidx.compose.animation.animateColorAsState(
-              targetValue = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f),
-              animationSpec = app.video.player.ui.theme.AppMotion.Effect.Color,
-              label = "music_tab_pill_bg",
-            )
-            val pillContentColor by androidx.compose.animation.animateColorAsState(
-              targetValue = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-              animationSpec = app.video.player.ui.theme.AppMotion.Effect.Color,
-              label = "music_tab_pill_fg",
-            )
-            Surface(
-              modifier = Modifier
-                .clip(pillShape)
-                .clickable {
-                  if (selectedTab != tab) navigationHaptics.selection(true)
-                  musicViewModel.setTab(tab)
-                },
-              shape = pillShape,
-              color = pillContainerColor,
-              border = if (!isSelected) {
-                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-              } else null,
-              shadowElevation = if (isSelected) 3.dp else 0.dp,
-            ) {
-              Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-              ) {
-                Icon(
-                  imageVector = tabIcon,
-                  contentDescription = null,
-                  modifier = Modifier.size(16.dp),
-                  tint = pillContentColor,
-                )
-                Text(
-                  text = stringResource(tab.titleRes),
-                  style = MaterialTheme.typography.labelLarge,
-                  fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                  color = pillContentColor,
-                  maxLines = 1,
-                  softWrap = false,
-                )
-                if (count != null && count > 0) {
-                  Surface(
-                    shape = CircleShape,
-                    color = if (isSelected) {
-                      MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.22f)
-                    } else {
-                      MaterialTheme.colorScheme.surfaceVariant
-                    },
-                  ) {
-                    Text(
-                      text = count.toString(),
-                      style = MaterialTheme.typography.labelSmall,
-                      fontWeight = FontWeight.Bold,
-                      color = pillContentColor,
-                      modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-                    )
-                  }
-                }
-              }
-            }
-          }
-        }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f))
       }
     },
     floatingActionButton = {
@@ -888,16 +789,29 @@ fun MusicLibraryContent(
       }
     },
   ) { innerPadding ->
+    val topBarPadding = innerPadding.calculateTopPadding()
+    val bodyPadding = innerPadding.withoutTop()
+    val density = LocalDensity.current
+    var tabPillsHeight by remember { mutableStateOf(48.dp) }
+
     Box(
       modifier = Modifier
         .fillMaxSize()
-        .padding(innerPadding)
+        .then(topBarSourceModifier),
     ) {
-      PullRefreshBox(
-        isRefreshing = isRefreshing,
-        onRefresh = { musicViewModel.refreshLibrary(context) },
-        modifier = Modifier.fillMaxSize()
+      Box(
+        modifier = Modifier
+          .fillMaxSize()
+          .padding(bodyPadding),
       ) {
+        CompositionLocalProvider(
+          LocalBrowserTopBarContentPadding provides (topBarPadding + tabPillsHeight),
+        ) {
+          PullRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = { musicViewModel.refreshLibrary(context) },
+            modifier = Modifier.fillMaxSize(),
+          ) {
         // Playlists are not part of the condition: the Favorites playlist always exists, which kept
         // the first scan from ever showing this and flashed "No songs found" instead.
         if (isLoading && songs.isEmpty() && albums.isEmpty() && artists.isEmpty()) {
@@ -1035,13 +949,114 @@ fun MusicLibraryContent(
                 gridState = playlistsGridState,
               )
 
-              // Reuse the exact same folder-browsing screen Home uses for videos,
-              // just scoped to audio (audioOnly = true).
-              MusicTab.FOLDERS -> FolderListScreen.MediaStoreFolderListContent(
-                audioOnly = true,
-                embedded = true,
-                searchQuery = searchQuery,
-              )
+                // Reuse the exact same folder-browsing screen Home uses for videos,
+                // just scoped to audio (audioOnly = true).
+                MusicTab.FOLDERS -> FolderListScreen.MediaStoreFolderListContent(
+                  audioOnly = true,
+                  embedded = true,
+                  searchQuery = searchQuery,
+                )
+              }
+            }
+          }
+        }
+        }
+
+        // Floating translucent Music sub-tab pills right below BrowserTopBar so lists scroll behind both.
+        LazyRow(
+          modifier = Modifier
+            .align(Alignment.TopStart)
+            .fillMaxWidth()
+            .padding(top = topBarPadding)
+            .onSizeChanged { size ->
+              tabPillsHeight = with(density) { size.height.toDp() }
+            }
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          items(visibleTabs.size, key = { visibleTabs[it].name }) { index ->
+            val tab = visibleTabs[index]
+            val isSelected = pagerState.currentPage == index
+            val count = when (tab) {
+              MusicTab.SONGS -> songs.size
+              MusicTab.ALBUMS -> albums.size
+              MusicTab.ARTISTS -> artists.size
+              MusicTab.PLAYLISTS -> playlists.size
+              MusicTab.FAVORITES -> favoriteSongs.size
+              MusicTab.FOLDERS -> null
+            }
+            val tabIcon = when (tab) {
+              MusicTab.SONGS -> Icons.RoundedFilled.Audiotrack
+              MusicTab.ALBUMS -> Icons.RoundedFilled.VideoLibrary
+              MusicTab.ARTISTS -> Icons.RoundedFilled.Person
+              MusicTab.PLAYLISTS -> Icons.RoundedFilled.QueueMusic
+              MusicTab.FOLDERS -> Icons.RoundedFilled.Folder
+              MusicTab.FAVORITES -> Icons.RoundedFilled.Favorite
+            }
+            val pillShape = RoundedCornerShape(14.dp)
+            val pillContainerColor by androidx.compose.animation.animateColorAsState(
+              targetValue = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.82f),
+              animationSpec = app.video.player.ui.theme.AppMotion.Effect.Color,
+              label = "music_tab_pill_bg",
+            )
+            val pillContentColor by androidx.compose.animation.animateColorAsState(
+              targetValue = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+              animationSpec = app.video.player.ui.theme.AppMotion.Effect.Color,
+              label = "music_tab_pill_fg",
+            )
+            Surface(
+              modifier = Modifier
+                .clip(pillShape)
+                .clickable {
+                  if (selectedTab != tab) navigationHaptics.selection(true)
+                  musicViewModel.setTab(tab)
+                },
+              shape = pillShape,
+              color = pillContainerColor,
+              border = if (!isSelected) {
+                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+              } else null,
+              shadowElevation = if (isSelected) 3.dp else 0.dp,
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                Icon(
+                  imageVector = tabIcon,
+                  contentDescription = null,
+                  modifier = Modifier.size(16.dp),
+                  tint = pillContentColor,
+                )
+                Text(
+                  text = stringResource(tab.titleRes),
+                  style = MaterialTheme.typography.labelLarge,
+                  fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                  color = pillContentColor,
+                  maxLines = 1,
+                  softWrap = false,
+                )
+                if (count != null && count > 0) {
+                  Surface(
+                    shape = CircleShape,
+                    color = if (isSelected) {
+                      MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.22f)
+                    } else {
+                      MaterialTheme.colorScheme.surfaceVariant
+                    },
+                  ) {
+                    Text(
+                      text = count.toString(),
+                      style = MaterialTheme.typography.labelSmall,
+                      fontWeight = FontWeight.Bold,
+                      color = pillContentColor,
+                      modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                    )
+                  }
+                }
+              }
             }
           }
         }
@@ -1520,6 +1535,7 @@ fun MusicLibraryContent(
       )
     }
   }
+  }
 }
 
 @Composable
@@ -1582,11 +1598,12 @@ private fun MusicTabScrollBar(
   }
   if (!canScroll) return
 
+  val topBarPadding = LocalBrowserTopBarContentPadding.current
   ExpressiveScrollBar(
     listState = listState.takeUnless { viewMode == MusicViewMode.GRID },
     gridState = gridState.takeIf { viewMode == MusicViewMode.GRID },
     dragLabelProvider = dragLabelProvider,
-    modifier = modifier.padding(end = 2.dp, top = 6.dp, bottom = bottomPadding + 6.dp),
+    modifier = modifier.padding(end = 2.dp, top = topBarPadding + 6.dp, bottom = bottomPadding + 6.dp),
   )
 }
 
@@ -1821,13 +1838,14 @@ private fun SongsTabContent(
     derivedStateOf { gridState.layoutInfo.maxSpan.coerceAtLeast(1) }
   }
   val navBarHeight = LocalNavigationBarHeight.current
+  val topBarPadding = LocalBrowserTopBarContentPadding.current
   Box(modifier = Modifier.fillMaxSize()) {
     if (viewMode == MusicViewMode.GRID) {
       LazyVerticalGrid(
         state = gridState,
         columns = GridCells.Adaptive(minSize = gridCoverArtSizeDp.dp),
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 8.dp, top = 8.dp, end = 8.dp, bottom = navBarHeight + 8.dp),
+        contentPadding = PaddingValues(start = 8.dp, top = topBarPadding + 8.dp, end = 8.dp, bottom = navBarHeight + 8.dp),
         verticalArrangement = Arrangement.spacedBy(MediaSelectionGridGap),
         horizontalArrangement = Arrangement.spacedBy(MediaSelectionGridGap)
       ) {
@@ -1869,7 +1887,7 @@ private fun SongsTabContent(
       LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 8.dp, top = 4.dp, end = 8.dp, bottom = navBarHeight + 8.dp),
+        contentPadding = PaddingValues(start = 8.dp, top = topBarPadding + 4.dp, end = 8.dp, bottom = navBarHeight + 8.dp),
         verticalArrangement = Arrangement.spacedBy(MediaSelectionListGap)
       ) {
         if (showHeroCarousel && songs.size >= 3) {
@@ -2146,13 +2164,14 @@ internal fun AlbumsTabContent(
     derivedStateOf { gridState.layoutInfo.maxSpan.coerceAtLeast(1) }
   }
   val navBarHeight = LocalNavigationBarHeight.current
+  val topBarPadding = LocalBrowserTopBarContentPadding.current
   Box(modifier = Modifier.fillMaxSize()) {
     if (viewMode == MusicViewMode.GRID) {
       LazyVerticalGrid(
         state = gridState,
         columns = GridCells.Adaptive(minSize = gridCoverArtSizeDp.dp),
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 8.dp, top = 8.dp, end = 8.dp, bottom = navBarHeight + 8.dp),
+        contentPadding = PaddingValues(start = 8.dp, top = topBarPadding + 8.dp, end = 8.dp, bottom = navBarHeight + 8.dp),
         verticalArrangement = Arrangement.spacedBy(MediaSelectionGridGap),
         horizontalArrangement = Arrangement.spacedBy(MediaSelectionGridGap)
       ) {
@@ -2174,7 +2193,7 @@ internal fun AlbumsTabContent(
       LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 8.dp, top = 4.dp, end = 8.dp, bottom = navBarHeight + 8.dp),
+        contentPadding = PaddingValues(start = 8.dp, top = topBarPadding + 4.dp, end = 8.dp, bottom = navBarHeight + 8.dp),
         verticalArrangement = Arrangement.spacedBy(MediaSelectionListGap)
       ) {
         items(count = albums.size, key = { index -> albums[index].id }) { index ->
@@ -2420,13 +2439,14 @@ internal fun ArtistsTabContent(
     derivedStateOf { gridState.layoutInfo.maxSpan.coerceAtLeast(1) }
   }
   val navBarHeight = LocalNavigationBarHeight.current
+  val topBarPadding = LocalBrowserTopBarContentPadding.current
   Box(modifier = Modifier.fillMaxSize()) {
     if (viewMode == MusicViewMode.GRID) {
       LazyVerticalGrid(
         state = gridState,
         columns = GridCells.Adaptive(minSize = (gridCoverArtSizeDp * 1.1f).toInt().dp),
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 8.dp, top = 8.dp, end = 8.dp, bottom = navBarHeight + 8.dp),
+        contentPadding = PaddingValues(start = 8.dp, top = topBarPadding + 8.dp, end = 8.dp, bottom = navBarHeight + 8.dp),
         verticalArrangement = Arrangement.spacedBy(MediaSelectionGridGap),
         horizontalArrangement = Arrangement.spacedBy(MediaSelectionGridGap)
       ) {
@@ -2448,7 +2468,7 @@ internal fun ArtistsTabContent(
       LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 8.dp, top = 4.dp, end = 8.dp, bottom = navBarHeight + 8.dp),
+        contentPadding = PaddingValues(start = 8.dp, top = topBarPadding + 4.dp, end = 8.dp, bottom = navBarHeight + 8.dp),
         verticalArrangement = Arrangement.spacedBy(MediaSelectionListGap)
       ) {
         items(count = artists.size, key = { index -> artists[index].id }) { index ->
@@ -2951,97 +2971,98 @@ private fun PlaylistsTabContent(
     }
   }
 
-  Column(modifier = Modifier.fillMaxSize()) {
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = 16.dp, vertical = 8.dp),
-      horizontalArrangement = Arrangement.SpaceBetween,
-      verticalAlignment = Alignment.CenterVertically
-    ) {
-      Text(
-        text = "${playlists.size} Playlists",
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
-      )
+  if (playlists.isEmpty()) {
+    EmptyMusicState(text = "No playlists found. Create one!")
+  } else {
+    val gridColumns by remember(gridState) {
+      derivedStateOf { gridState.layoutInfo.maxSpan.coerceAtLeast(1) }
     }
-
-    if (playlists.isEmpty()) {
-      EmptyMusicState(text = "No playlists found. Create one!")
-    } else {
-      val gridColumns by remember(gridState) {
-        derivedStateOf { gridState.layoutInfo.maxSpan.coerceAtLeast(1) }
-      }
-      val navBarHeight = LocalNavigationBarHeight.current
-      Box(modifier = Modifier.fillMaxSize()) {
-        if (viewMode == MusicViewMode.GRID) {
-          LazyVerticalGrid(
-            state = gridState,
-            columns = GridCells.Adaptive(minSize = gridCoverArtSizeDp.dp),
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 8.dp, top = 8.dp, end = 8.dp, bottom = navBarHeight + 8.dp),
-            verticalArrangement = Arrangement.spacedBy(MediaSelectionGridGap),
-            horizontalArrangement = Arrangement.spacedBy(MediaSelectionGridGap)
-          ) {
-            items(count = playlists.size, key = { index -> playlists[index].id }) { index ->
-              val playlist = playlists[index]
-              val details = playlistDetails[playlist.id]
-              val itemCount = details?.first ?: 0
-              val artworkSongs = details?.second ?: emptyList()
-              MusicPlaylistCard(
-                playlist = playlist,
-                modifier = mediaItemMotion(),
-                itemCount = itemCount,
-                artworkSongs = artworkSongs,
-                isSelected = selectionManager.isSelected(playlist),
-                selectionNeighbors = mediaSelectionNeighbors(index, playlists.size, gridColumns) { neighbor ->
-              selectionManager.isSelected(playlists[neighbor])
-            },
-                isGridMode = true,
-                onClick = { onPlaylistClick(playlist) },
-                onLongClick = { onPlaylistLongClick(playlist) }
-              )
-            }
+    val navBarHeight = LocalNavigationBarHeight.current
+    val topBarPadding = LocalBrowserTopBarContentPadding.current
+    Box(modifier = Modifier.fillMaxSize()) {
+      if (viewMode == MusicViewMode.GRID) {
+        LazyVerticalGrid(
+          state = gridState,
+          columns = GridCells.Adaptive(minSize = gridCoverArtSizeDp.dp),
+          modifier = Modifier.fillMaxSize(),
+          contentPadding = PaddingValues(start = 8.dp, top = topBarPadding + 8.dp, end = 8.dp, bottom = navBarHeight + 8.dp),
+          verticalArrangement = Arrangement.spacedBy(MediaSelectionGridGap),
+          horizontalArrangement = Arrangement.spacedBy(MediaSelectionGridGap)
+        ) {
+          item(span = { GridItemSpan(maxLineSpan) }, key = "playlists_count_header") {
+            Text(
+              text = "${playlists.size} Playlists",
+              style = MaterialTheme.typography.labelLarge,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            )
           }
-        } else {
-          LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 8.dp, top = 4.dp, end = 8.dp, bottom = navBarHeight + 8.dp),
-        verticalArrangement = Arrangement.spacedBy(MediaSelectionListGap)
-          ) {
-            items(count = playlists.size, key = { index -> playlists[index].id }) { index ->
-              val playlist = playlists[index]
-              val details = playlistDetails[playlist.id]
-              val itemCount = details?.first ?: 0
-              val artworkSongs = details?.second ?: emptyList()
-              MusicPlaylistCard(
-                playlist = playlist,
-                modifier = mediaItemMotion(),
-                itemCount = itemCount,
-                artworkSongs = artworkSongs,
-                isSelected = selectionManager.isSelected(playlist),
-                selectionNeighbors = mediaSelectionNeighbors(index, playlists.size, 1) { neighbor ->
-              selectionManager.isSelected(playlists[neighbor])
-            },
-                isGridMode = false,
-                coverArtSizeDp = coverArtSizeDp,
-                onClick = { onPlaylistClick(playlist) },
-                onLongClick = { onPlaylistLongClick(playlist) }
-              )
-            }
+          items(count = playlists.size, key = { index -> playlists[index].id }) { index ->
+            val playlist = playlists[index]
+            val details = playlistDetails[playlist.id]
+            val itemCount = details?.first ?: 0
+            val artworkSongs = details?.second ?: emptyList()
+            MusicPlaylistCard(
+              playlist = playlist,
+              modifier = mediaItemMotion(),
+              itemCount = itemCount,
+              artworkSongs = artworkSongs,
+              isSelected = selectionManager.isSelected(playlist),
+              selectionNeighbors = mediaSelectionNeighbors(index, playlists.size, gridColumns) { neighbor ->
+            selectionManager.isSelected(playlists[neighbor])
+          },
+              isGridMode = true,
+              onClick = { onPlaylistClick(playlist) },
+              onLongClick = { onPlaylistLongClick(playlist) }
+            )
           }
         }
-
-        MusicTabScrollBar(
-          viewMode = viewMode,
-          listState = listState,
-          gridState = gridState,
-          bottomPadding = navBarHeight,
-          dragLabelProvider = { index -> fastScrollGlyph(playlists.getOrNull(index)?.name) },
-          modifier = Modifier.align(Alignment.CenterEnd),
-        )
+      } else {
+        LazyColumn(
+          state = listState,
+          modifier = Modifier.fillMaxSize(),
+          contentPadding = PaddingValues(start = 8.dp, top = topBarPadding + 4.dp, end = 8.dp, bottom = navBarHeight + 8.dp),
+          verticalArrangement = Arrangement.spacedBy(MediaSelectionListGap)
+        ) {
+          item(key = "playlists_count_header") {
+            Text(
+              text = "${playlists.size} Playlists",
+              style = MaterialTheme.typography.labelLarge,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+          }
+          items(count = playlists.size, key = { index -> playlists[index].id }) { index ->
+            val playlist = playlists[index]
+            val details = playlistDetails[playlist.id]
+            val itemCount = details?.first ?: 0
+            val artworkSongs = details?.second ?: emptyList()
+            MusicPlaylistCard(
+              playlist = playlist,
+              modifier = mediaItemMotion(),
+              itemCount = itemCount,
+              artworkSongs = artworkSongs,
+              isSelected = selectionManager.isSelected(playlist),
+              selectionNeighbors = mediaSelectionNeighbors(index, playlists.size, 1) { neighbor ->
+            selectionManager.isSelected(playlists[neighbor])
+          },
+              isGridMode = false,
+              coverArtSizeDp = coverArtSizeDp,
+              onClick = { onPlaylistClick(playlist) },
+              onLongClick = { onPlaylistLongClick(playlist) }
+            )
+          }
+        }
       }
+
+      MusicTabScrollBar(
+        viewMode = viewMode,
+        listState = listState,
+        gridState = gridState,
+        bottomPadding = navBarHeight,
+        dragLabelProvider = { index -> fastScrollGlyph(playlists.getOrNull(index)?.name) },
+        modifier = Modifier.align(Alignment.CenterEnd),
+      )
     }
   }
 }

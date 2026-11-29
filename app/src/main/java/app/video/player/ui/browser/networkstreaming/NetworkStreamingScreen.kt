@@ -94,6 +94,9 @@ import app.video.player.repository.wyzie.WyzieSearchRepository
 import app.video.player.utils.media.MediaInfoParser
 import app.video.player.ui.browser.cards.NetworkConnectionCard
 import app.video.player.ui.browser.components.BrowserTopBar
+import app.video.player.ui.browser.components.LocalBrowserTopBarContentPadding
+import app.video.player.ui.browser.components.ProvideBrowserTopBarBackdrop
+import app.video.player.ui.browser.components.withoutTop
 import app.video.player.ui.browser.dialogs.AddConnectionSheet
 import app.video.player.ui.browser.dialogs.EditConnectionSheet
 import app.video.player.ui.browser.dialogs.RenameDialog
@@ -246,6 +249,7 @@ object NetworkStreamingScreen : Screen {
 
     val headerContainerColor = Color.Transparent
 
+    ProvideBrowserTopBarBackdrop { topBarSourceModifier ->
     Scaffold(
       containerColor = app.video.player.ui.theme.wallpaperAwareBackgroundColor(),
       modifier = Modifier.fillMaxSize(),
@@ -328,11 +332,15 @@ object NetworkStreamingScreen : Screen {
       },
       floatingActionButton = {},
     ) { padding ->
+      androidx.compose.runtime.CompositionLocalProvider(
+        LocalBrowserTopBarContentPadding provides padding.calculateTopPadding(),
+      ) {
       Box(
         modifier =
           Modifier
             .fillMaxSize()
-            .padding(padding),
+            .then(topBarSourceModifier)
+            .padding(padding.withoutTop()),
       ) {
         LocalNetworkContent(
           connections = filteredConnections,
@@ -473,6 +481,8 @@ object NetworkStreamingScreen : Screen {
           itemType = "stream",
         )
       }
+      }
+    }
     }
   }
 }
@@ -499,9 +509,10 @@ private fun LocalNetworkContent(
 ) {
   val navBarHeight = app.video.player.ui.browser.LocalNavigationBarHeight.current
   val bottomOverlayClearance = maxOf(navBarHeight, app.video.player.ui.browser.NavigationBarState.miniPlayerClearance)
+  val topBarPadding = LocalBrowserTopBarContentPadding.current
   LazyColumn(
     modifier = Modifier.fillMaxSize(),
-    contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = bottomOverlayClearance + 16.dp),
+    contentPadding = PaddingValues(start = 16.dp, top = topBarPadding + 12.dp, end = 16.dp, bottom = bottomOverlayClearance + 16.dp),
     verticalArrangement = Arrangement.spacedBy(16.dp),
   ) {
     // 1. Stream Link Section (URL input & recent streams)

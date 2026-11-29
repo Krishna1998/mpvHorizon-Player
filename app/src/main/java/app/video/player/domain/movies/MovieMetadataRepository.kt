@@ -278,24 +278,30 @@ class MovieMetadataRepository(
     val epStills = base.episodeStills.toMutableMap()
     val epOverviews = base.episodeOverviews.toMutableMap()
 
-    for (seasonNum in seasons.distinct()) {
-      runCatching {
-        val episodes = wyzieSearchRepository.getSeasonEpisodes(
-          id = tmdbId,
-          season = seasonNum,
-          imdbId = base.imdbId,
-          seriesTitle = base.title,
-          seriesYear = base.releaseYear,
-        ).getOrNull().orEmpty()
-
-        for (ep in episodes) {
-          val key = episodeKey(seasonNum, ep.episode_number)
-          ep.name?.takeIf { it.isNotBlank() }?.let { epTitles[key] = it }
-          ep.still_path?.takeIf { it.isNotBlank() }?.let { path ->
-            formatStillUrl(path)?.let { epStills[key] = it }
-          }
-          ep.overview?.takeIf { it.isNotBlank() }?.let { epOverviews[key] = it }
+    val seasonResults = coroutineScope {
+      seasons.distinct().map { seasonNum ->
+        async {
+          seasonNum to runCatching {
+            wyzieSearchRepository.getSeasonEpisodes(
+              id = tmdbId,
+              season = seasonNum,
+              imdbId = base.imdbId,
+              seriesTitle = base.title,
+              seriesYear = base.releaseYear,
+            ).getOrNull().orEmpty()
+          }.getOrDefault(emptyList())
         }
+      }.awaitAll()
+    }
+
+    for ((seasonNum, episodes) in seasonResults) {
+      for (ep in episodes) {
+        val key = episodeKey(seasonNum, ep.episode_number)
+        ep.name?.takeIf { it.isNotBlank() }?.let { epTitles[key] = it }
+        ep.still_path?.takeIf { it.isNotBlank() }?.let { path ->
+          formatStillUrl(path)?.let { epStills[key] = it }
+        }
+        ep.overview?.takeIf { it.isNotBlank() }?.let { epOverviews[key] = it }
       }
     }
 

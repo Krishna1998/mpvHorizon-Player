@@ -529,7 +529,61 @@ object MediaFileRepository : KoinComponent {
   }
 
   /**
-   * Creates Video objects from a list of files
+   * Builds a lightweight [Video] immediately from file attributes without running a blocking
+   * [MediaMetadataRetriever] / [MediaExtractor] probe.
+   */
+  fun createQuickVideo(file: File): Video? {
+    if (!file.isFile) return null
+    return buildVideoStub(
+      file = file,
+      bucketId = file.parent ?: "",
+      bucketDisplayName = file.parentFile?.name ?: "",
+    )
+  }
+
+  private fun buildVideoStub(
+    file: File,
+    bucketId: String,
+    bucketDisplayName: String,
+    size: Long = file.length(),
+    duration: Long = 0L,
+    width: Int = 0,
+    height: Int = 0,
+    fps: Float = 0f,
+    hasEmbeddedSubtitles: Boolean = false,
+    subtitleCodec: String = "",
+  ): Video {
+    val path = file.absolutePath
+    val displayName = file.name
+    val title = file.nameWithoutExtension
+    val dateModified = file.lastModified() / 1000
+    val extension = file.extension.lowercase()
+    return Video(
+      id = path.hashCode().toLong(),
+      title = title,
+      displayName = displayName,
+      path = path,
+      uri = Uri.fromFile(file),
+      duration = duration,
+      durationFormatted = VideoScanUtils.formatDuration(duration),
+      size = size,
+      sizeFormatted = VideoScanUtils.formatFileSize(size),
+      dateModified = dateModified,
+      dateAdded = dateModified,
+      mimeType = FileTypeUtils.getMimeTypeFromExtension(extension),
+      bucketId = bucketId,
+      bucketDisplayName = bucketDisplayName,
+      width = width,
+      height = height,
+      fps = fps,
+      resolution = VideoScanUtils.formatResolutionWithFps(width, height, fps),
+      hasEmbeddedSubtitles = hasEmbeddedSubtitles,
+      subtitleCodec = subtitleCodec,
+    )
+  }
+
+  /**
+   * Creates a Video objects from a list of files
    */
   suspend fun getVideosFromFiles(
     context: Context,
@@ -557,13 +611,6 @@ object MediaFileRepository : KoinComponent {
     bucketId: String,
     bucketDisplayName: String,
   ): Video {
-    val path = file.absolutePath
-    val displayName = file.name
-    val title = file.nameWithoutExtension
-    val dateModified = file.lastModified() / 1000
-
-    val extension = file.extension.lowercase()
-    val mimeType = FileTypeUtils.getMimeTypeFromExtension(extension)
     val uri = Uri.fromFile(file)
 
     // Extract metadata directly (no cache)
@@ -576,7 +623,7 @@ object MediaFileRepository : KoinComponent {
     var subtitleCodec = ""
 
     // Extract metadata using MediaInfo
-    MediaInfoOps.extractBasicMetadata(context, uri, displayName).onSuccess { metadata ->
+    MediaInfoOps.extractBasicMetadata(context, uri, file.name).onSuccess { metadata ->
       if (metadata.sizeBytes > 0) size = metadata.sizeBytes
       duration = metadata.durationMs
       width = metadata.width
@@ -586,25 +633,15 @@ object MediaFileRepository : KoinComponent {
       subtitleCodec = metadata.subtitleCodec
     }
 
-    return Video(
-      id = path.hashCode().toLong(),
-      title = title,
-      displayName = displayName,
-      path = path,
-      uri = uri,
-      duration = duration,
-      durationFormatted = VideoScanUtils.formatDuration(duration),
-      size = size,
-      sizeFormatted = VideoScanUtils.formatFileSize(size),
-      dateModified = dateModified,
-      dateAdded = dateModified,
-      mimeType = mimeType,
+    return buildVideoStub(
+      file = file,
       bucketId = bucketId,
       bucketDisplayName = bucketDisplayName,
+      size = size,
+      duration = duration,
       width = width,
       height = height,
       fps = fps,
-      resolution = VideoScanUtils.formatResolutionWithFps(width, height, fps),
       hasEmbeddedSubtitles = hasEmbeddedSubtitles,
       subtitleCodec = subtitleCodec,
     )
