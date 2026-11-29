@@ -331,8 +331,33 @@ object MovieClassifier {
     val episode: Int,
   )
 
-  private val SEASON_EP_REGEX = Regex("""(?i)\bS(\d{1,2})[\s._-]*E(\d{1,4})\b""")
-  private val EP_ONLY_REGEX = Regex("""(?i)\b(?:EP?|Episode)[\s._-]*(\d{1,4})\b""")
+  private val SEASON_EP_REGEX = Regex("""(?i)(?<![\p{L}\p{N}])S(\d{1,2})[\s._-]*E(\d{1,4})(?![\p{L}\p{N}])""")
+  private val CROSS_SEASON_EP_REGEX = Regex("""(?i)(?<![\p{L}\p{N}])(\d{1,2})[xX](\d{1,4})(?![\p{L}\p{N}])""")
+  private val EP_ONLY_REGEX = Regex("""(?i)(?<![\p{L}\p{N}])(?:EP?|Episode)[\s._-]*(\d{1,4})(?![\p{L}\p{N}])""")
+  private val TRAILING_SEASON_REGEX = Regex("""(?i)[\s._-]*(?:season|series|s)[\s._-]*(\d{1,2})$""")
+
+  private fun cleanSeriesTitleSegment(text: String): String =
+    text
+      .replace('.', ' ')
+      .replace('_', ' ')
+      .replace(Regex("""\s+"""), " ")
+      .trim(' ', '-', '[', '(', ':')
+      .lowercase(Locale.ROOT)
+
+  private fun resolveSeriesKey(rawPrefix: String, videoPath: String): String {
+    val fromFile = cleanSeriesTitleSegment(rawPrefix)
+    if (fromFile.isNotBlank()) return fromFile
+
+    val segments = videoPath.replace('\\', '/').split('/').dropLast(1)
+    for (segment in segments.asReversed()) {
+      val trimmed = segment.trim()
+      if (trimmed.isNotBlank() && !TV_FOLDER_REGEX.matches(trimmed)) {
+        val fromFolder = cleanSeriesTitleSegment(trimmed)
+        if (fromFolder.isNotBlank()) return fromFolder
+      }
+    }
+    return ""
+  }
 
   fun extractSeriesEpisodeInfo(video: Video): SeriesEpisodeInfo? {
     val raw = video.displayName.substringBeforeLast('.')
@@ -340,14 +365,29 @@ object MovieClassifier {
     if (seMatch != null) {
       val season = seMatch.groupValues[1].toIntOrNull() ?: 1
       val episode = seMatch.groupValues[2].toIntOrNull() ?: 0
-      val key = raw.substring(0, seMatch.range.first).trim(' ', '-', '_', '.', '[', '(').lowercase(Locale.ROOT)
+      val key = resolveSeriesKey(raw.substring(0, seMatch.range.first), video.path)
+      if (key.isNotBlank()) return SeriesEpisodeInfo(key, season, episode)
+    }
+    val crossMatch = CROSS_SEASON_EP_REGEX.find(raw)
+    if (crossMatch != null) {
+      val season = crossMatch.groupValues[1].toIntOrNull() ?: 1
+      val episode = crossMatch.groupValues[2].toIntOrNull() ?: 0
+      val key = resolveSeriesKey(raw.substring(0, crossMatch.range.first), video.path)
       if (key.isNotBlank()) return SeriesEpisodeInfo(key, season, episode)
     }
     val epMatch = EP_ONLY_REGEX.find(raw)
     if (epMatch != null) {
       val episode = epMatch.groupValues[1].toIntOrNull() ?: 0
-      val key = raw.substring(0, epMatch.range.first).trim(' ', '-', '_', '.', '[', '(').lowercase(Locale.ROOT)
-      if (key.isNotBlank()) return SeriesEpisodeInfo(key, 1, episode)
+      val prefix = raw.substring(0, epMatch.range.first)
+      val trailingSeasonMatch = TRAILING_SEASON_REGEX.find(prefix)
+      val season = trailingSeasonMatch?.groupValues?.get(1)?.toIntOrNull() ?: 1
+      val seriesPrefix = if (trailingSeasonMatch != null) {
+        prefix.substring(0, trailingSeasonMatch.range.first)
+      } else {
+        prefix
+      }
+      val key = resolveSeriesKey(seriesPrefix, video.path)
+      if (key.isNotBlank()) return SeriesEpisodeInfo(key, season, episode)
     }
     return null
   }

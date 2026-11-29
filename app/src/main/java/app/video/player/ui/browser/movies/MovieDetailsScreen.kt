@@ -1100,7 +1100,7 @@ private fun pickActiveEpisode(
  * circular play overlay, and watched badge.
  */
 @Composable
-private fun EpisodeThumbnail(
+internal fun EpisodeThumbnail(
   epVideo: Video,
   epStillUrl: String?,
   epProgress: Float,
