@@ -159,9 +159,7 @@ data class ControlLayoutEditorScreen(
       )
     }
 
-    Scaffold(
-      
-      containerColor = wallpaperAwareBackgroundColor(),
+    SettingsScaffold(
       contentWindowInsets = settingsContentWindowInsets(),
       topBar = {
         if (embeddedInPlayer) {
@@ -174,6 +172,7 @@ data class ControlLayoutEditorScreen(
             }
           }
         } else TopAppBar(
+          colors = settingsTopBarColors(),
           title = { Text(text = title) },
           navigationIcon = {
             IconButton(onClick = { backstack.popSafely() }) {

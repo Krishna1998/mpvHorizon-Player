@@ -84,9 +84,7 @@ object DecoderPreferencesScreen : Screen {
     val isDeviceVulkanSupported = remember { VulkanCapabilities.isDeviceSupported(context) }
     val isVulkanSupported = BuildConfig.MPV_SUPPORTS_VULKAN && isDeviceVulkanSupported
     var showGpuNextWarning by remember { mutableStateOf(false) }
-    Scaffold(
-      
-      containerColor = wallpaperAwareBackgroundColor(),
+    SettingsScaffold(
       contentWindowInsets = settingsContentWindowInsets(),
       topBar = {
         SettingsTopAppBar(

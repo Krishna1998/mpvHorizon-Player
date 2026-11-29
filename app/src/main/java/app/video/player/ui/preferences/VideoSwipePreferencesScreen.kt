@@ -93,22 +93,11 @@ object VideoSwipePreferencesScreen : Screen {
     val haptics = rememberAppHaptics()
     var editingRight by rememberSaveable { mutableStateOf<Boolean?>(null) }
 
-    Scaffold(
-      
-      containerColor = wallpaperAwareBackgroundColor(),
+    SettingsScaffold(
       topBar = {
-        TopAppBar(
-          title = {
-            Text(
-              stringResource(R.string.pref_video_swipe_title),
-              style = MaterialTheme.typography.titleLarge,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-          },
-          navigationIcon = {
-            IconButton(onClick = { backStack.popSafely() }) { Icon(Icons.RoundedFilled.ArrowBack, null) }
-          },
+        SettingsTopAppBar(
+          title = stringResource(R.string.pref_video_swipe_title),
+          onBack = { backStack.popSafely() },
         )
       },
     ) { padding ->
@@ -123,7 +112,8 @@ object VideoSwipePreferencesScreen : Screen {
         item(key = "right-swipe") {
           Surface(
             shape = rememberConnectedShape(0, 2, ConnectedLayout.Vertical),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            color = settingsFrostedCardColor(),
+            border = settingsFrostedCardBorder(),
           ) {
             SwipeDirectionPreference(
               right = true,
@@ -138,7 +128,8 @@ object VideoSwipePreferencesScreen : Screen {
         item(key = "left-swipe") {
           Surface(
             shape = rememberConnectedShape(1, 2, ConnectedLayout.Vertical),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            color = settingsFrostedCardColor(),
+            border = settingsFrostedCardBorder(),
           ) {
             SwipeDirectionPreference(
               right = false,

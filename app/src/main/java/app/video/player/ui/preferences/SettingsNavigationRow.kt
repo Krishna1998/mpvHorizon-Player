@@ -9,8 +9,13 @@
 
 package app.video.player.ui.preferences
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Color
+import app.video.player.ui.liquidglass.appGlassSurface
+import app.video.player.ui.liquidglass.liquidGlassActive
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,32 +64,59 @@ internal fun SettingsNavigationRow(
   showChevron: Boolean = true,
 ) {
   val colors = MaterialTheme.colorScheme
+  val isAndroid17 = isAndroid17SettingsStyle()
+  val glassEnabled = isAndroid17 && liquidGlassActive()
+  val cardColor = settingsFrostedCardColor(isAndroid17 = isAndroid17)
   val interactive = enabled && !busy
-  Row(
-    modifier =
-      Modifier
-        .fillMaxWidth()
-        .tvFocusHighlight(shape, enabled = interactive, focusedScale = 1.01f)
-        .clip(shape)
-        .background(colors.surfaceContainerLow)
-        .then(modifier)
-        .clickable(enabled = interactive, role = Role.Button, onClick = onClick)
-        .heightIn(min = 64.dp)
-        .padding(horizontal = 16.dp, vertical = 12.dp),
-    verticalAlignment = Alignment.CenterVertically,
+  Surface(
+    modifier = Modifier
+      .fillMaxWidth()
+      .tvFocusHighlight(shape, enabled = interactive, focusedScale = 1.01f)
+      .appGlassSurface(shape = shape, containerColor = cardColor, enabled = glassEnabled),
+    shape = shape,
+    color = if (glassEnabled) Color.Transparent else cardColor,
+    border = settingsFrostedCardBorder(isAndroid17 = isAndroid17),
   ) {
-    if (icon != null) {
-      Surface(
-        shape = MaterialTheme.shapes.largeIncreased,
-        color = colors.primaryContainer,
-        contentColor = colors.onPrimaryContainer,
-      ) {
-        Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-          Icon(icon, contentDescription = null, modifier = Modifier.size(24.dp))
+    Row(
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .then(modifier)
+          .clickable(enabled = interactive, role = Role.Button, onClick = onClick)
+          .heightIn(min = 64.dp)
+          .padding(horizontal = 16.dp, vertical = 12.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      if (icon != null) {
+        if (isAndroid17) {
+          Box(
+            modifier = Modifier
+              .size(38.dp)
+              .clip(CircleShape)
+              .background(colors.primaryContainer),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              icon,
+              contentDescription = null,
+              modifier = Modifier.size(20.dp),
+              tint = colors.onPrimaryContainer,
+            )
+          }
+          Spacer(modifier = Modifier.width(14.dp))
+        } else {
+          Surface(
+            shape = MaterialTheme.shapes.largeIncreased,
+            color = colors.primaryContainer,
+            contentColor = colors.onPrimaryContainer,
+          ) {
+            Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+              Icon(icon, contentDescription = null, modifier = Modifier.size(24.dp))
+            }
+          }
+          Spacer(modifier = Modifier.width(16.dp))
         }
       }
-      Spacer(modifier = Modifier.width(16.dp))
-    }
     Column(
       modifier = Modifier.weight(1f),
       verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -121,6 +153,7 @@ internal fun SettingsNavigationRow(
           tint = colors.onSurfaceVariant,
         )
       }
+    }
     }
   }
 }

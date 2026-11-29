@@ -89,9 +89,7 @@ object MpvConfOwnershipScreen : Screen {
 
     fun apply(selection: Set<String>) = preferences.mpvConfOverrides.set(selection)
 
-    Scaffold(
-      
-      containerColor = wallpaperAwareBackgroundColor(),
+    SettingsScaffold(
       topBar = {
         SettingsTopAppBar(
           title = stringResource(R.string.pref_mpv_conf_overrides_title),

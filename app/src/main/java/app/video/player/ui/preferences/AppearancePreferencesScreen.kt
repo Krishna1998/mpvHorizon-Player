@@ -24,11 +24,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -261,9 +264,7 @@ object AppearancePreferencesScreen : Screen {
       )
     }
 
-    Scaffold(
-      
-      containerColor = wallpaperAwareBackgroundColor(),
+    SettingsScaffold(
       topBar = {
         SettingsTopAppBar(
           title = stringResource(R.string.pref_appearance_title),
@@ -314,37 +315,50 @@ object AppearancePreferencesScreen : Screen {
                 }
               }
 
-              Row(
-                modifier =
-                  Modifier
-                    .fillMaxWidth()
-                    .settingsSearchTarget(R.string.pref_appearance_category_theme)
-                    .clickable { isThemeSectionExpanded = !isThemeSectionExpanded }
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+              val isAndroid17 = isAndroid17SettingsStyle()
+              Surface(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .then(
+                    if (isAndroid17) Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                    else Modifier,
+                  ),
+                shape = if (isAndroid17) RoundedCornerShape(22.dp) else RoundedCornerShape(0.dp),
+                color = if (isAndroid17) settingsFrostedCardColor() else Color.Transparent,
+                border = if (isAndroid17) settingsFrostedCardBorder() else null,
               ) {
-                Column(
-                  modifier = Modifier.weight(1f),
-                  verticalArrangement = Arrangement.spacedBy(2.dp),
+                Row(
+                  modifier =
+                    Modifier
+                      .fillMaxWidth()
+                      .settingsSearchTarget(R.string.pref_appearance_category_theme)
+                      .clickable { isThemeSectionExpanded = !isThemeSectionExpanded }
+                      .padding(horizontal = if (isAndroid17) 16.dp else 20.dp, vertical = 14.dp),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
                 ) {
-                  Text(
-                    text = stringResource(id = R.string.pref_appearance_category_theme),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                  )
-                  Text(
-                    text = "${stringResource(darkMode.titleRes)} · $selectedThemeLabel",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.outline,
+                  Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                  ) {
+                    Text(
+                      text = stringResource(id = R.string.pref_appearance_category_theme),
+                      style = MaterialTheme.typography.titleMedium,
+                      fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                      text = "${stringResource(darkMode.titleRes)} · $selectedThemeLabel",
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.outline,
+                    )
+                  }
+                  Icon(
+                    imageVector = if (isThemeSectionExpanded) Icons.RoundedFilled.ExpandLess else Icons.RoundedFilled.ExpandMore,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
                 }
-                Icon(
-                  imageVector = if (isThemeSectionExpanded) Icons.RoundedFilled.ExpandLess else Icons.RoundedFilled.ExpandMore,
-                  contentDescription = null,
-                  modifier = Modifier.size(20.dp),
-                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
               }
 
               AnimatedVisibility(visible = isThemeSectionExpanded) {

@@ -157,11 +157,10 @@ object LuaScriptsScreen : Screen {
       }
     }
 
-    Scaffold(
-      
-      containerColor = wallpaperAwareBackgroundColor(),
+    SettingsScaffold(
       topBar = {
         TopAppBar(
+          colors = settingsTopBarColors(),
           title = {
             Text(
               text =

@@ -118,8 +118,7 @@ object AboutScreen : Screen {
     val systemStats = remember { collectSystemStats(context) }
     val deviceInfo = remember { collectDeviceInfo() }
 
-    Scaffold(
-      containerColor = wallpaperAwareBackgroundColor(),
+    SettingsScaffold(
       topBar = {
         SettingsTopAppBar(
           title = stringResource(id = R.string.pref_about_title),

@@ -246,24 +246,8 @@ object PreferencesScreen : Screen {
     val isSecureFolderEntryHidden by secureFolderPreferences.isEntryPointHidden.collectAsState()
 
     val containerBg = wallpaperAwareBackgroundColor()
-    val rootModifier =
-      if (settingsStyle == SettingsScreenStyle.Android17Blur && !wallpaperActive) {
-        Modifier.background(
-          Brush.radialGradient(
-            colors = listOf(
-              colorScheme.primary.copy(alpha = 0.16f),
-              colorScheme.tertiary.copy(alpha = 0.06f),
-              containerBg,
-            ),
-            center = Offset(480f, 120f),
-            radius = 1250f,
-          ),
-        )
-      } else {
-        Modifier
-      }
 
-    Box(modifier = Modifier.fillMaxSize().then(rootModifier)) {
+    Box(modifier = Modifier.fillMaxSize().settingsScreenBackdrop(settingsStyle)) {
       Scaffold(
         containerColor = if (settingsStyle == SettingsScreenStyle.Android17Blur && !wallpaperActive) Color.Transparent else containerBg,
         topBar = {

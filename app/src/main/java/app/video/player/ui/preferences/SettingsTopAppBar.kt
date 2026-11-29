@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.video.player.R
 import app.video.player.ui.icons.Icon
 import app.video.player.ui.icons.Icons
@@ -32,6 +33,15 @@ import app.video.player.ui.utils.LocalShowSettingsBackArrow
 @Composable
 internal fun settingsContentWindowInsets(): WindowInsets =
   if (LocalPlayerSettingsPanel.current) WindowInsets(0, 0, 0, 0) else ScaffoldDefaults.contentWindowInsets
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun settingsTopBarColors() =
+  if (isAndroid17SettingsStyle() || LocalAppWallpaperActive.current) {
+    TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
+  } else {
+    TopAppBarDefaults.topAppBarColors()
+  }
 
 /** Standard settings-screen top bar; the back arrow follows [LocalShowSettingsBackArrow]. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -47,15 +57,17 @@ internal fun SettingsTopAppBar(
   if (LocalPlayerSettingsPanel.current) return
   val glassActive = liquidGlassActive()
   val wallpaperActive = LocalAppWallpaperActive.current
+  val isAndroid17 = isAndroid17SettingsStyle()
+  val colorScheme = MaterialTheme.colorScheme
   TopAppBar(
-    modifier = if (glassActive) {
+    modifier = if (glassActive && !isAndroid17) {
       Modifier.appGlassSurface(
         shape = RoundedCornerShape(0.dp),
-        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f),
+        containerColor = colorScheme.surface.copy(alpha = 0.82f),
         enabled = true,
       )
     } else Modifier,
-    colors = if (glassActive || wallpaperActive) {
+    colors = if (glassActive || wallpaperActive || isAndroid17) {
       TopAppBarDefaults.topAppBarColors(
         containerColor = Color.Transparent,
       )
@@ -64,9 +76,13 @@ internal fun SettingsTopAppBar(
       Text(
         modifier = titleModifier,
         text = title,
-        style = MaterialTheme.typography.headlineSmall,
-        fontWeight = FontWeight.ExtraBold,
-        color = MaterialTheme.colorScheme.primary,
+        style = if (isAndroid17) {
+          colorScheme.let { MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold, fontSize = 23.sp) }
+        } else {
+          MaterialTheme.typography.headlineSmall
+        },
+        fontWeight = if (isAndroid17) FontWeight.SemiBold else FontWeight.ExtraBold,
+        color = if (isAndroid17) colorScheme.onSurface else colorScheme.primary,
       )
     },
     navigationIcon = {
@@ -75,7 +91,7 @@ internal fun SettingsTopAppBar(
           Icon(
             Icons.RoundedFilled.ArrowBack,
             contentDescription = stringResource(R.string.back),
-            tint = MaterialTheme.colorScheme.secondary,
+            tint = if (isAndroid17) colorScheme.onSurface else colorScheme.secondary,
           )
         }
       }
@@ -87,7 +103,7 @@ internal fun SettingsTopAppBar(
           Icon(
             Icons.RoundedFilled.Close,
             contentDescription = stringResource(R.string.ui_close),
-            tint = MaterialTheme.colorScheme.secondary,
+            tint = if (isAndroid17) colorScheme.onSurface else colorScheme.secondary,
           )
         }
       }

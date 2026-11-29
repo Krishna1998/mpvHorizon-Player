@@ -250,9 +250,7 @@ object AdvancedPreferencesScreen : Screen {
       }
     }
 
-    Scaffold(
-      
-      containerColor = wallpaperAwareBackgroundColor(),
+    SettingsScaffold(
       topBar = {
         SettingsTopAppBar(
           title = stringResource(R.string.pref_advanced),

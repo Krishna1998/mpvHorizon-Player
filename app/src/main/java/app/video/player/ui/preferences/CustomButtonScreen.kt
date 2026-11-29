@@ -267,11 +267,10 @@ object CustomButtonScreen : Screen {
         buttonSlots.add(toIdx.coerceIn(0, buttonSlots.size), moved)
       }
 
-    Scaffold(
-      
-      containerColor = wallpaperAwareBackgroundColor(),
+    SettingsScaffold(
       topBar = {
         TopAppBar(
+          colors = settingsTopBarColors(),
           title = {
             Column {
               Text(
@@ -306,10 +305,6 @@ object CustomButtonScreen : Screen {
               )
             }
           },
-          colors =
-            TopAppBarDefaults.topAppBarColors(
-              containerColor = MaterialTheme.colorScheme.surface,
-            ),
         )
       },
     ) { padding ->
@@ -1163,11 +1158,10 @@ fun ImportSelectionScreen(
   onConfirm: () -> Unit,
   onDismiss: () -> Unit,
 ) {
-  Scaffold(
-    
-      containerColor = wallpaperAwareBackgroundColor(),
-      topBar = {
+  SettingsScaffold(
+    topBar = {
       TopAppBar(
+        colors = settingsTopBarColors(),
         title = {
           Column {
             Text(
@@ -1225,10 +1219,6 @@ fun ImportSelectionScreen(
             )
           }
         },
-        colors =
-          TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-          ),
       )
     },
   ) { padding ->

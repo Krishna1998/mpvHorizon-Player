@@ -145,11 +145,10 @@ data class CustomThemeEditorScreen(
         backgroundDark = parsedBackgroundDark ?: Color(0xFF1C1B1F),
       )
 
-    Scaffold(
-      
-      containerColor = wallpaperAwareBackgroundColor(),
+    SettingsScaffold(
       topBar = {
         TopAppBar(
+          colors = settingsTopBarColors(),
           title = {
             Text(
               stringResource(

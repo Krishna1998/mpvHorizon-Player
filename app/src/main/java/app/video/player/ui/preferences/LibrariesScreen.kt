@@ -68,9 +68,7 @@ object LibrariesScreen : Screen {
         context.getString(library.descriptionRes).contains(search, ignoreCase = true)
     }
 
-    Scaffold(
-      
-      containerColor = wallpaperAwareBackgroundColor(),
+    SettingsScaffold(
       topBar = {
         SettingsTopAppBar(
           title = stringResource(R.string.pref_about_oss_libraries),

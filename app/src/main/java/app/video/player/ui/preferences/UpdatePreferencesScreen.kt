@@ -105,8 +105,7 @@ object UpdatePreferencesScreen : Screen {
     val updateChannel = updateViewModel?.updateChannel?.collectAsState()?.value ?: AppUpdateChannel.STABLE
     val updateState = updateViewModel?.uiState?.collectAsState()?.value ?: UpdateUiState()
 
-    Scaffold(
-      containerColor = wallpaperAwareBackgroundColor(),
+    SettingsScaffold(
       topBar = {
         SettingsTopAppBar(
           title = stringResource(R.string.pref_section_updates),

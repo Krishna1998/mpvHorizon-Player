@@ -123,9 +123,7 @@ object WallpaperPreferencesScreen : Screen {
       )
     }
 
-    Scaffold(
-      
-      containerColor = wallpaperAwareBackgroundColor(),
+    SettingsScaffold(
       topBar = {
         SettingsTopAppBar(
           title = stringResource(R.string.pref_appearance_custom_wallpaper_title),

@@ -137,9 +137,7 @@ object SubtitlesPreferencesScreen : Screen {
         reloadFontsFrom(uriString)
       }
 
-    Scaffold(
-      
-      containerColor = wallpaperAwareBackgroundColor(),
+    SettingsScaffold(
       contentWindowInsets = settingsContentWindowInsets(),
       topBar = {
         SettingsTopAppBar(

@@ -608,11 +608,10 @@ object CodecCapabilitiesScreen : Screen {
       Toast.makeText(context, copiedToastMsg, Toast.LENGTH_SHORT).show()
     }
 
-    Scaffold(
-      
-      containerColor = wallpaperAwareBackgroundColor(),
+    SettingsScaffold(
       topBar = {
         TopAppBar(
+          colors = settingsTopBarColors(),
           title = {
             Column {
               Text(
@@ -650,9 +649,6 @@ object CodecCapabilitiesScreen : Screen {
               )
             }
           },
-          colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-          ),
         )
       },
     ) { innerPadding ->

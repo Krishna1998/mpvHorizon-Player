@@ -126,42 +126,11 @@ object SettingsSearchScreen : Screen {
       searchHistoryPref.set("")
     }
 
-    val glassActive = liquidGlassActive()
-    val wallpaperActive = LocalAppWallpaperActive.current
-
-    Scaffold(
-      containerColor = wallpaperAwareBackgroundColor(),
+    SettingsScaffold(
       topBar = {
-        TopAppBar(
-          modifier = if (glassActive) {
-            Modifier.appGlassSurface(
-              shape = RoundedCornerShape(0.dp),
-              containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f),
-              enabled = true,
-            )
-          } else Modifier,
-          colors = if (glassActive || wallpaperActive) {
-            TopAppBarDefaults.topAppBarColors(
-              containerColor = Color.Transparent,
-            )
-          } else TopAppBarDefaults.topAppBarColors(),
-          title = {
-            Text(
-              text = stringResource(R.string.settings_search_title),
-              style = emphasizedTypography.headlineSmall,
-              fontWeight = FontWeight.ExtraBold,
-              color = MaterialTheme.colorScheme.primary,
-            )
-          },
-          navigationIcon = {
-            IconButton(onClick = { backstack.popSafely() }) {
-              Icon(
-                Icons.RoundedFilled.ArrowBack,
-                contentDescription = stringResource(R.string.back),
-                tint = MaterialTheme.colorScheme.secondary,
-              )
-            }
-          },
+        SettingsTopAppBar(
+          title = stringResource(R.string.settings_search_title),
+          onBack = { backstack.popSafely() },
         )
       },
     ) { padding ->

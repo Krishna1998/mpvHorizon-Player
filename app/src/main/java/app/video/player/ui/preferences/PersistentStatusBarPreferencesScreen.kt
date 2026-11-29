@@ -69,9 +69,7 @@ object PersistentStatusBarPreferencesScreen : Screen {
     val now = rememberHudClock()
     val embeddedInPlayer = LocalPlayerSettingsPanel.current
 
-    Scaffold(
-      
-      containerColor = wallpaperAwareBackgroundColor(),
+    SettingsScaffold(
       contentWindowInsets = settingsContentWindowInsets(),
       topBar = {
         SettingsTopAppBar(

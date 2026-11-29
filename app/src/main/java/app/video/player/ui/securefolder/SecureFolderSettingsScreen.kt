@@ -55,6 +55,8 @@ import app.video.player.ui.icons.Icons
 import app.video.player.ui.preferences.PreferenceCard
 import app.video.player.ui.preferences.PreferenceDivider
 import app.video.player.ui.preferences.PreferenceSectionHeader
+import app.video.player.ui.preferences.SettingsScaffold
+import app.video.player.ui.preferences.SettingsTopAppBar
 import app.video.player.ui.preferences.components.SwitchPreference
 import app.video.player.ui.utils.LocalBackStack
 import app.video.player.ui.utils.popSafely
@@ -119,17 +121,11 @@ data object SecureFolderSettingsScreen : Screen {
         },
       )
 
-    Scaffold(
+    SettingsScaffold(
       topBar = {
-        BrowserTopBar(
+        SettingsTopAppBar(
           title = stringResource(R.string.secure_folder_settings_title),
-          colors = TopAppBarDefaults.topAppBarColors(),
-          forceHeadlineSmall = true,
-          isInSelectionMode = false,
-          selectedCount = 0,
-          totalCount = 0,
-          onBackClick = { backstack.popSafely() },
-          onCancelSelection = {},
+          onBack = { backstack.popSafely() },
         )
       },
     ) { padding ->

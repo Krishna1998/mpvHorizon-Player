@@ -102,9 +102,7 @@ object AppIconPreferencesScreen : Screen {
       current = runCatching { LauncherIconManager.current(context) }.getOrDefault(current)
     }
 
-    Scaffold(
-      
-      containerColor = wallpaperAwareBackgroundColor(),
+    SettingsScaffold(
       topBar = {
         SettingsTopAppBar(
           title = stringResource(R.string.pref_app_icon_title),

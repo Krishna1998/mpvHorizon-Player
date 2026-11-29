@@ -119,9 +119,7 @@ object PlayerControlsPreferencesScreen : Screen {
         appearancePrefs.parseButtons(portraitBottomState, mutableSetOf())
       }
 
-    Scaffold(
-      
-      containerColor = wallpaperAwareBackgroundColor(),
+    SettingsScaffold(
       contentWindowInsets = settingsContentWindowInsets(),
       topBar = {
         SettingsTopAppBar(

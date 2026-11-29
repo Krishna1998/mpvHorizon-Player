@@ -89,9 +89,7 @@ object AudioPreferencesScreen : Screen {
     val audioAmbientMode by preferences.audioAmbientMode.collectAsState()
     val immersiveArtwork by preferences.immersiveArtwork.collectAsState()
 
-    Scaffold(
-      
-      containerColor = wallpaperAwareBackgroundColor(),
+    SettingsScaffold(
       contentWindowInsets = settingsContentWindowInsets(),
       topBar = {
         SettingsTopAppBar(

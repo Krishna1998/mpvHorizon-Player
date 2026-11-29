@@ -12,7 +12,13 @@ package app.video.player.ui.preferences
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.snap
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -22,12 +28,25 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.FabPosition
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.sp
+import app.video.player.preferences.AppearancePreferences
+import app.video.player.preferences.SettingsScreenStyle
+import app.video.player.preferences.preference.collectAsState
+import app.video.player.ui.liquidglass.appGlassSurface
+import app.video.player.ui.liquidglass.liquidGlassActive
 import app.video.player.ui.theme.LocalAppWallpaperActive
+import app.video.player.ui.theme.wallpaperAwareBackgroundColor
+import org.koin.compose.koinInject
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.CompositionLocalProvider
@@ -70,14 +89,103 @@ internal const val SelectedPreferenceTile = "horizonplayer-settings-selected-til
 
 private data class ConnectedPreferenceFrame(val top: Int, val bottom: Int, val selected: Boolean)
 
+/** Returns true when Android 17 Frosted Depth styling should apply to full-screen settings pages. */
+@Composable
+internal fun isAndroid17SettingsStyle(): Boolean {
+  if (LocalPlayerSettingsPanel.current) return false
+  val appearancePreferences = koinInject<AppearancePreferences>()
+  val style by appearancePreferences.settingsScreenStyle.collectAsState()
+  return style == SettingsScreenStyle.Android17Blur
+}
+
+@Composable
+internal fun settingsFrostedCardColor(
+  selected: Boolean = false,
+  isAndroid17: Boolean = isAndroid17SettingsStyle(),
+): Color {
+  val colors = MaterialTheme.colorScheme
+  return if (isAndroid17) {
+    if (selected) colors.primaryContainer.copy(alpha = 0.34f)
+    else colors.surfaceContainerHigh.copy(alpha = 0.62f)
+  } else {
+    if (selected) colors.secondaryContainer else colors.surfaceContainerLow
+  }
+}
+
+@Composable
+internal fun settingsFrostedCardBorder(
+  isAndroid17: Boolean = isAndroid17SettingsStyle(),
+): BorderStroke? =
+  if (isAndroid17) BorderStroke(0.6.dp, Color.White.copy(alpha = 0.08f)) else null
+
+@Composable
+internal fun Modifier.settingsScreenBackdrop(
+  settingsStyle: SettingsScreenStyle? = null,
+): Modifier {
+  val effectiveAndroid17 = when {
+    LocalPlayerSettingsPanel.current -> false
+    settingsStyle != null -> settingsStyle == SettingsScreenStyle.Android17Blur
+    else -> isAndroid17SettingsStyle()
+  }
+  val wallpaperActive = LocalAppWallpaperActive.current
+  if (!effectiveAndroid17 || wallpaperActive) return this
+  val colorScheme = MaterialTheme.colorScheme
+  val containerBg = wallpaperAwareBackgroundColor()
+  return this.background(
+    Brush.radialGradient(
+      colors = listOf(
+        colorScheme.primary.copy(alpha = 0.16f),
+        colorScheme.tertiary.copy(alpha = 0.06f),
+        containerBg,
+      ),
+      center = Offset(480f, 120f),
+      radius = 1250f,
+    ),
+  )
+}
+
+@Composable
+internal fun SettingsScaffold(
+  modifier: Modifier = Modifier,
+  topBar: @Composable () -> Unit = {},
+  bottomBar: @Composable () -> Unit = {},
+  snackbarHost: @Composable () -> Unit = {},
+  floatingActionButton: @Composable () -> Unit = {},
+  floatingActionButtonPosition: FabPosition = FabPosition.End,
+  contentWindowInsets: WindowInsets = settingsContentWindowInsets(),
+  content: @Composable (PaddingValues) -> Unit,
+) {
+  val isAndroid17 = isAndroid17SettingsStyle()
+  val wallpaperActive = LocalAppWallpaperActive.current
+  val containerBg = wallpaperAwareBackgroundColor()
+  Box(
+    modifier = Modifier
+      .fillMaxSize()
+      .settingsScreenBackdrop(),
+  ) {
+    Scaffold(
+      modifier = modifier,
+      containerColor = if (isAndroid17 && !wallpaperActive) Color.Transparent else containerBg,
+      topBar = topBar,
+      bottomBar = bottomBar,
+      snackbarHost = snackbarHost,
+      floatingActionButton = floatingActionButton,
+      floatingActionButtonPosition = floatingActionButtonPosition,
+      contentWindowInsets = contentWindowInsets,
+      content = content,
+    )
+  }
+}
+
 @Composable
 fun PreferenceCard(
   modifier: Modifier = Modifier,
   content: @Composable ColumnScope.() -> Unit,
 ) {
   val colors = MaterialTheme.colorScheme
+  val isAndroid17 = isAndroid17SettingsStyle()
   val spacingPx = with(LocalDensity.current) { AppConnectedShapeTokens.spacing.roundToPx() }
-  val outerRadius = AppConnectedShapeTokens.outerCorner
+  val outerRadius = if (isAndroid17) 22.dp else AppConnectedShapeTokens.outerCorner
   val innerRadius = AppConnectedShapeTokens.innerCorner
   var tileFrames by remember { mutableStateOf(emptyList<ConnectedPreferenceFrame>()) }
   val reduceMotion = AppMotion.shouldReduceMotion()
@@ -86,17 +194,19 @@ fun PreferenceCard(
   val frames = tileFrames
   val tileColors = frames.map { frame ->
     animateColorAsState(
-      targetValue = if (frame.selected) colors.secondaryContainer else colors.surfaceContainerLow,
+      targetValue = settingsFrostedCardColor(selected = frame.selected, isAndroid17 = isAndroid17),
       animationSpec = if (reduceMotion || lowEnd) snap() else AppMotion.Effect.Color,
       label = "connectedPreferenceSelection",
     )
   }
+  val frostedBorderColor = Color.White.copy(alpha = 0.08f)
+  val borderStrokePx = with(LocalDensity.current) { 0.6.dp.toPx() }
 
   // The outer mask keeps highlight/ripple surfaces within the expressive group boundary.
   Column(
     modifier = modifier
       .fillMaxWidth()
-      .padding(horizontal = 16.dp, vertical = if (playerPanel) 0.dp else 8.dp)
+      .padding(horizontal = 16.dp, vertical = if (playerPanel) 0.dp else 6.dp)
       .then(if (lowEnd || reduceMotion) Modifier else Modifier.animateContentSize(AppMotion.IntSizeSpring)),
   ) {
     val columnScope = this
@@ -126,7 +236,12 @@ fun PreferenceCard(
             path to index
           }
           onDrawBehind {
-            connectedPaths.forEach { (path, index) -> drawPath(path, color = tileColors[index].value) }
+            connectedPaths.forEach { (path, index) ->
+              drawPath(path, color = tileColors[index].value)
+              if (isAndroid17) {
+                drawPath(path, color = frostedBorderColor, style = Stroke(width = borderStrokePx))
+              }
+            }
           }
         },
       content = {
@@ -204,9 +319,10 @@ fun ExpressivePreferenceTile(
   shape: Shape? = null,
   content: @Composable () -> Unit,
 ) {
-  val colors = MaterialTheme.colorScheme
+  val isAndroid17 = isAndroid17SettingsStyle()
+  val glassEnabled = isAndroid17 && liquidGlassActive()
   val containerColor by animateColorAsState(
-    targetValue = if (selected) colors.secondaryContainer else colors.surfaceContainerLow,
+    targetValue = settingsFrostedCardColor(selected = selected, isAndroid17 = isAndroid17),
     animationSpec = AppMotion.spatial(AppMotion.Effect.Color, snap()),
     label = "expressivePreferenceTileColor",
   )
@@ -217,9 +333,12 @@ fun ExpressivePreferenceTile(
       layout = ConnectedLayout.Vertical,
     )
   Surface(
-    modifier = modifier.fillMaxWidth(),
+    modifier = modifier
+      .fillMaxWidth()
+      .appGlassSurface(shape = tileShape, containerColor = containerColor, enabled = glassEnabled),
     shape = tileShape,
-    color = containerColor,
+    color = if (glassEnabled) Color.Transparent else containerColor,
+    border = settingsFrostedCardBorder(isAndroid17 = isAndroid17),
   ) {
     // The tile already owns the row surface and the 16dp group inset. Nested
     // ComposePreference rows (especially sliders) must not add another inset.
@@ -244,17 +363,21 @@ fun ExpressivePreferenceItem(
   standalone: Boolean = false,
   content: @Composable () -> Unit,
 ) {
-  val colors = MaterialTheme.colorScheme
+  val isAndroid17 = isAndroid17SettingsStyle()
   val insideGroup = LocalInsidePreferenceCard.current
-  val shape = if (insideGroup && !standalone) MaterialTheme.shapes.small else MaterialTheme.shapes.large
+  val glassEnabled = isAndroid17 && !insideGroup && liquidGlassActive()
+  val shape = when {
+    insideGroup && !standalone -> MaterialTheme.shapes.small
+    isAndroid17 -> RoundedCornerShape(22.dp)
+    else -> MaterialTheme.shapes.large
+  }
   val television = isTelevision()
   val color by animateColorAsState(
     // PreferenceCard paints both selected and unselected tiles at their measured connected
     // corners; a child surface must not override that geometry.
     targetValue = when {
-      insideGroup -> androidx.compose.ui.graphics.Color.Transparent
-      selected -> colors.secondaryContainer
-      else -> colors.surfaceContainerLow
+      insideGroup -> Color.Transparent
+      else -> settingsFrostedCardColor(selected = selected, isAndroid17 = isAndroid17)
     },
     animationSpec = AppMotion.spatial(AppMotion.Effect.Color, snap()),
     label = "preferenceItemColor",
@@ -264,9 +387,11 @@ fun ExpressivePreferenceItem(
       .fillMaxWidth()
       .then(if (television) Modifier.tvFocusHighlight(shape, clipToShape = false) else Modifier)
       .then(if (insideGroup && selected) Modifier.layoutId(SelectedPreferenceTile) else Modifier)
-      .then(if (insideGroup) Modifier else Modifier.padding(horizontal = 16.dp, vertical = 2.dp)),
+      .then(if (insideGroup) Modifier else Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
+      .appGlassSurface(shape = shape, containerColor = color, enabled = glassEnabled),
     shape = shape,
-    color = color,
+    color = if (glassEnabled) Color.Transparent else color,
+    border = if (!insideGroup) settingsFrostedCardBorder(isAndroid17 = isAndroid17) else null,
   ) {
     content()
   }
@@ -304,6 +429,24 @@ fun PreferenceSectionHeader(
   topPadding: Dp = 30.dp,
   position: PreferenceSectionPosition = PreferenceSectionPosition.Single,
 ) {
+  val isAndroid17 = isAndroid17SettingsStyle()
+  val isWallpaperActive = LocalAppWallpaperActive.current
+  if (isAndroid17) {
+    val resolvedTop = if (position == PreferenceSectionPosition.First || topPadding <= 12.dp) 12.dp else 22.dp
+    Text(
+      text = title,
+      style = MaterialTheme.typography.labelLarge.copy(
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 13.sp,
+      ),
+      color = if (isWallpaperActive) Color.White else MaterialTheme.colorScheme.primary,
+      modifier = modifier
+        .fillMaxWidth()
+        .padding(start = 24.dp, end = 24.dp, top = resolvedTop, bottom = 6.dp),
+    )
+    return
+  }
+
   Row(
     modifier =
       modifier
