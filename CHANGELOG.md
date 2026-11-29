@@ -2,6 +2,22 @@
 
 These notes are written in plain English and focus on what changed for real use.
 
+## 1.2.1
+
+### ⚙️ Settings & Android 17 Frosted Depth
+- **Unified Sub-Screen Frosted Depth UI:** Applied **Android 17 Frosted Depth** styling—translucent bordered cards, unified top bars, and clean section headers—across all preference sub-screens (Appearance, Audio, Player, Decoder, Folders, Advanced, Updates, and more), regardless of the root Settings screen style.
+- **Smoother Defaults & Layout Cleanup:** Defaulted Settings screen style to **Android 17 Frosted Depth**, aligned grouped `SwitchPreference` highlight colors, updated the **Logging** (**Verbose logging** & **Dump logs**) section to use the frosted `PreferenceCard`, and moved **Navigation bar style** selection directly into top-level Preferences without duplicating it at the bottom of Appearance.
+
+### 🎵 Music & Library Polish
+- **Selectable Currently-Playing Indicator:** Added a **Currently playing indicator** preference in Audio Settings (**Frosted Pill**, **Spinning Vinyl**, **Equalizer Chip**) applied across Music tab cards and Home sound cards.
+- **Music Grid Card Alignment:** Added inner metadata padding on Music song and album grid cards so playing track titles, artists, and durations never crowd the highlighted card border.
+- **Movies & Series Improvements:** Always merged series posters with an episode list sheet on tap and eliminated the probe delay when opening Movie Details.
+
+### 🧭 Navigation Bars & MiniPlayer Fixes
+- **Matching Translucent Top & Bottom Bars:** Enabled real backdrop blur on `BrowserTopBar` across tabs, matched the full-docked bottom navigation bar's blur and frosted translucency directly to the top bar, and preserved top bar content padding in embedded folder lists.
+- **Full-Height Pushed Screens with MiniPlayer:** Removed the outer host black bottom inset strip behind the compact floating circular MiniPlayer so scrollable pushed screens such as Movie Details render edge-to-edge cleanly.
+- **Smooth Audio Player Sheet Transition:** Replaced the corner-clipped MiniPlayer-to-Audio-Player morph with a clean full-width bottom sheet slide and rounded top corners, eliminating the empty rectangular container artifact and horizontal content cropping when expanding or collapsing on phones and tablets.
+
 ## 1.2.0
 
 ### 🧭 Navigation Bar, Top Bar & Appearance
