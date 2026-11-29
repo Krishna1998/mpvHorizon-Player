@@ -64,9 +64,7 @@ import androidx.compose.ui.node.SemanticsModifierNode
 import androidx.compose.ui.node.invalidateSemantics
 import androidx.compose.ui.node.observeReads
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import androidx.core.view.WindowCompat
@@ -281,9 +279,11 @@ class InAppMusicSheetState internal constructor(
 
 private val SheetSpring = spring(
   dampingRatio = Spring.DampingRatioNoBouncy,
-  stiffness = 420f,
+  stiffness = 320f,
   visibilityThreshold = 0.001f,
 )
+
+private val SheetTopCornerShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
 
 @Composable
 fun rememberInAppMusicSheetState(): InAppMusicSheetState {
@@ -495,8 +495,6 @@ fun InAppMusicPlayerSheet(
 
   if (!canShow || !(state.isVisible || state.isContentRequested)) return
 
-  val density = LocalDensity.current
-  val topCornerRadiusPx = with(density) { 28.dp.toPx() }
   val fullBackground = MaterialTheme.colorScheme.background
   Box(
     modifier =
@@ -529,18 +527,16 @@ fun InAppMusicPlayerSheet(
           .graphicsLayer {
             val fraction = state.expansion.coerceIn(0f, 1f)
             translationY = size.height * (1f - fraction)
-            alpha = if (fraction >= 0.08f) 1f else (fraction / 0.08f).coerceIn(0f, 1f)
+            alpha = if (fraction <= 0f) 0f else 1f
             if (fraction >= 1f) {
               shape = RectangleShape
               clip = false
             } else {
-              val corner = topCornerRadiusPx * (1f - fraction)
-              shape = RoundedCornerShape(topStart = corner, topEnd = corner)
+              shape = SheetTopCornerShape
               clip = true
             }
           }
-          .background(fullBackground)
-          .then(if (state.isSettledOpen) Modifier else Modifier.clearAndSetSemantics { }),
+          .background(fullBackground),
     ) {
       InAppMusicPlayerContent(state, store)
       if (!state.isSettledOpen) {

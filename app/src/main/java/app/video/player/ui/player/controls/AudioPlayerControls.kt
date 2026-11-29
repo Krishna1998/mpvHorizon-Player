@@ -950,7 +950,7 @@ fun AudioPlayerControls(
   AudioSpectrumCaptureEffect(
     enabled =
       isPlaying &&
-        inAppSheet?.isVisible != false &&
+        inAppSheet?.isSettledOpen != false &&
         !isSheetOpen &&
         audioWavySeekbar &&
         !isLyricsFullscreen,
