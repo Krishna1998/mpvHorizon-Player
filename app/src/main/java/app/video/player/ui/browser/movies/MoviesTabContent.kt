@@ -169,20 +169,11 @@ fun MoviesTabContent(
     }
   }
 
+  val topBarPadding = app.video.player.ui.browser.components.LocalBrowserTopBarContentPadding.current
+
   Column(
     modifier = modifier.fillMaxSize(),
   ) {
-    // Subtitle: "X titles"
-    Text(
-      text = "${filteredMovies.size} titles",
-      style = MaterialTheme.typography.labelSmall.copy(
-        fontWeight = FontWeight.Bold,
-        fontSize = 12.sp,
-      ),
-      color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-      modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp),
-    )
-
     val refreshState = isRefreshing ?: remember { mutableStateOf(false) }
     val reduceMotion = AppMotion.shouldReduceMotion()
     val navBarClearance = maxOf(
@@ -217,7 +208,7 @@ fun MoviesTabContent(
           Box(
             modifier = Modifier
               .fillMaxSize()
-              .padding(bottom = bottomContentPadding),
+              .padding(top = topBarPadding, bottom = bottomContentPadding),
             contentAlignment = Alignment.Center,
           ) {
             EmptyState(
@@ -231,12 +222,23 @@ fun MoviesTabContent(
             contentPadding = PaddingValues(
               start = 12.dp,
               end = 12.dp,
-              top = 8.dp,
+              top = topBarPadding + 8.dp,
               bottom = bottomContentPadding,
             ),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxSize(),
           ) {
+            item(key = "movies_title_count") {
+              Text(
+                text = "${filteredMovies.size} titles",
+                style = MaterialTheme.typography.labelSmall.copy(
+                  fontWeight = FontWeight.Bold,
+                  fontSize = 12.sp,
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+              )
+            }
             items(
               items = filteredMovies,
               key = { it.video.path },
@@ -275,13 +277,27 @@ fun MoviesTabContent(
             contentPadding = PaddingValues(
               start = 14.dp,
               end = 14.dp,
-              top = 8.dp,
+              top = topBarPadding + 8.dp,
               bottom = bottomContentPadding,
             ),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier.fillMaxSize(),
           ) {
+            item(
+              key = "movies_title_count",
+              span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) },
+            ) {
+              Text(
+                text = "${filteredMovies.size} titles",
+                style = MaterialTheme.typography.labelSmall.copy(
+                  fontWeight = FontWeight.Bold,
+                  fontSize = 12.sp,
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+              )
+            }
             items(
               items = filteredMovies,
               key = { it.video.path },

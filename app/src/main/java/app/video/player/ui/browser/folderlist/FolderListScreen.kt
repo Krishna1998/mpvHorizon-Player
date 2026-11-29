@@ -117,6 +117,7 @@ import app.video.player.presentation.components.captureLiquidGlassBackdrop
 import app.video.player.ui.browser.components.BrowserBottomBar
 import app.video.player.ui.browser.components.rememberBrowserBottomBarBackdrop
 import app.video.player.ui.browser.components.BrowserTopBar
+import app.video.player.ui.browser.components.withoutTop
 import app.video.player.ui.browser.components.mediaItemMotion
 import app.video.player.ui.browser.components.ExpressiveScrollBar
 import app.video.player.ui.browser.components.fastScrollGlyph
@@ -708,6 +709,7 @@ object FolderListScreen : Screen {
       val bottomBarBackdrop = rememberBrowserBottomBarBackdrop()
       val showFloatingBottomBar = selectionManager.isInSelectionMode
 
+      app.video.player.ui.browser.components.ProvideBrowserTopBarBackdrop { topBarSourceModifier ->
       Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
           modifier = Modifier.captureLiquidGlassBackdrop(bottomBarBackdrop),
@@ -964,7 +966,16 @@ object FolderListScreen : Screen {
         }
       },
       ) { padding ->
-        Box(modifier = Modifier.padding(padding)) {
+        val topBarPadding = if (embedded) 0.dp else padding.calculateTopPadding()
+        androidx.compose.runtime.CompositionLocalProvider(
+          app.video.player.ui.browser.components.LocalBrowserTopBarContentPadding provides topBarPadding,
+        ) {
+        Box(
+          modifier = Modifier
+            .fillMaxSize()
+            .then(if (embedded) Modifier else topBarSourceModifier)
+            .padding(padding.withoutTop()),
+        ) {
           if ((isPermissionSetupCompleted && permissionState.status == PermissionStatus.Granted) || canBrowseSelectedFolders) {
               if (effectiveIsSearching) {
                 // Show search results
@@ -972,7 +983,7 @@ object FolderListScreen : Screen {
                   if (isSearchLoading) {
                     // Loading state
                     Box(
-                      modifier = Modifier.fillMaxSize(),
+                      modifier = Modifier.fillMaxSize().padding(top = topBarPadding),
                       contentAlignment = Alignment.Center,
                     ) {
                       CircularProgressIndicator()
@@ -983,7 +994,7 @@ object FolderListScreen : Screen {
                       icon = Icons.RoundedFilled.Search,
                       title = stringResource(R.string.ui_no_results_found),
                       message = if (audioOnly) "No audio folders or songs match your search query" else "No folders or videos match your search query",
-                      modifier = Modifier.fillMaxSize(),
+                      modifier = Modifier.fillMaxSize().padding(top = topBarPadding),
                     )
                   } else {
                     // Show search results
@@ -1111,6 +1122,7 @@ object FolderListScreen : Screen {
             onDismiss = { isFabExpanded.value = false },
           )
         }
+        }
       }
 
       // Independent Floating Bottom Bar - positioned at absolute bottom
@@ -1179,6 +1191,7 @@ object FolderListScreen : Screen {
           modifier = Modifier.padding(bottom = 0.dp),
         )
       }
+    }
     }
   }
 
@@ -1605,7 +1618,7 @@ private fun GridContent(
         PaddingValues(
           start = focusGutter,
           end = focusGutter,
-          top = 8.dp,
+          top = app.video.player.ui.browser.components.LocalBrowserTopBarContentPadding.current + 8.dp,
           bottom = navigationBarHeight + 8.dp,
         ),
       horizontalArrangement = Arrangement.spacedBy(MediaSelectionGridGap),
@@ -1726,7 +1739,7 @@ private fun ListContent(
         PaddingValues(
           start = focusGutter,
           end = focusGutter,
-          top = 4.dp,
+          top = app.video.player.ui.browser.components.LocalBrowserTopBarContentPadding.current + 4.dp,
           bottom = navigationBarHeight,
         ),
     ) {
@@ -1927,7 +1940,7 @@ private fun SearchResultsContent(
             PaddingValues(
               start = 8.dp,
               end = 8.dp,
-              top = 8.dp,
+              top = app.video.player.ui.browser.components.LocalBrowserTopBarContentPadding.current + 8.dp,
               bottom = navigationBarHeight + 8.dp,
             ),
           horizontalArrangement = Arrangement.spacedBy(MediaSelectionGridGap),
@@ -1988,7 +2001,7 @@ private fun SearchResultsContent(
           PaddingValues(
             start = 8.dp,
             end = 8.dp,
-            top = 8.dp,
+            top = app.video.player.ui.browser.components.LocalBrowserTopBarContentPadding.current + 8.dp,
             bottom = navigationBarHeight + 8.dp,
           ),
       ) {

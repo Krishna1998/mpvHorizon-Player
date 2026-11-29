@@ -110,6 +110,7 @@ import app.video.player.presentation.Screen
 import app.video.player.presentation.components.pullrefresh.PullRefreshBox
 import app.video.player.ui.browser.LocalNavigationBarHeight
 import app.video.player.ui.browser.components.BrowserTopBar
+import app.video.player.ui.browser.components.withoutTop
 import app.video.player.ui.icons.AppIcon
 import app.video.player.ui.icons.Icon
 import app.video.player.ui.icons.Icons
@@ -169,6 +170,7 @@ object ProfileScreen : Screen {
     val headerOffsetSpec = if (reduceMotion) AppMotion.ReducedOffset else AppMotion.Spatial.ExpressiveOffset
     val headerScaleSpec = if (reduceMotion) AppMotion.ReducedAlpha else AppMotion.Spatial.ExpressiveDefault
 
+    app.video.player.ui.browser.components.ProvideBrowserTopBarBackdrop { topBarSourceModifier ->
     Scaffold(
       containerColor = wallpaperAwareBackgroundColor(),
       topBar = {
@@ -236,18 +238,25 @@ object ProfileScreen : Screen {
         )
       },
     ) { paddingValues ->
+      val topBarPadding = paddingValues.calculateTopPadding()
+      androidx.compose.runtime.CompositionLocalProvider(
+        app.video.player.ui.browser.components.LocalBrowserTopBarContentPadding provides topBarPadding,
+      ) {
       PullRefreshBox(
         isRefreshing = isRefreshing,
         onRefresh = {
           isRefreshing.value = false
         },
         listState = listState,
-        modifier = Modifier.fillMaxSize().padding(paddingValues),
+        modifier = Modifier
+          .fillMaxSize()
+          .then(topBarSourceModifier)
+          .padding(paddingValues.withoutTop()),
       ) {
         LazyColumn(
           state = listState,
           modifier = Modifier.fillMaxSize(),
-          contentPadding = PaddingValues(top = 0.dp, bottom = navigationBarHeight + 16.dp),
+          contentPadding = PaddingValues(top = topBarPadding, bottom = navigationBarHeight + 16.dp),
           verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
           item(key = "profile_overview") {
@@ -266,6 +275,8 @@ object ProfileScreen : Screen {
           }
         }
       }
+      }
+    }
     }
 
     if (showProfileDialog) {

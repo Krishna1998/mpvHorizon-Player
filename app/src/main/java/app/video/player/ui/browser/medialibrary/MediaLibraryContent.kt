@@ -109,6 +109,9 @@ import app.video.player.presentation.components.captureLiquidGlassBackdrop
 import app.video.player.ui.browser.components.BrowserBottomBar
 import app.video.player.ui.browser.components.rememberBrowserBottomBarBackdrop
 import app.video.player.ui.browser.components.BrowserTopBar
+import app.video.player.ui.browser.components.LocalBrowserTopBarContentPadding
+import app.video.player.ui.browser.components.ProvideBrowserTopBarBackdrop
+import app.video.player.ui.browser.components.withoutTop
 import app.video.player.ui.browser.dialogs.AddToPlaylistDialog
 import app.video.player.ui.browser.dialogs.toPlaylistCandidates
 import app.video.player.ui.browser.dialogs.DeleteConfirmationDialog
@@ -769,6 +772,7 @@ fun MediaLibraryContent(
 
   val bottomBarBackdrop = rememberBrowserBottomBarBackdrop()
 
+  app.video.player.ui.browser.components.ProvideBrowserTopBarBackdrop { topBarSourceModifier ->
   Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
       modifier = Modifier.captureLiquidGlassBackdrop(bottomBarBackdrop),
@@ -1014,14 +1018,24 @@ fun MediaLibraryContent(
     ) { padding ->
       val autoScrollToLastPlayed by browserPreferences.autoScrollToLastPlayed.collectAsState()
       val videosWereDeletedOrMoved = false
+      val topBarPadding = if (isLockedTab) padding.calculateTopPadding() else 0.dp
+      val bodyPadding =
+        if (isLockedTab) {
+          padding.withoutTop()
+        } else {
+          padding
+        }
 
-      Box(modifier = Modifier.fillMaxSize()) {
+      androidx.compose.runtime.CompositionLocalProvider(
+        app.video.player.ui.browser.components.LocalBrowserTopBarContentPadding provides topBarPadding,
+      ) {
+      Box(modifier = Modifier.fillMaxSize().then(topBarSourceModifier)) {
         if ((isPermissionSetupCompleted && permissionState.status == PermissionStatus.Granted) || canBrowseSelectedFolders) {
           Column(
             modifier =
               Modifier
                 .fillMaxSize()
-                .padding(padding),
+                .padding(bodyPadding),
           ) {
           if (!isLockedTab) {
             val tabRowScrollState = rememberScrollState()
@@ -1252,7 +1266,11 @@ fun MediaLibraryContent(
                 LaunchedEffect(videoPagerState.currentPage) {
                   videoSubTab = videoPagerState.currentPage
                 }
-                Column(modifier = Modifier.fillMaxSize()) {
+                Column(
+                  modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = LocalBrowserTopBarContentPadding.current),
+                ) {
                   Row(
                     modifier = Modifier
                       .fillMaxWidth()
@@ -1299,48 +1317,52 @@ fun MediaLibraryContent(
                       ),
                     )
                   }
-                  androidx.compose.foundation.pager.HorizontalPager(
-                    state = videoPagerState,
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                  ) { subPage ->
-                    if (subPage == 0) {
-                      app.video.player.ui.browser.folderlist.FolderListScreen.MediaStoreFolderListContent(
-                        audioOnly = false,
-                        videoOnly = true,
-                        embedded = true,
-                        searchQuery = searchQuery,
-                        folderCountsOverride = nonMovieFolderCounts,
-                      )
-                    } else {
-                      VideoListContent(
-                        folderId = "media_library_video",
-                        videosWithInfo = pageVideosWithInfo,
-                        isLoading = isLoading && videos.isEmpty(),
-                        isRefreshing = isRefreshing,
-                        recentlyPlayedFilePath = recentlyPlayedFilePath,
-                        videosWereDeletedOrMoved = videosWereDeletedOrMoved,
-                        autoScrollToLastPlayed = autoScrollToLastPlayed,
-                        onRefresh = { viewModel.refresh() },
-                        selectionManager = selectionManager,
-                        onVideoClick = { video ->
-                          if (selectionManager.isInSelectionMode) {
-                            selectionManager.toggleFromUser(video)
-                          } else if (openMovieDetailsOnTap && isActualMovie(video)) {
-                            backstack.navigateTo(MovieDetailsScreen(video.path))
-                          } else {
-                            playFromMediaLibrary(video)
-                          }
-                        },
-                        onVideoLongClick = { video -> selectionManager.handleLongClick(video) },
-                        isFabVisible = isFabVisible,
-                        modifier = Modifier.fillMaxSize(),
-                        showFloatingBottomBar = showFloatingBottomBar,
-                        mediaLayoutMode = mediaLayoutMode,
-                        musicCoverArtSize = musicCoverArtSize,
-                        isFabExpanded = isFabExpanded.value,
-                        onFabExpandedChange = { isFabExpanded.value = it },
-                        headerContent = null,
-                      )
+                  androidx.compose.runtime.CompositionLocalProvider(
+                    LocalBrowserTopBarContentPadding provides 0.dp,
+                  ) {
+                    androidx.compose.foundation.pager.HorizontalPager(
+                      state = videoPagerState,
+                      modifier = Modifier.weight(1f).fillMaxWidth(),
+                    ) { subPage ->
+                      if (subPage == 0) {
+                        app.video.player.ui.browser.folderlist.FolderListScreen.MediaStoreFolderListContent(
+                          audioOnly = false,
+                          videoOnly = true,
+                          embedded = true,
+                          searchQuery = searchQuery,
+                          folderCountsOverride = nonMovieFolderCounts,
+                        )
+                      } else {
+                        VideoListContent(
+                          folderId = "media_library_video",
+                          videosWithInfo = pageVideosWithInfo,
+                          isLoading = isLoading && videos.isEmpty(),
+                          isRefreshing = isRefreshing,
+                          recentlyPlayedFilePath = recentlyPlayedFilePath,
+                          videosWereDeletedOrMoved = videosWereDeletedOrMoved,
+                          autoScrollToLastPlayed = autoScrollToLastPlayed,
+                          onRefresh = { viewModel.refresh() },
+                          selectionManager = selectionManager,
+                          onVideoClick = { video ->
+                            if (selectionManager.isInSelectionMode) {
+                              selectionManager.toggleFromUser(video)
+                            } else if (openMovieDetailsOnTap && isActualMovie(video)) {
+                              backstack.navigateTo(MovieDetailsScreen(video.path))
+                            } else {
+                              playFromMediaLibrary(video)
+                            }
+                          },
+                          onVideoLongClick = { video -> selectionManager.handleLongClick(video) },
+                          isFabVisible = isFabVisible,
+                          modifier = Modifier.fillMaxSize(),
+                          showFloatingBottomBar = showFloatingBottomBar,
+                          mediaLayoutMode = mediaLayoutMode,
+                          musicCoverArtSize = musicCoverArtSize,
+                          isFabExpanded = isFabExpanded.value,
+                          onFabExpandedChange = { isFabExpanded.value = it },
+                          headerContent = null,
+                        )
+                      }
                     }
                   }
                 }
@@ -1348,7 +1370,11 @@ fun MediaLibraryContent(
                 val pageFavoriteAudioVideos = remember(pageVideosWithInfo, favoriteAudioPaths) {
                   pageVideosWithInfo.filter { favoriteAudioPaths.contains(it.video.path) }
                 }
-                Column(modifier = Modifier.fillMaxSize()) {
+                Column(
+                  modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = LocalBrowserTopBarContentPadding.current),
+                ) {
                   if (activeMusicSubTabs.size > 1) {
                     Row(
                       modifier = Modifier
@@ -1716,6 +1742,7 @@ fun MediaLibraryContent(
           onDismiss = { isFabExpanded.value = false },
         )
       }
+      }
     }
 
     AnimatedVisibility(
@@ -1787,6 +1814,7 @@ fun MediaLibraryContent(
         modifier = Modifier.padding(bottom = 0.dp),
       )
     }
+  }
   }
 
     if (sortDialogOpen.value) {

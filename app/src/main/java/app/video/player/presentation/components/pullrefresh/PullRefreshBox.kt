@@ -161,6 +161,7 @@ fun PullRefreshBox(
       modifier =
         Modifier
           .align(Alignment.TopCenter)
+          .padding(top = app.video.player.ui.browser.components.LocalBrowserTopBarContentPadding.current)
           .graphicsLayer {
             translationY = (animatedTranslationY / 2f) - (indicatorSizePx / 2f)
             scaleX = indicatorScale

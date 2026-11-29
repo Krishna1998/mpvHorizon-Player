@@ -1472,6 +1472,18 @@ private fun BentoHorizonAudioCard(
   val displayTime = remember(video.durationFormatted) {
     video.durationFormatted.ifBlank { "00:00" }
   }
+  val playbackSessionState by PlaybackSession.state.collectAsState()
+  val livePositionSec by PlaybackSession.propInt["time-pos"].collectAsState()
+  val liveDurationSec by PlaybackSession.propInt["duration"].collectAsState()
+  val isCurrentlyInSession = remember(playbackSessionState.currentItem, video) {
+    matchesPlaybackItem(video, playbackSessionState.currentItem)
+  }
+  val effectiveProgress = if (isCurrentlyInSession && livePositionSec != null && livePositionSec!! >= 0) {
+    val totalSec = if (liveDurationSec != null && liveDurationSec!! > 0) liveDurationSec!!.toLong() else (video.duration / 1000L).coerceAtLeast(0L)
+    if (totalSec > 0L) (livePositionSec!!.toFloat() / totalSec.toFloat()).coerceIn(0f, 1f) else progress
+  } else {
+    progress
+  }
   val haptics = LocalHapticFeedback.current
   val cardWidth = (164f * scale.coerceIn(0.7f, 1.3f)).dp
   val thumbHeight = (186f * scale.coerceIn(0.7f, 1.3f)).dp
@@ -1491,9 +1503,20 @@ private fun BentoHorizonAudioCard(
       ),
     shape = RoundedCornerShape(18.dp),
     colors = CardDefaults.cardColors(
-      containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+      containerColor = if (isCurrentlyInSession) {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
+      } else {
+        MaterialTheme.colorScheme.surfaceContainerLow
+      },
     ),
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.25f)),
+    border = BorderStroke(
+      width = if (isCurrentlyInSession) 1.5.dp else 1.dp,
+      color = if (isCurrentlyInSession) {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.78f)
+      } else {
+        MaterialTheme.colorScheme.tertiary.copy(alpha = 0.25f)
+      },
+    ),
   ) {
     Column(modifier = Modifier.fillMaxWidth()) {
       // Artwork Area - Wider Portrait Music Poster
@@ -1506,7 +1529,26 @@ private fun BentoHorizonAudioCard(
         BentoMediaThumbnail(
           video = video,
           modifier = Modifier.fillMaxSize(),
+          showPlayOverlay = !isCurrentlyInSession,
         )
+
+        if (isCurrentlyInSession) {
+          val paused by PlaybackSession.propBoolean["pause"].collectAsState()
+          val isPlaybackActive = paused != true
+          Box(
+            modifier = Modifier
+              .fillMaxSize()
+              .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)),
+            contentAlignment = Alignment.Center,
+          ) {
+            app.video.player.ui.player.controls.components.MiniAudioVisualizer(
+              isPlaying = isPlaybackActive,
+              color = Color.White,
+              modifier = Modifier.size(width = 30.dp, height = 26.dp),
+              barCount = 4,
+            )
+          }
+        }
 
         // Top-left Lossless / Original Audio Codec Badge
         Surface(
@@ -1547,15 +1589,15 @@ private fun BentoHorizonAudioCard(
           )
         }
 
-        // Mini progress indicator on thumbnail if track is in progress
-        if (progress != null && progress > 0f && !item.isWatched) {
+        // Mini progress indicator on thumbnail if track is playing or in progress
+        if (effectiveProgress != null && effectiveProgress > 0f && (!item.isWatched || isCurrentlyInSession)) {
           LinearProgressIndicator(
-            progress = { progress },
+            progress = { effectiveProgress },
             modifier = Modifier
               .fillMaxWidth()
               .height(3.5.dp)
               .align(Alignment.BottomCenter),
-            color = MaterialTheme.colorScheme.tertiary,
+            color = if (isCurrentlyInSession) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary,
             trackColor = Color.Transparent,
           )
         }
@@ -1568,7 +1610,7 @@ private fun BentoHorizonAudioCard(
           .background(
             Brush.verticalGradient(
               colors = listOf(
-                MaterialTheme.colorScheme.tertiary.copy(alpha = 0.12f),
+                (if (isCurrentlyInSession) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary).copy(alpha = if (isCurrentlyInSession) 0.18f else 0.12f),
                 Color.Transparent,
               ),
             ),
@@ -1581,10 +1623,10 @@ private fun BentoHorizonAudioCard(
           text = title,
           style = MaterialTheme.typography.titleSmall.copy(
             fontSize = 14.sp,
-            fontWeight = FontWeight.Bold,
+            fontWeight = if (isCurrentlyInSession) FontWeight.ExtraBold else FontWeight.Bold,
             lineHeight = 18.sp,
           ),
-          color = MaterialTheme.colorScheme.onSurface,
+          color = if (isCurrentlyInSession) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
@@ -1594,7 +1636,7 @@ private fun BentoHorizonAudioCard(
             style = MaterialTheme.typography.bodySmall.copy(
               fontSize = 12.sp,
             ),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (isCurrentlyInSession) MaterialTheme.colorScheme.primary.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )

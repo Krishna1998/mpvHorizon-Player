@@ -9,6 +9,7 @@
 
 package app.video.player.ui.browser.components
 
+import android.os.Build
 import app.video.player.ui.components.AppToast as Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -23,9 +24,12 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -46,7 +50,10 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarColors
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.staticCompositionLocalOf
 import app.video.player.ui.background.SeasonalEvent
 import app.video.player.ui.background.rememberSeasonalEvent
 import androidx.compose.runtime.getValue
@@ -75,6 +82,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -94,8 +102,25 @@ import app.video.player.preferences.AppearancePreferences
 import app.video.player.preferences.preference.collectAsState
 import app.video.player.ui.icons.Icon
 import app.video.player.ui.icons.Icons
+import app.video.player.presentation.components.captureLiquidGlassBackdrop
+import app.video.player.presentation.components.rememberLiquidGlassBackdrop
+import app.video.player.presentation.components.rememberSceneGlassBackdrop
 import app.video.player.ui.liquidglass.appGlassSurface
+import app.video.player.ui.liquidglass.drawShapeTint
 import app.video.player.ui.liquidglass.liquidGlassActive
+import app.video.player.ui.liquidglass.liquidGlassEffects
+import app.video.player.ui.liquidglass.rememberLiquidGlassSettings
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.shadow.Shadow
+import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.blur.HazeBlurStyle
+import dev.chrisbanes.haze.blur.HazeColorEffect
+import dev.chrisbanes.haze.blur.hazeBlur
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import app.video.player.ui.player.controls.components.tvFocusHighlight
 import app.video.player.ui.theme.DarkMode
 import app.video.player.ui.theme.AppMotion
@@ -281,8 +306,57 @@ fun BrowserTopBar(
 }
 
 /**
- * Full Navigation Bar style frosted surface + bottom hairline divider for the browser top bar,
- * mirroring the appearance of [BottomNavigationBarStyle.FullDocked] / [NavigationGlassSurface].
+ * CompositionLocals wiring real Haze / Liquid Glass backdrop blur and top scroll clearance
+ * between a browser [Scaffold] body and [BrowserTopBar].
+ */
+val LocalBrowserTopBarHazeState = compositionLocalOf<HazeState?> { null }
+val LocalBrowserTopBarKyantBackdrop = staticCompositionLocalOf<Backdrop?> { null }
+val LocalBrowserTopBarContentPadding = compositionLocalOf { 0.dp }
+
+/** Strips top padding from [Scaffold] insets so lists scroll underneath [BrowserTopBar] while preserving side/bottom insets. */
+@Composable
+fun PaddingValues.withoutTop(): PaddingValues {
+  val dir = LocalLayoutDirection.current
+  return PaddingValues(
+    start = calculateStartPadding(dir),
+    top = 0.dp,
+    end = calculateEndPadding(dir),
+    bottom = calculateBottomPadding(),
+  )
+}
+
+/**
+ * Provides a dedicated [HazeState] and [Backdrop] scoped to a screen's scrollable body so
+ * [BrowserTopBar] can blur scrolling content behind it without creating a cyclic RenderNode.
+ */
+@Composable
+fun ProvideBrowserTopBarBackdrop(
+  content: @Composable (sourceModifier: Modifier) -> Unit,
+) {
+  val glassActive = liquidGlassActive()
+  val hazeState = rememberHazeState()
+  val liquidBackdrop = rememberLiquidGlassBackdrop().takeIf { glassActive }
+  val sourceModifier =
+    Modifier
+      .captureLiquidGlassBackdrop(liquidBackdrop)
+      .then(
+        if (!glassActive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+          Modifier.hazeSource(hazeState)
+        } else {
+          Modifier
+        },
+      )
+  CompositionLocalProvider(
+    LocalBrowserTopBarHazeState provides hazeState,
+    LocalBrowserTopBarKyantBackdrop provides liquidBackdrop,
+  ) {
+    content(sourceModifier)
+  }
+}
+
+/**
+ * Full Navigation Bar style frosted blur surface + curved bottom hairline divider for the browser
+ * top bar, mirroring [BottomNavigationBarStyle.FullDocked] / [NavigationGlassSurface].
  */
 @Composable
 internal fun Modifier.fullDockedTopBarSurface(
@@ -296,6 +370,11 @@ internal fun Modifier.fullDockedTopBarSurface(
   )
   val wallpaperActive = LocalAppWallpaperActive.current
   val glassActive = liquidGlassActive()
+  val hazeState = LocalBrowserTopBarHazeState.current
+  val kyantBackdrop = LocalBrowserTopBarKyantBackdrop.current
+  val sceneBackdrop = rememberSceneGlassBackdrop(kyantBackdrop)
+  val glassSettings = rememberLiquidGlassSettings()
+  val reducedMotion = AppMotion.shouldReduceMotion()
   val preferences = koinInject<AppearancePreferences>()
   val darkMode by preferences.darkMode.collectAsState()
   val darkTheme = isSystemInDarkTheme()
@@ -304,35 +383,80 @@ internal fun Modifier.fullDockedTopBarSurface(
     DarkMode.Dark -> true
     DarkMode.Light -> false
   }
+  val isAmoledBlack = MaterialTheme.colorScheme.background == Color.Black
   val navGlowPref by preferences.navigationBarGlow.collectAsState()
   val primaryColor = MaterialTheme.colorScheme.primary
 
-  val fullDockedSurface = when {
+  val canRealBlur =
+    (glassActive && sceneBackdrop != null) ||
+      (!glassActive && hazeState != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+
+  // Translucent frosted glass tint so scrolling content visibly blurs through the top bar,
+  // even over custom wallpapers and AMOLED pure-black mode (matching the bottom FullDocked bar).
+  val frostedTint = when {
+    wallpaperActive -> Color.Black.copy(alpha = if (canRealBlur) 0.24f else 0.42f)
+    isAmoledBlack -> Color(0xFF14171E).copy(alpha = if (canRealBlur) 0.52f else 0.84f)
+    isDark -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = if (canRealBlur) 0.56f else 0.86f)
+    else -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = if (canRealBlur) 0.68f else 0.88f)
+  }
+  val blurFallbackBg = when {
     wallpaperActive -> Color.Transparent
-    MaterialTheme.colorScheme.background == Color.Black -> Color.Black.copy(alpha = 0.88f)
-    isDark -> MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
-    else -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.90f)
+    isDark -> Color(0xFF0D0F14).copy(alpha = 0.68f)
+    else -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.78f)
+  }
+  val blurStyle = remember(blurFallbackBg) {
+    HazeBlurStyle {
+      blurRadius(28.dp)
+      backgroundColor(blurFallbackBg)
+      colorEffects(listOf(HazeColorEffect.tint(Color.Transparent)))
+      noiseFactor(0f)
+    }
   }
 
   return this
     .clip(shape)
     .then(
-      if (glassActive && !wallpaperActive) {
-        Modifier.appGlassSurface(
-          shape = shape,
-          containerColor = fullDockedSurface,
-          enabled = true,
-        )
-      } else {
-        Modifier.background(fullDockedSurface, shape)
+      when {
+        glassActive && sceneBackdrop != null -> {
+          Modifier.drawBackdrop(
+            backdrop = sceneBackdrop,
+            shape = { shape },
+            effects = {
+              liquidGlassEffects(
+                glassSettings,
+                blurRadius = 14.dp.toPx(),
+                refractionHeight = 16.dp.toPx(),
+                refractionAmount = 20.dp.toPx(),
+                vibrant = true,
+                refractionEnabled = !reducedMotion,
+              )
+            },
+            highlight = { glassSettings.highlight(Highlight.Ambient.copy(alpha = 0f)) },
+            shadow = { Shadow(radius = 0.dp, color = Color.Transparent) },
+            onDrawSurface = { drawShapeTint(shape, glassSettings.surfaceColor(frostedTint)) },
+          )
+        }
+        glassActive -> {
+          Modifier.appGlassSurface(
+            shape = shape,
+            containerColor = frostedTint,
+            enabled = true,
+          )
+        }
+        hazeState != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+          Modifier
+            .hazeBlur(input = HazeInput.Sources(hazeState), style = blurStyle)
+            .background(frostedTint, shape)
+        }
+        else -> Modifier.background(frostedTint, shape)
       },
     )
     .drawWithContent {
       drawContent()
-      if (!wallpaperActive && size.width > 0f && size.height > 0f) {
+      if (size.width > 0f && size.height > 0f) {
         val r = bottomCornerRadius.toPx().coerceIn(0f, minOf(size.width / 2f, size.height))
         val strokeHalf = 0.4.dp.toPx()
-        val hairlineColor = if (isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.08f)
+        val hairlineColor = if (isDark || wallpaperActive) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.09f)
         val bottomEdgePath = Path().apply {
           if (r > strokeHalf) {
             moveTo(strokeHalf, size.height - r)
@@ -363,9 +487,9 @@ internal fun Modifier.fullDockedTopBarSurface(
         if (navGlowPref) {
           val glowBrush = Brush.horizontalGradient(
             0.0f to Color.Transparent,
-            0.15f to primaryColor.copy(alpha = 0.08f),
-            0.5f to primaryColor.copy(alpha = 0.22f),
-            0.85f to primaryColor.copy(alpha = 0.08f),
+            0.15f to primaryColor.copy(alpha = 0.10f),
+            0.5f to primaryColor.copy(alpha = 0.24f),
+            0.85f to primaryColor.copy(alpha = 0.10f),
             1.0f to Color.Transparent,
           )
           drawPath(
