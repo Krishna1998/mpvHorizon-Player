@@ -10,6 +10,7 @@
 package app.video.player.ui.browser
 
 import android.annotation.SuppressLint
+import android.os.Build
 import app.video.player.ui.utils.NavigationBackHandler as BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -171,6 +172,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import app.video.player.ui.theme.AppMotion
 import app.video.player.ui.theme.LocalAppBackgroundBackdrop
+import app.video.player.ui.theme.LocalAppWallpaperActive
 import app.video.player.ui.theme.wallpaperAwareBackgroundColor
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.drawBackdrop
@@ -869,10 +871,11 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
                 .fillMaxWidth()
                 .align(Alignment.BottomStart),
           ) {
+            val isFullDockedBar = bottomNavBarStyle.isFullDockedBar
             Box(Modifier.fillMaxWidth()) {
               Box(Modifier.matchParentSize()) {
-                // Haze only runs while its navigation surface is visible.
-                if (!liquidGlassEnabled && progressiveNavigationBlur) {
+                // Haze progressive strip only runs behind floating bars; full-docked bars blur directly within their shape.
+                if (!liquidGlassEnabled && progressiveNavigationBlur && !isFullDockedBar) {
                   ProgressiveNavigationBackdrop(
                     state = navigationBackdrop,
                     modifier =
@@ -883,7 +886,6 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
                   )
                 }
               }
-              val isFullDockedBar = bottomNavBarStyle.isFullDockedBar
               BoxWithConstraints(
                 modifier =
                   Modifier
@@ -1224,12 +1226,31 @@ internal fun ExpressivePillNavigationBar(
   }
 
   val trackHeight = 48.dp + labelHeight * effectiveLabelFraction
-  val fullDockedSurface =
-    if (MaterialTheme.colorScheme.background == Color.Black) {
-      Color.Black.copy(alpha = 0.92f)
-    } else {
-      MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f)
+  val wallpaperActive = LocalAppWallpaperActive.current
+  val isAmoledBlack = MaterialTheme.colorScheme.background == Color.Black
+  val canRealFullDockedBlur =
+    (liquidGlassEnabled && kyantBackdrop != null) ||
+      (!liquidGlassEnabled && hazeBackdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+  // Mirror BrowserTopBar.fullDockedTopBarSurface frosted translucency and blur so bottom and top bars match.
+  val fullDockedSurface = when {
+    wallpaperActive -> Color.Black.copy(alpha = if (canRealFullDockedBlur) 0.24f else 0.42f)
+    isAmoledBlack -> Color(0xFF14171E).copy(alpha = if (canRealFullDockedBlur) 0.52f else 0.84f)
+    isDarkTheme -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = if (canRealFullDockedBlur) 0.56f else 0.86f)
+    else -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = if (canRealFullDockedBlur) 0.68f else 0.88f)
+  }
+  val fullDockedBlurBg = when {
+    wallpaperActive -> Color.Transparent
+    isDarkTheme -> Color(0xFF0D0F14).copy(alpha = 0.68f)
+    else -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.78f)
+  }
+  val fullDockedBlurStyle = remember(fullDockedBlurBg) {
+    HazeBlurStyle {
+      blurRadius(28.dp)
+      backgroundColor(fullDockedBlurBg)
+      colorEffects(listOf(HazeColorEffect.tint(Color.Transparent)))
+      noiseFactor(0f)
     }
+  }
   val barBackdrop: @Composable (Modifier) -> Unit = { backdropModifier ->
     if (liquidGlassEnabled && kyantBackdrop != null) {
       Box(
@@ -1282,9 +1303,16 @@ internal fun ExpressivePillNavigationBar(
             },
       )
     } else if (isFullDocked) {
+      val frostedBlurModifier =
+        if (hazeBackdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+          Modifier.hazeBlur(input = HazeInput.Sources(hazeBackdrop), style = fullDockedBlurStyle)
+        } else {
+          Modifier
+        }
       Box(
         modifier = backdropModifier
           .clip(navigationShape)
+          .then(frostedBlurModifier)
           .background(fullDockedSurface, navigationShape)
           .drawWithContent {
             drawContent()

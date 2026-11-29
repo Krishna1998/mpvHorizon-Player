@@ -860,11 +860,9 @@ object AdvancedPreferencesScreen : Screen {
             val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
             val verboseLogging by preferences.verboseLogging.collectAsState()
 
-            Column(
-              modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-              verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
+            PreferenceCard {
               SwitchPreference(
+                modifier = Modifier.settingsSearchTarget(R.string.pref_advanced_verbose_logging_title),
                 value = verboseLogging,
                 onValueChange = preferences.verboseLogging::set,
                 title = { Text(stringResource(R.string.pref_advanced_verbose_logging_title)) },
@@ -876,17 +874,11 @@ object AdvancedPreferencesScreen : Screen {
                 },
               )
 
-              androidx.compose.material3.Surface(
-                shape = androidx.compose.foundation.shape.RoundedCornerShape(
-                  topStart = 4.dp,
-                  topEnd = 4.dp,
-                  bottomStart = 20.dp,
-                  bottomEnd = 20.dp,
-                ),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth(),
-              ) {
+              PreferenceDivider()
+
+              ExpressivePreferenceItem {
                 Preference(
+                  modifier = Modifier.settingsSearchTarget(R.string.pref_advanced_dump_logs_title),
                   title = { Text(stringResource(R.string.pref_advanced_dump_logs_title)) },
                   summary = {
                     Text(
