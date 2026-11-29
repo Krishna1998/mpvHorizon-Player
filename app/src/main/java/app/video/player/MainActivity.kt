@@ -64,6 +64,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.tappableElement
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.Alignment
@@ -810,9 +811,15 @@ open class MainActivity : AppCompatActivity() {
             }
 
           val discShape = androidx.compose.foundation.shape.CircleShape
+          val placementSizeModifier =
+            if (DeviceFormFactor.isTelevision(context)) {
+              Modifier.height(NavigationBarState.miniPlayerHeight + 8.dp)
+            } else {
+              Modifier.size(NavigationBarState.miniPlayerHeight + 8.dp)
+            }
           Box(
             modifier = miniPlayerModifier
-              .height(NavigationBarState.miniPlayerHeight + 8.dp)
+              .then(placementSizeModifier)
               .playerSheetMiniPlacement(
                 discShape,
                 androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),

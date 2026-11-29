@@ -16,12 +16,14 @@ import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -44,33 +46,18 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.layer.GraphicsLayer
-import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.ObserverModifierNode
 import androidx.compose.ui.node.SemanticsModifierNode
@@ -78,11 +65,8 @@ import androidx.compose.ui.node.invalidateSemantics
 import androidx.compose.ui.node.observeReads
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import androidx.core.view.WindowCompat
@@ -150,7 +134,6 @@ class InAppMusicSheetState internal constructor(
 
   private val visibleState = derivedStateOf { isOpen || isDragging || expansion > 0f }
   private val settledOpenState = derivedStateOf { isOpen && !isDragging && expansion >= 1f }
-  private val miniHiddenState = derivedStateOf { isDragging || expansion > 0f }
 
   /** The sheet is on screen. */
   internal val isVisible: Boolean
@@ -160,40 +143,17 @@ class InAppMusicSheetState internal constructor(
   val isSettledOpen: Boolean
     get() = settledOpenState.value
 
-  /** The mini player is drawn by the sheet, riding its top edge. */
-  internal val isMiniHidden: Boolean
-    get() = miniHiddenState.value
-
   /** The full player is composed: while visible, plus briefly before and after it. */
   internal var isContentRequested by mutableStateOf(false)
     private set
   internal var isContentReady by mutableStateOf(false)
 
-  // Geometry in root coordinates, recorded during layout so the first moving frame is placed.
-  internal var miniBounds by mutableStateOf(Rect.Zero)
-  internal var miniCornerRadius by mutableFloatStateOf(0f)
-  internal var miniLayer: GraphicsLayer? = null
-  internal var hostOrigin by mutableStateOf(Offset.Zero)
   internal var hostSize by mutableStateOf(Size.Zero)
   internal var reduceMotion = false
 
-  internal fun miniRect(): Rect = if (miniBounds.isEmpty) Rect.Zero else miniBounds.translate(-hostOrigin)
-
-  /** Distance the sheet's top edge covers between the mini player and full screen. */
+  /** Vertical distance the full-width player sheet travels between closed and open. */
   private val travel: Float
-    get() {
-      val mini = miniRect()
-      return (if (mini.isEmpty) hostSize.height else mini.top).coerceAtLeast(1f)
-    }
-
-  internal fun sheetRect(fraction: Float, size: Size): Rect {
-    val full = Rect(Offset.Zero, size)
-    val mini = miniRect()
-    if (mini.isEmpty) return Rect(0f, size.height * (1f - fraction), size.width, size.height)
-    return lerp(mini, full, fraction)
-  }
-
-  internal fun sheetCornerRadius(fraction: Float): Float = miniCornerRadius * (1f - fraction.coerceIn(0f, 1f))
+    get() = hostSize.height.coerceAtLeast(1f)
 
   fun expand(): Boolean {
     if (!isAvailable) return false
@@ -332,35 +292,19 @@ fun rememberInAppMusicSheetState(): InAppMusicSheetState {
 }
 
 /**
- * Lets the sheet draw the live mini player on its moving top edge. The mini player keeps its
- * touch handling in place; only where it is drawn changes while the sheet is up.
+ * Fades and gently scales the circular mini player out in place as the full-width audio sheet
+ * rises over the screen, avoiding any abrupt pop or container-crop artifact.
  */
 @Composable
-fun Modifier.inAppMusicSheetMiniSource(state: InAppMusicSheetState?, shape: Shape): Modifier {
+fun Modifier.inAppMusicSheetMiniSource(state: InAppMusicSheetState?, @Suppress("UNUSED_PARAMETER") shape: Shape): Modifier {
   if (state == null) return this
-  val layer = rememberGraphicsLayer()
-  val density = LocalDensity.current
-  val direction = LocalLayoutDirection.current
-  DisposableEffect(state, layer) {
-    state.miniLayer = layer
-    onDispose {
-      if (state.miniLayer === layer) {
-        state.miniLayer = null
-        state.miniBounds = Rect.Zero
-      }
-    }
-  }
   return this
-    .onGloballyPositioned { coordinates ->
-      val bounds = coordinates.boundsInRoot()
-      state.miniBounds = bounds
-      val outline = shape.createOutline(bounds.size, direction, density)
-      state.miniCornerRadius = (outline as? Outline.Rounded)?.roundRect?.topLeftCornerRadius?.x ?: 0f
-    }
-    .graphicsLayer { alpha = if (state.isMiniHidden) 0f else 1f }
-    .drawWithContent {
-      layer.record { this@drawWithContent.drawContent() }
-      drawLayer(layer)
+    .graphicsLayer {
+      val progress = state.expansion.coerceIn(0f, 1f)
+      alpha = (1f - progress * 4f).coerceIn(0f, 1f)
+      val scale = 1f - 0.14f * progress
+      scaleX = scale
+      scaleY = scale
     }
     .then(InAppMusicSheetCoverElement(state))
 }
@@ -552,18 +496,13 @@ fun InAppMusicPlayerSheet(
   if (!canShow || !(state.isVisible || state.isContentRequested)) return
 
   val density = LocalDensity.current
-  val slidePx = with(density) { 24.dp.toPx() }
-  val miniBackground = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f)
+  val topCornerRadiusPx = with(density) { 28.dp.toPx() }
   val fullBackground = MaterialTheme.colorScheme.background
-  val miniOverlayLayer = rememberGraphicsLayer()
   Box(
     modifier =
       modifier
         .fillMaxSize()
-        .onPlaced {
-          state.hostOrigin = it.positionInRoot()
-          state.hostSize = it.size.toSize()
-        }
+        .onPlaced { state.hostSize = it.size.toSize() }
         .layout { measurable, constraints ->
           val placeable = measurable.measure(constraints)
           layout(placeable.width, placeable.height) {
@@ -576,41 +515,34 @@ fun InAppMusicPlayerSheet(
       modifier =
         Modifier
           .fillMaxSize()
-          .drawBehind { drawSheetSurface(state, miniBackground, fullBackground, miniOverlayLayer) },
+          .drawBehind {
+            val fraction = state.expansion.coerceIn(0f, 1f)
+            if (fraction > 0f) {
+              drawRect(color = Color.Black.copy(alpha = 0.50f * fraction))
+            }
+          },
     )
     Box(
       modifier =
         Modifier
           .fillMaxSize()
           .graphicsLayer {
-            val fraction = state.expansion
-            val rect = state.sheetRect(fraction, size)
+            val fraction = state.expansion.coerceIn(0f, 1f)
+            translationY = size.height * (1f - fraction)
+            alpha = if (fraction >= 0.08f) 1f else (fraction / 0.08f).coerceIn(0f, 1f)
             if (fraction >= 1f) {
               shape = RectangleShape
               clip = false
             } else {
-              shape = SheetClipShape(rect, state.sheetCornerRadius(fraction))
+              val corner = topCornerRadiusPx * (1f - fraction)
+              shape = RoundedCornerShape(topStart = corner, topEnd = corner)
               clip = true
             }
           }
+          .background(fullBackground)
           .then(if (state.isSettledOpen) Modifier else Modifier.clearAndSetSemantics { }),
     ) {
-      Box(
-        modifier =
-          Modifier
-            .fillMaxSize()
-            .graphicsLayer {
-              val fraction = state.expansion
-              val contentAlpha = ((fraction - 0.14f) / 0.48f).coerceIn(0f, 1f)
-              val contentScale = 0.94f + 0.06f * contentAlpha
-              alpha = contentAlpha
-              scaleX = contentScale
-              scaleY = contentScale
-              translationY = slidePx * (1f - contentAlpha)
-            },
-      ) {
-        InAppMusicPlayerContent(state, store)
-      }
+      InAppMusicPlayerContent(state, store)
       if (!state.isSettledOpen) {
         // While it moves, the sheet can be caught and thrown either way, and nothing in it reacts.
         Box(
@@ -625,43 +557,6 @@ fun InAppMusicPlayerSheet(
 }
 
 private val ShowablePhases = setOf(PlaybackPhase.LOADING, PlaybackPhase.READY, PlaybackPhase.BACKGROUND)
-
-private fun DrawScope.drawSheetSurface(
-  state: InAppMusicSheetState,
-  miniBackground: Color,
-  fullBackground: Color,
-  miniOverlayLayer: GraphicsLayer,
-) {
-  if (!state.isVisible) return
-  val fraction = state.expansion
-  val rect = state.sheetRect(fraction, size)
-  if (rect.isEmpty) return
-  drawRect(color = Color.Black.copy(alpha = 0.45f * fraction.coerceIn(0f, 1f)))
-  drawRoundRect(
-    color = lerp(miniBackground, fullBackground, (fraction * 1.8f).coerceIn(0f, 1f)),
-    topLeft = rect.topLeft,
-    size = rect.size,
-    cornerRadius = CornerRadius(state.sheetCornerRadius(fraction)),
-  )
-  val miniAlpha = (1f - fraction * 3.2f).coerceIn(0f, 1f)
-  val mini = state.miniRect()
-  val layer = state.miniLayer ?: return
-  if (miniAlpha <= 0f || mini.isEmpty) return
-  miniOverlayLayer.record(size = layer.size) { drawLayer(layer) }
-  miniOverlayLayer.alpha = miniAlpha
-  translate(rect.center.x - mini.width / 2f, rect.top) { drawLayer(miniOverlayLayer) }
-}
-
-private class SheetClipShape(
-  private val rect: Rect,
-  private val radius: Float,
-) : Shape {
-  override fun createOutline(
-    size: Size,
-    layoutDirection: LayoutDirection,
-    density: Density,
-  ): Outline = Outline.Rounded(RoundRect(rect, CornerRadius(radius)))
-}
 
 @Composable
 private fun InAppMusicPlayerContent(
