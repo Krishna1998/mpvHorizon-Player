@@ -107,6 +107,7 @@ import app.video.player.preferences.BrowserPreferences
 import app.video.player.presentation.Screen
 import app.video.player.presentation.components.RemoteImage
 import app.video.player.repository.MediaFileRepository
+import app.video.player.ui.browser.LocalNavigationBarHeight
 import app.video.player.ui.browser.dialogs.DeleteConfirmationDialog
 import app.video.player.ui.browser.videolist.videoPlaybackIdentifiers
 import app.video.player.ui.components.AppToast as Toast
@@ -500,11 +501,12 @@ data class MovieDetailsScreen(
             }
 
             // Movie / Series Details Content
+            val bottomOverlayClearance = LocalNavigationBarHeight.current
             Column(
               modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 36.dp),
+                .padding(bottom = 36.dp + bottomOverlayClearance),
               verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
               // Top Metadata Chips (mpvium-style: Season/Episode counts + Year for series; Year/Duration/Res for movie)

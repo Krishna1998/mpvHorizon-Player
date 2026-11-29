@@ -167,17 +167,20 @@ internal fun ScreenNavDisplay(
           }
         val entryColor =
           if (entryOpaque) MaterialTheme.colorScheme.background else wallpaperAwareBackgroundColor()
-        // Browser lists and preferences handle their own bottom scroll clearance. Insetting their
-        // whole NavEntry instead leaves a large blank strip above the mini-player and pushes
-        // floating action buttons into the middle of the screen.
-        val scrollHandlesOverlay = route == app.video.player.ui.preferences.PreferencesScreen ||
-          route is app.video.player.ui.browser.videolist.VideoListScreen ||
-          route is app.video.player.ui.browser.filesystem.FileSystemDirectoryScreen ||
-          route is app.video.player.ui.browser.playlist.PlaylistDetailScreen ||
-          route is app.video.player.ui.browser.networkstreaming.NetworkBrowserScreen ||
-          route is app.video.player.ui.framecapture.SnapshotFolderScreen
+        // Scrollable lists, details pages, preferences, and full-screen viewers handle their own
+        // bottom scroll clearance so the compact floating circular mini-player never cuts off the
+        // screen with a solid bottom band. Only screens with fixed bottom bars/editors inset here.
+        val requiresHostBottomInset = route is app.video.player.ui.browser.playlist.PlaylistAddVideosScreen ||
+          route == app.video.player.ui.preferences.FolderBlacklistScreen ||
+          route == app.video.player.ui.preferences.FolderWhitelistScreen ||
+          route == app.video.player.ui.securefolder.SecureFolderAddFilesScreen ||
+          route is app.video.player.ui.preferences.ConfigEditorScreen ||
+          route is app.video.player.ui.preferences.LuaScriptEditorScreen ||
+          route is app.video.player.ui.preferences.CustomThemeEditorScreen ||
+          route == app.video.player.ui.preferences.CustomButtonScreen ||
+          route is app.video.player.ui.preferences.ControlLayoutEditorScreen
         val insetByHost = bottomOverlayExempt != null && route != bottomOverlayExempt &&
-          !NavigationBarState.isInSelectionMode && !scrollHandlesOverlay
+          !NavigationBarState.isInSelectionMode && requiresHostBottomInset
         val inheritedClearance = LocalNavigationBarHeight.current
         CompositionLocalProvider(
           LocalCurrentScreen provides route,
