@@ -1143,6 +1143,15 @@ object SearchablePreferences {
       )
       add(
         SearchablePreference(
+          titleRes = R.string.pref_audio_playing_indicator_title,
+          summaryRes = R.string.pref_audio_playing_indicator_summary,
+          keywords = listOf("playing", "indicator", "vinyl", "pill", "equalizer", "card", "music", "audio"),
+          category = "Audio",
+          screen = AudioPreferencesScreen,
+        ),
+      )
+      add(
+        SearchablePreference(
           titleRes = R.string.pref_ignore_audio_focus_title,
           summaryRes = R.string.pref_ignore_audio_focus_summary,
           keywords = listOf("audio", "focus", "ignore", "mix", "simultaneous", "音频焦点", "同时播放"),

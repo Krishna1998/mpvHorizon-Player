@@ -134,7 +134,11 @@ import androidx.compose.ui.unit.sp
 import app.video.player.domain.media.model.Video
 import app.video.player.domain.recentlyplayed.repository.RecentlyPlayedRepository
 import android.net.Uri
+import app.video.player.preferences.AudioPreferences
+import app.video.player.preferences.MusicPlayingIndicatorStyle
 import app.video.player.preferences.DualHorizonHeaderStyle
+import app.video.player.ui.player.controls.components.MusicPlayingArtworkIndicator
+import app.video.player.ui.player.controls.components.MusicPlayingStatusRow
 import app.video.player.preferences.HeroSpotlightSeekbarStyle
 import app.video.player.preferences.BrowserPreferences
 import app.video.player.preferences.MediaLibraryType
@@ -1485,6 +1489,10 @@ private fun BentoHorizonAudioCard(
     progress
   }
   val haptics = LocalHapticFeedback.current
+  val audioPreferences = koinInject<app.video.player.preferences.AudioPreferences>()
+  val indicatorStyle by audioPreferences.musicPlayingIndicatorStyle.collectAsState()
+  val paused by PlaybackSession.propBoolean["pause"].collectAsState()
+  val isPlaybackActive = paused != true
   val cardWidth = (164f * scale.coerceIn(0.7f, 1.3f)).dp
   val thumbHeight = (186f * scale.coerceIn(0.7f, 1.3f)).dp
 
@@ -1533,21 +1541,10 @@ private fun BentoHorizonAudioCard(
         )
 
         if (isCurrentlyInSession) {
-          val paused by PlaybackSession.propBoolean["pause"].collectAsState()
-          val isPlaybackActive = paused != true
-          Box(
-            modifier = Modifier
-              .fillMaxSize()
-              .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)),
-            contentAlignment = Alignment.Center,
-          ) {
-            app.video.player.ui.player.controls.components.MiniAudioVisualizer(
-              isPlaying = isPlaybackActive,
-              color = Color.White,
-              modifier = Modifier.size(width = 30.dp, height = 26.dp),
-              barCount = 4,
-            )
-          }
+          MusicPlayingArtworkIndicator(
+            style = indicatorStyle,
+            isPlaybackActive = isPlaybackActive,
+          )
         }
 
         // Top-left Lossless / Original Audio Codec Badge
@@ -1639,6 +1636,12 @@ private fun BentoHorizonAudioCard(
             color = if (isCurrentlyInSession) MaterialTheme.colorScheme.primary.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+          )
+        }
+        if (isCurrentlyInSession && indicatorStyle == MusicPlayingIndicatorStyle.CornerEqChip) {
+          MusicPlayingStatusRow(
+            isPlaybackActive = isPlaybackActive,
+            modifier = Modifier.padding(top = 1.dp),
           )
         }
       }

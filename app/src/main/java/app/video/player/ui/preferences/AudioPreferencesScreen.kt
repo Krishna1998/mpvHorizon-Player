@@ -50,6 +50,7 @@ import app.video.player.domain.lyrics.LyricsProvider
 import app.video.player.preferences.AudioChannels
 import app.video.player.preferences.AudioPlayerOrientation
 import app.video.player.preferences.AudioPreferences
+import app.video.player.preferences.MusicPlayingIndicatorStyle
 import app.video.player.preferences.WavyVisualizerMode
 import app.video.player.preferences.BrowserPreferences
 import app.video.player.preferences.LyricsTranslationDisplayMode
@@ -336,6 +337,27 @@ object AudioPreferencesScreen : Screen {
                   summary = {
                     Text(
                       stringResource(wavyVisualizerMode.titleRes),
+                      color = MaterialTheme.colorScheme.outline,
+                    )
+                  },
+                )
+              }
+
+              PreferenceDivider()
+              val musicPlayingIndicatorStyle by preferences.musicPlayingIndicatorStyle.collectAsState()
+              ExpressivePreferenceItem {
+                ListPreference(
+                  modifier = Modifier.settingsSearchTarget(R.string.pref_audio_playing_indicator_title),
+                  value = musicPlayingIndicatorStyle,
+                  onValueChange = { style ->
+                    preferences.musicPlayingIndicatorStyle.set(style)
+                  },
+                  values = MusicPlayingIndicatorStyle.entries,
+                  valueToText = { AnnotatedString(resources.getString(it.titleRes)) },
+                  title = { Text(stringResource(R.string.pref_audio_playing_indicator_title)) },
+                  summary = {
+                    Text(
+                      stringResource(musicPlayingIndicatorStyle.titleRes),
                       color = MaterialTheme.colorScheme.outline,
                     )
                   },

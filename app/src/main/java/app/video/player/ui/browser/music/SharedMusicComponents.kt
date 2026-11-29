@@ -72,6 +72,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.video.player.R
+import app.video.player.preferences.AudioPreferences
+import app.video.player.preferences.MusicPlayingIndicatorStyle
 import app.video.player.preferences.BrowserPreferences
 import app.video.player.preferences.VideoSwipeAction
 import app.video.player.preferences.preference.collectAsState
@@ -92,6 +94,8 @@ import app.video.player.ui.player.controls.components.tvFocusGroup
 import app.video.player.ui.tv.tvFocusMemory
 import app.video.player.ui.player.PlaybackSession
 import app.video.player.ui.player.controls.components.MiniAudioVisualizer
+import app.video.player.ui.player.controls.components.MusicPlayingArtworkIndicator
+import app.video.player.ui.player.controls.components.MusicPlayingStatusRow
 import app.video.player.domain.media.model.Video
 import app.video.player.domain.thumbnail.ThumbnailRepository
 import app.video.player.domain.thumbnail.getArtwork
@@ -207,21 +211,15 @@ fun SharedMusicTrackListItem(
         }
 
         if (isPlaying && !isSelected) {
+          val audioPreferences = koinInject<AudioPreferences>()
+          val indicatorStyle by audioPreferences.musicPlayingIndicatorStyle.collectAsState()
           val paused by PlaybackSession.propBoolean["pause"].collectAsState()
           val isPlaybackActive = paused != true
-          Box(
-            modifier = Modifier
-              .fillMaxSize()
-              .then(if (isCircular) Modifier.clip(CircleShape) else Modifier)
-              .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
-            contentAlignment = Alignment.Center,
-          ) {
-            MiniAudioVisualizer(
-              isPlaying = isPlaybackActive,
-              color = Color.White,
-              modifier = Modifier.size(width = 18.dp, height = 16.dp),
-            )
-          }
+          MusicPlayingArtworkIndicator(
+            style = indicatorStyle,
+            isPlaybackActive = isPlaybackActive,
+            compact = true,
+          )
         }
         SelectionIndicator(
           selected = isSelected,
@@ -390,6 +388,11 @@ fun SharedMusicGridCard(
         .padding(if (isCircular) 8.dp else 5.dp),
       horizontalAlignment = if (isCircular) Alignment.CenterHorizontally else Alignment.Start,
     ) {
+      val audioPreferences = koinInject<AudioPreferences>()
+      val indicatorStyle by audioPreferences.musicPlayingIndicatorStyle.collectAsState()
+      val paused by PlaybackSession.propBoolean["pause"].collectAsState()
+      val isPlaybackActive = paused != true
+
       Box(
         modifier = Modifier
           .fillMaxWidth()
@@ -426,22 +429,10 @@ fun SharedMusicGridCard(
 
         SelectionIndicator(isSelected, Modifier.align(Alignment.TopEnd).padding(6.dp))
         if (isPlaying && !isSelected) {
-          val paused by PlaybackSession.propBoolean["pause"].collectAsState()
-          val isPlaybackActive = paused != true
-          Box(
-            modifier = Modifier
-              .fillMaxSize()
-              .then(if (isCircular) Modifier.clip(CircleShape) else Modifier)
-              .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
-            contentAlignment = Alignment.Center,
-          ) {
-            MiniAudioVisualizer(
-              isPlaying = isPlaybackActive,
-              color = Color.White,
-              modifier = Modifier.size(width = 28.dp, height = 24.dp),
-              barCount = 4,
-            )
-          }
+          MusicPlayingArtworkIndicator(
+            style = indicatorStyle,
+            isPlaybackActive = isPlaybackActive,
+          )
         }
       }
 
@@ -473,6 +464,13 @@ fun SharedMusicGridCard(
             color = if (isPlaying) MaterialTheme.colorScheme.primary.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = if (isCircular) TextAlign.Center else TextAlign.Start,
             modifier = Modifier.fillMaxWidth(),
+          )
+        }
+
+        if (isPlaying && indicatorStyle == MusicPlayingIndicatorStyle.CornerEqChip) {
+          MusicPlayingStatusRow(
+            isPlaybackActive = isPlaybackActive,
+            modifier = Modifier.padding(top = 2.dp),
           )
         }
 

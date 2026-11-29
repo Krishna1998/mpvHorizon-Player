@@ -3041,6 +3041,11 @@
   <string name="pref_audio_wavy_seekbar_summary">Fluid multi-layer wavy visualizer animation on the audio seekbar</string>
   <string name="pref_wavy_visualizer_one_side">One side (Above seekbar)</string>
   <string name="pref_wavy_visualizer_disabled">Disabled (No visualizer on seekbar)</string>
+  <string name="pref_audio_playing_indicator_title">Music Playing Indicator</string>
+  <string name="pref_audio_playing_indicator_summary">Choose how the currently playing track is highlighted on music cards</string>
+  <string name="pref_music_indicator_frosted_pill">Frosted PLAYING Pill (Top-Right)</string>
+  <string name="pref_music_indicator_corner_vinyl">Spinning Vinyl Disc (Bottom-Left)</string>
+  <string name="pref_music_indicator_corner_eq_chip">Frosted EQ Chip + Status (Top-Right)</string>
   <string name="pref_audio_language_title">Audio Language</string>
   <string name="lyrics_source_embedded">Embedded</string>
   <string name="lyrics_source_online">Online</string>

@@ -157,6 +157,10 @@ import app.video.player.ui.browser.dialogs.DeleteConfirmationDialog
 import app.video.player.ui.browser.dialogs.FolderSortDialog
 import app.video.player.ui.browser.dialogs.MusicSortDialog
 import app.video.player.ui.player.controls.components.MiniAudioVisualizer
+import app.video.player.ui.player.controls.components.MusicPlayingArtworkIndicator
+import app.video.player.ui.player.controls.components.MusicPlayingStatusRow
+import app.video.player.preferences.AudioPreferences
+import app.video.player.preferences.MusicPlayingIndicatorStyle
 import app.video.player.ui.browser.folderlist.FolderListScreen
 import app.video.player.ui.browser.NavigationBarState
 import app.video.player.ui.browser.playlist.PlaylistDetailScreen
@@ -1839,6 +1843,10 @@ private fun SongsTabContent(
   }
   val navBarHeight = LocalNavigationBarHeight.current
   val topBarPadding = LocalBrowserTopBarContentPadding.current
+  val audioPreferences = koinInject<AudioPreferences>()
+  val indicatorStyle by audioPreferences.musicPlayingIndicatorStyle.collectAsState()
+  val paused by PlaybackSession.propBoolean["pause"].collectAsState()
+  val isSessionPlaying = paused != true
   Box(modifier = Modifier.fillMaxSize()) {
     if (viewMode == MusicViewMode.GRID) {
       LazyVerticalGrid(
@@ -1869,6 +1877,8 @@ private fun SongsTabContent(
               selectionManager.isSelected(songs[neighbor])
             },
             isPlaying = song.isNowPlaying(),
+            isPlaybackActive = isSessionPlaying,
+            indicatorStyle = indicatorStyle,
             isFavorite = song.path in favoritePaths,
             onFavoriteClick = onToggleFavorite?.let { action -> { action(song) } },
             onClick = { onSongClick(song) },
@@ -1944,6 +1954,8 @@ private fun SongGridCard(
   isSelected: Boolean = false,
   selectionNeighbors: MediaSelectionNeighbors = MediaSelectionNeighbors(),
   isPlaying: Boolean = false,
+  isPlaybackActive: Boolean = false,
+  indicatorStyle: MusicPlayingIndicatorStyle = MusicPlayingIndicatorStyle.FrostedPill,
   isFavorite: Boolean = false,
   onFavoriteClick: (() -> Unit)? = null,
   onClick: () -> Unit,
@@ -1980,7 +1992,11 @@ private fun SongGridCard(
       .semantics { selected = isSelected }
       .mediaCardClickable(onClick = onClick, onLongClick = onLongClick),
     shape = selectedShape,
-    border = if (!isSelected) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isPlaying) 0.5f else 0.25f)) else null,
+    border = when {
+      isSelected -> null
+      isPlaying -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.78f))
+      else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+    },
     colors = CardDefaults.cardColors(
       containerColor = selectionColor    )
   ) {
@@ -2013,7 +2029,7 @@ private fun SongGridCard(
             else -> ext.takeIf { it.length in 2..4 }
           }
         }
-        if (audioFormatBadge != null && !isPlaying) {
+        if (audioFormatBadge != null) {
           Surface(
             shape = RoundedCornerShape(4.dp),
             color = Color.Black.copy(alpha = 0.65f),
@@ -2031,21 +2047,10 @@ private fun SongGridCard(
           }
         }
         if (isPlaying && !isSelected) {
-          val paused by PlaybackSession.propBoolean["pause"].collectAsState()
-          val isPlaybackActive = paused != true
-          Box(
-            modifier = Modifier
-              .fillMaxSize()
-              .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
-            contentAlignment = Alignment.Center
-          ) {
-            MiniAudioVisualizer(
-              isPlaying = isPlaybackActive,
-              color = Color.White,
-              modifier = Modifier.size(width = 28.dp, height = 24.dp),
-              barCount = 4,
-            )
-          }
+          MusicPlayingArtworkIndicator(
+            style = indicatorStyle,
+            isPlaybackActive = isPlaybackActive,
+          )
         }
         SelectionIndicator(isSelected, Modifier.align(Alignment.TopEnd).padding(6.dp))
         if (onFavoriteClick != null) {
@@ -2101,6 +2106,12 @@ private fun SongGridCard(
           textAlign = TextAlign.Start,
           modifier = Modifier.fillMaxWidth()
         )
+        if (isPlaying && indicatorStyle == MusicPlayingIndicatorStyle.CornerEqChip) {
+          MusicPlayingStatusRow(
+            isPlaybackActive = isPlaybackActive,
+            modifier = Modifier.padding(top = 2.dp),
+          )
+        }
       }
     }
   }

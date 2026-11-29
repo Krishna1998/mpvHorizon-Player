@@ -72,6 +72,8 @@ class AudioPreferences(
   val immersiveArtwork = preferenceStore.getBoolean("audio_immersive_artwork", true)
   val audioWavySeekbar = preferenceStore.getBoolean("audio_wavy_seekbar", true)
   val wavyVisualizerMode = preferenceStore.getEnum("wavy_visualizer_mode", WavyVisualizerMode.OneSide)
+  val musicPlayingIndicatorStyle =
+    preferenceStore.getEnum("music_playing_indicator_style", MusicPlayingIndicatorStyle.FrostedPill)
   val enabledMusicTabs = preferenceStore.getStringSet(
     "enabled_music_tabs",
     setOf("SONGS", "FAVORITES", "PLAYLISTS", "FOLDERS", "ALBUMS", "ARTISTS"),
@@ -177,6 +179,14 @@ enum class WavyVisualizerMode(
 ) {
   OneSide(R.string.pref_wavy_visualizer_one_side),
   Disabled(R.string.pref_wavy_visualizer_disabled),
+}
+
+enum class MusicPlayingIndicatorStyle(
+  @StringRes val titleRes: Int,
+) {
+  FrostedPill(R.string.pref_music_indicator_frosted_pill),
+  CornerVinyl(R.string.pref_music_indicator_corner_vinyl),
+  CornerEqChip(R.string.pref_music_indicator_corner_eq_chip),
 }
 
 enum class AudioChannels(
