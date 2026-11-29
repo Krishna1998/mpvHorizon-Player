@@ -966,7 +966,11 @@ object FolderListScreen : Screen {
         }
       },
       ) { padding ->
-        val topBarPadding = if (embedded) 0.dp else padding.calculateTopPadding()
+        val topBarPadding = if (embedded) {
+          app.video.player.ui.browser.components.LocalBrowserTopBarContentPadding.current
+        } else {
+          padding.calculateTopPadding()
+        }
         androidx.compose.runtime.CompositionLocalProvider(
           app.video.player.ui.browser.components.LocalBrowserTopBarContentPadding provides topBarPadding,
         ) {
@@ -1690,7 +1694,11 @@ private fun GridContent(
         modifier =
           Modifier
             .align(Alignment.CenterEnd)
-            .padding(end = 2.dp, top = 6.dp, bottom = navigationBarHeight + 6.dp)
+            .padding(
+              end = 2.dp,
+              top = app.video.player.ui.browser.components.LocalBrowserTopBarContentPadding.current + 6.dp,
+              bottom = navigationBarHeight + 6.dp,
+            )
             .graphicsLayer { alpha = scrollbarAlpha },
       )
     }
@@ -1820,7 +1828,11 @@ private fun ListContent(
         modifier =
           Modifier
             .align(Alignment.CenterEnd)
-            .padding(end = 2.dp, top = 6.dp, bottom = navigationBarHeight + 6.dp)
+            .padding(
+              end = 2.dp,
+              top = app.video.player.ui.browser.components.LocalBrowserTopBarContentPadding.current + 6.dp,
+              bottom = navigationBarHeight + 6.dp,
+            )
             .graphicsLayer { alpha = scrollbarAlpha },
       )
     }
