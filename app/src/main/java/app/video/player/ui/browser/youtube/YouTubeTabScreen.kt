@@ -29,6 +29,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
@@ -75,6 +78,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import app.video.player.R
 import app.video.player.data.youtube.YouTubeFeedCategory
 import app.video.player.data.youtube.YouTubeVideoItem
+import app.video.player.data.youtube.YouTubeViewMode
 import app.video.player.presentation.components.RemoteImage
 import app.video.player.ui.browser.LocalIsMainTabPage
 import app.video.player.ui.browser.LocalNavigationBarHeight
@@ -183,6 +187,28 @@ fun YouTubeTabScreen(
               onSearchClick = { isSearching = true },
               onSettingsClick = null,
               additionalActions = {
+                IconButton(
+                  onClick = {
+                    val next =
+                      when (config.viewMode) {
+                        YouTubeViewMode.CARD -> YouTubeViewMode.GRID
+                        YouTubeViewMode.GRID -> YouTubeViewMode.LIST
+                        YouTubeViewMode.LIST -> YouTubeViewMode.CARD
+                      }
+                    viewModel.updateConfig { it.copy(viewMode = next) }
+                  },
+                ) {
+                  val modeIcon =
+                    when (config.viewMode) {
+                      YouTubeViewMode.CARD -> Icons.RoundedFilled.ViewAgenda
+                      YouTubeViewMode.GRID -> Icons.RoundedFilled.ViewModule
+                      YouTubeViewMode.LIST -> Icons.RoundedFilled.ViewList
+                    }
+                  Icon(
+                    imageVector = modeIcon,
+                    contentDescription = "Layout: ${config.viewMode.title}",
+                  )
+                }
                 IconButton(onClick = viewModel::refreshCurrent) {
                   Icon(
                     imageVector = Icons.RoundedFilled.Refresh,
@@ -416,26 +442,82 @@ fun YouTubeTabScreen(
               }
             }
             else -> {
-              LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomClearance),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-              ) {
-                items(uiState.videos, key = { it.videoId }) { video ->
-                  val isSaved = savedVideos.any { it.videoId == video.videoId }
-                  val isSubscribed =
-                    video.channelId.isNotBlank() && subscriptions.any { it.channelId == video.channelId }
-                  YouTubeVideoCard(
-                    video = video,
-                    isSaved = isSaved,
-                    isSubscribed = isSubscribed,
-                    onClick = { viewModel.onVideoCardClick(video) },
-                    onMoreClick = { viewModel.openVideoSheet(video) },
-                    onToggleSave = { viewModel.toggleSaved(video) },
-                    onToggleSubscribe = {
-                      viewModel.toggleSubscription(video.channelId, video.channelName)
-                    },
-                  )
+              when (config.viewMode) {
+                YouTubeViewMode.GRID -> {
+                  LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 250.dp),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomClearance),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                  ) {
+                    gridItems(uiState.videos, key = { it.videoId }) { video ->
+                      val isSaved = savedVideos.any { it.videoId == video.videoId }
+                      val isSubscribed =
+                        video.channelId.isNotBlank() && subscriptions.any { it.channelId == video.channelId }
+                      YouTubeVideoCard(
+                        video = video,
+                        isSaved = isSaved,
+                        isSubscribed = isSubscribed,
+                        compact = true,
+                        onClick = { viewModel.onVideoCardClick(video) },
+                        onMoreClick = { viewModel.openVideoSheet(video) },
+                        onToggleSave = { viewModel.toggleSaved(video) },
+                        onToggleSubscribe = {
+                          viewModel.toggleSubscription(video.channelId, video.channelName)
+                        },
+                      )
+                    }
+                  }
+                }
+                YouTubeViewMode.LIST -> {
+                  LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomClearance),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                  ) {
+                    items(uiState.videos, key = { it.videoId }) { video ->
+                      val isSaved = savedVideos.any { it.videoId == video.videoId }
+                      val isSubscribed =
+                        video.channelId.isNotBlank() && subscriptions.any { it.channelId == video.channelId }
+                      YouTubeVideoListRow(
+                        video = video,
+                        isSaved = isSaved,
+                        isSubscribed = isSubscribed,
+                        onClick = { viewModel.onVideoCardClick(video) },
+                        onMoreClick = { viewModel.openVideoSheet(video) },
+                        onToggleSave = { viewModel.toggleSaved(video) },
+                        onToggleSubscribe = {
+                          viewModel.toggleSubscription(video.channelId, video.channelName)
+                        },
+                      )
+                    }
+                  }
+                }
+                YouTubeViewMode.CARD -> {
+                  LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomClearance),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                  ) {
+                    items(uiState.videos, key = { it.videoId }) { video ->
+                      val isSaved = savedVideos.any { it.videoId == video.videoId }
+                      val isSubscribed =
+                        video.channelId.isNotBlank() && subscriptions.any { it.channelId == video.channelId }
+                      YouTubeVideoCard(
+                        video = video,
+                        isSaved = isSaved,
+                        isSubscribed = isSubscribed,
+                        compact = false,
+                        onClick = { viewModel.onVideoCardClick(video) },
+                        onMoreClick = { viewModel.openVideoSheet(video) },
+                        onToggleSave = { viewModel.toggleSaved(video) },
+                        onToggleSubscribe = {
+                          viewModel.toggleSubscription(video.channelId, video.channelName)
+                        },
+                      )
+                    }
+                  }
                 }
               }
             }
@@ -606,6 +688,21 @@ fun YouTubeTabScreen(
         )
 
         Text(
+          text = "View Layout",
+          style = MaterialTheme.typography.labelLarge,
+          color = MaterialTheme.colorScheme.primary,
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          YouTubeViewMode.entries.forEach { mode ->
+            FilterChip(
+              selected = config.viewMode == mode,
+              onClick = { viewModel.updateConfig { it.copy(viewMode = mode) } },
+              label = { Text(mode.title) },
+            )
+          }
+        }
+
+        Text(
           text = "Preferred Video Quality",
           style = MaterialTheme.typography.labelLarge,
           color = MaterialTheme.colorScheme.primary,
@@ -693,15 +790,16 @@ private fun YouTubeVideoCard(
   video: YouTubeVideoItem,
   isSaved: Boolean,
   isSubscribed: Boolean,
+  compact: Boolean = false,
   onClick: () -> Unit,
   onMoreClick: () -> Unit,
   onToggleSave: () -> Unit,
   onToggleSubscribe: () -> Unit,
 ) {
   Card(
-    shape = RoundedCornerShape(18.dp),
+    shape = RoundedCornerShape(if (compact) 14.dp else 18.dp),
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.82f)),
-    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable(onClick = onClick),
+    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(if (compact) 14.dp else 18.dp)).clickable(onClick = onClick),
   ) {
     Column(modifier = Modifier.fillMaxWidth()) {
       Box(modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
@@ -729,13 +827,16 @@ private fun YouTubeVideoCard(
       }
 
       Row(
-        modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+        modifier =
+          Modifier
+            .fillMaxWidth()
+            .padding(start = if (compact) 10.dp else 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
           Text(
             text = video.title,
-            style = MaterialTheme.typography.titleSmall,
+            style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
@@ -752,6 +853,109 @@ private fun YouTubeVideoCard(
             overflow = TextOverflow.Ellipsis,
           )
         }
+        if (!compact && video.channelId.isNotBlank()) {
+          IconButton(onClick = onToggleSubscribe) {
+            Icon(
+              imageVector = Icons.RoundedFilled.Subscriptions,
+              contentDescription = if (isSubscribed) "Unsubscribe" else "Subscribe",
+              tint = if (isSubscribed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+        if (!compact) {
+          IconButton(onClick = onToggleSave) {
+            Icon(
+              imageVector = Icons.RoundedFilled.Bookmark,
+              contentDescription = "Save video",
+              tint = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+        IconButton(onClick = onMoreClick) {
+          Icon(
+            imageVector = Icons.RoundedFilled.Tune,
+            contentDescription = "Quality & options",
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun YouTubeVideoListRow(
+  video: YouTubeVideoItem,
+  isSaved: Boolean,
+  isSubscribed: Boolean,
+  onClick: () -> Unit,
+  onMoreClick: () -> Unit,
+  onToggleSave: () -> Unit,
+  onToggleSubscribe: () -> Unit,
+) {
+  Card(
+    shape = RoundedCornerShape(14.dp),
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.82f)),
+    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Box(
+        modifier = Modifier.width(136.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)),
+      ) {
+        RemoteImage(
+          url = video.thumbnailUrl,
+          contentDescription = video.title,
+          contentScale = ContentScale.Crop,
+          modifier = Modifier.fillMaxSize(),
+        )
+        if (video.durationText.isNotBlank()) {
+          Surface(
+            color = if (video.isLive) Color(0xFFE53935) else Color.Black.copy(alpha = 0.78f),
+            shape = RoundedCornerShape(4.dp),
+            modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp),
+          ) {
+            Text(
+              text = video.durationText,
+              color = Color.White,
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.SemiBold,
+              modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+            )
+          }
+        }
+      }
+
+      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(
+          text = video.title,
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.SemiBold,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+          text = video.channelName,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        val meta = listOf(video.viewCountText, video.uploadedText).filter { it.isNotBlank() }.joinToString(" • ")
+        if (meta.isNotBlank()) {
+          Text(
+            text = meta,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
+
+      Row(verticalAlignment = Alignment.CenterVertically) {
         if (video.channelId.isNotBlank()) {
           IconButton(onClick = onToggleSubscribe) {
             Icon(

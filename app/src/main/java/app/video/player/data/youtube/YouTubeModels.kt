@@ -86,6 +86,14 @@ data class SponsorBlockSegmentDto(
   val actionType: String = "skip",
 )
 
+enum class YouTubeViewMode(
+  val title: String,
+) {
+  CARD("Card"),
+  GRID("Grid"),
+  LIST("List"),
+}
+
 data class YouTubeTabConfig(
   val sponsorBlockEnabled: Boolean = true,
   val sponsorBlockAutoSkip: Boolean = true,
@@ -97,6 +105,7 @@ data class YouTubeTabConfig(
   /** -1 = Auto (network-aware), 0 = Audio Only, 360..2160 = fixed target height */
   val preferredQualityHeight: Int = -1,
   val askQualityOnPlay: Boolean = false,
+  val viewMode: YouTubeViewMode = YouTubeViewMode.CARD,
 ) {
   fun enabledCategories(): List<String> =
     buildList {
@@ -156,6 +165,7 @@ class YouTubeTabStore(
       .putBoolean(KEY_SB_NON_MUSIC, updated.skipNonMusic)
       .putInt(KEY_PREFERRED_QUALITY, updated.preferredQualityHeight)
       .putBoolean(KEY_ASK_QUALITY, updated.askQualityOnPlay)
+      .putString(KEY_VIEW_MODE, updated.viewMode.name)
       .apply()
   }
 
@@ -354,6 +364,9 @@ class YouTubeTabStore(
       skipNonMusic = prefs.getBoolean(KEY_SB_NON_MUSIC, true),
       preferredQualityHeight = prefs.getInt(KEY_PREFERRED_QUALITY, -1),
       askQualityOnPlay = prefs.getBoolean(KEY_ASK_QUALITY, false),
+      viewMode =
+        runCatching { YouTubeViewMode.valueOf(prefs.getString(KEY_VIEW_MODE, YouTubeViewMode.CARD.name).orEmpty()) }
+          .getOrDefault(YouTubeViewMode.CARD),
     )
 
   private inline fun <reified T> loadList(key: String): List<T> {
@@ -381,6 +394,7 @@ class YouTubeTabStore(
     private const val KEY_SB_NON_MUSIC = "sb_non_music"
     private const val KEY_PREFERRED_QUALITY = "preferred_quality_height"
     private const val KEY_ASK_QUALITY = "ask_quality_on_play"
+    private const val KEY_VIEW_MODE = "view_mode"
     private const val KEY_HISTORY = "watch_history_json"
     private const val KEY_SAVED = "saved_videos_json"
     private const val KEY_SUBSCRIPTIONS = "subscriptions_json"
