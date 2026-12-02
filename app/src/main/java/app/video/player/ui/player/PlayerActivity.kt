@@ -6203,7 +6203,13 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
             return@launch
           }
 
-          val resolvedPlayableUri = playableUri
+          val resolvedPlayableUri =
+            requestedQueueItem?.playableUri
+              ?.takeIf {
+                it.isNotBlank() &&
+                  it != requestedQueueItem.originalUri &&
+                  playableUri == requestedQueueItem.originalUri
+              } ?: playableUri
           val resolvedOriginalUri = requestedSource
           val resolvedFileName = requestedFileName
           val resolvedMediaIdentifier = requestedMediaIdentifier
@@ -6269,6 +6275,10 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
               .onFailure { error -> Log.w(TAG, "Failed to prepare playback cookies", error) }
           }
           ensureCurrentMediaRequest(requestGeneration)
+          withContext(Dispatchers.Main) {
+            ensureCurrentMediaRequest(requestGeneration)
+            currentPlayableUri = resolvedPlayableUri
+          }
           if (requestedQueueItem == null) {
             commitMediaRequest(requestGeneration) { PlaybackSession.replaceQueue(listOf(itemWithArtwork), 0) }
           }
