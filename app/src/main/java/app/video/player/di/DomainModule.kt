@@ -57,4 +57,7 @@ val domainModule =
     single { app.video.player.domain.thumbnail.OnlineMoviePosterRepository(androidContext(), get(), get(), get()) }
     single { app.video.player.domain.thumbnail.OnlineMusicArtworkRepository(androidContext(), get(), get(), get()) }
     single { app.video.player.domain.movies.MovieMetadataRepository(androidContext(), get()) }
+    single { app.video.player.data.youtube.YouTubeTabStore(androidContext()) }
+    single { app.video.player.data.youtube.YouTubeRepository(get()) }
+    single { app.video.player.data.youtube.SponsorBlockRepository(get(), get()) }
   }

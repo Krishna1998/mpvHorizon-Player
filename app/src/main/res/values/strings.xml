@@ -3164,4 +3164,14 @@
 
   <string name="bento_action_hide">Hide</string>
   <string name="bento_action_hidden_msg">Item hidden from library</string>
+
+  <!-- YouTube Section -->
+  <string name="ui_youtube">YouTube</string>
+  <string name="youtube_search_hint">Search YouTube or paste video URL</string>
+  <string name="youtube_refresh">Refresh</string>
+  <string name="youtube_options_title">YouTube &amp; SponsorBlock</string>
+  <string name="youtube_retry">Retry</string>
+  <string name="youtube_resolving_stream">Loading ad-free streams…</string>
+  <string name="youtube_choose_quality">Choose playback quality</string>
+  <string name="youtube_clear_history">Clear YouTube Watch History</string>
 </resources>

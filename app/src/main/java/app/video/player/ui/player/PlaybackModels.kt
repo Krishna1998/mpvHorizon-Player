@@ -63,6 +63,8 @@ data class PlaybackItem(
   val videoWidth: Int = 0,
   val videoHeight: Int = 0,
   val audiobook: AudiobookPlaybackInfo? = null,
+  /** Optional separate adaptive audio stream URL (e.g., 1080p YouTube video + AAC/Opus audio). */
+  val externalAudioUrl: String? = null,
   /** UI identity for this queue entry; copies and moves retain it even for duplicate media. */
   val queueEntryId: Long = nextPlaybackQueueEntryId.getAndIncrement(),
 ) {

@@ -197,6 +197,7 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
     VIDEOS,
     MUSIC,
     NETWORK,
+    YOUTUBE,
     PROFILE,
   }
 
@@ -829,6 +830,7 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
                     )
                   }
                 }
+                MainTab.YOUTUBE -> app.video.player.ui.browser.youtube.YouTubeTabScreen()
                 MainTab.PROFILE -> app.video.player.ui.browser.profile.ProfileScreen.Content()
               }
             }
@@ -1045,6 +1047,7 @@ private fun mainTabGlowColor(tab: MainScreen.MainTab): Color =
     MainScreen.MainTab.MOVIES -> Color(0xFFB77DFF)
     MainScreen.MainTab.VIDEOS -> Color(0xFF00E676)
     MainScreen.MainTab.NETWORK -> Color(0xFF4F8BFF)
+    MainScreen.MainTab.YOUTUBE -> Color(0xFFFF3B30)
     MainScreen.MainTab.PROFILE -> Color(0xFFFFB300)
   }
 
@@ -1549,6 +1552,7 @@ internal fun mainNavigationLabel(tab: MainScreen.MainTab): String =
     MainScreen.MainTab.VIDEOS -> R.string.ui_videos
     MainScreen.MainTab.NETWORK -> R.string.ui_network
     MainScreen.MainTab.MUSIC -> R.string.ui_music
+    MainScreen.MainTab.YOUTUBE -> R.string.ui_youtube
     MainScreen.MainTab.PROFILE -> R.string.ui_profile
   })
 
@@ -1573,6 +1577,7 @@ internal fun MainTabIcon(
     MainScreen.MainTab.VIDEOS -> Icons.RoundedFilled.VideoLibrary
     MainScreen.MainTab.NETWORK -> Icons.RoundedFilled.CloudDownload
     MainScreen.MainTab.MUSIC -> Icons.RoundedFilled.Audiotrack
+    MainScreen.MainTab.YOUTUBE -> Icons.RoundedFilled.SmartDisplay
     MainScreen.MainTab.PROFILE -> Icons.RoundedFilled.AccountCircle
   }
   Icon(
@@ -1606,6 +1611,7 @@ internal fun mainNavigationTabs(
     if ("VIDEOS" in enabledTabs) add(MainScreen.MainTab.VIDEOS)
     if ("MUSIC" in enabledTabs) add(MainScreen.MainTab.MUSIC)
     if (showNetwork && "NETWORK" in enabledTabs) add(MainScreen.MainTab.NETWORK)
+    add(MainScreen.MainTab.YOUTUBE)
     if (showProfile) add(MainScreen.MainTab.PROFILE)
   }
   val byName = available.associateBy { it.name }

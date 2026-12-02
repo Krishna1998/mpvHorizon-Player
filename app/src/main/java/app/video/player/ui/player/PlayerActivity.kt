@@ -5097,6 +5097,21 @@ class PlayerActivity :
       }
     }
 
+    val adaptiveAudioUrl = loadedPlaybackItem.externalAudioUrl
+    if (!adaptiveAudioUrl.isNullOrBlank()) {
+      lifecycleScope.launch(Dispatchers.Main) {
+        if (PlaybackSession.isCurrentGeneration(loadGeneration)) {
+          PlaybackSession.commandForGeneration(
+            loadGeneration,
+            "audio-add",
+            adaptiveAudioUrl,
+            "select",
+            "YouTube Audio",
+          )
+        }
+      }
+    }
+
     if (
       !subtitlesPreferences.disableSubtitlesByDefault.get() &&
       subtitlesPreferences.autoEnableSubtitles.get() &&

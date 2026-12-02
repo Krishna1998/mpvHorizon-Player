@@ -126,6 +126,10 @@ internal object SkipMarkerResolver {
         "outro" -> SkipSegmentType.OUTRO
         "credits" -> SkipSegmentType.CREDITS
         "preview" -> SkipSegmentType.PREVIEW
+        "sponsor" -> SkipSegmentType.SPONSOR
+        "selfpromo" -> SkipSegmentType.SELFPROMO
+        "interaction" -> SkipSegmentType.INTERACTION
+        "music_offtopic" -> SkipSegmentType.NON_MUSIC
         else -> return null
       }
     return SkipSegment(

@@ -136,6 +136,10 @@ data class IntroDbSegment(
         "outro", "ending", "ed" -> "outro"
         "credit", "credits" -> "credits"
         "preview", "next", "next episode preview" -> "preview"
+        "sponsor" -> "sponsor"
+        "selfpromo" -> "selfpromo"
+        "interaction" -> "interaction"
+        "music_offtopic" -> "music_offtopic"
         else -> return null
       }
     val startsAtBeginning = type == "intro" || type == "recap"

@@ -234,6 +234,8 @@ class PlayerViewModel(
   val syncplayManager: app.video.player.domain.syncplay.SyncplayManager by inject()
   private val lyricsRepository: app.video.player.repository.lyrics.LyricsRepository by inject()
   private val lyricsTranslationService: app.video.player.data.lyrics.LyricsTranslationService by inject()
+  private val sponsorBlockRepository: app.video.player.data.youtube.SponsorBlockRepository by inject()
+  private val youTubeTabStore: app.video.player.data.youtube.YouTubeTabStore by inject()
   private val introMarkerCachePrefs by lazy {
     appContext.getSharedPreferences(INTRO_MARKER_CACHE_PREFS, Context.MODE_PRIVATE)
   }
@@ -3810,10 +3812,19 @@ fun restartFromBeginning() {
       }
 
     val autoSkipEnabled =
-      when (activeSegment?.type) {
-        SkipSegmentType.INTRO, SkipSegmentType.RECAP -> playerPreferences.autoSkipIntro.get()
-        SkipSegmentType.OUTRO, SkipSegmentType.CREDITS, SkipSegmentType.PREVIEW -> playerPreferences.autoSkipOutro.get()
-        null -> false
+      when {
+        activeSegment == null -> false
+        activeSegment.source == "sponsorblock" -> youTubeTabStore.config.value.sponsorBlockAutoSkip
+        activeSegment.type == SkipSegmentType.INTRO || activeSegment.type == SkipSegmentType.RECAP ->
+          playerPreferences.autoSkipIntro.get()
+        activeSegment.type == SkipSegmentType.OUTRO ||
+          activeSegment.type == SkipSegmentType.CREDITS ||
+          activeSegment.type == SkipSegmentType.PREVIEW -> playerPreferences.autoSkipOutro.get()
+        activeSegment.type == SkipSegmentType.SPONSOR ||
+          activeSegment.type == SkipSegmentType.SELFPROMO ||
+          activeSegment.type == SkipSegmentType.INTERACTION ||
+          activeSegment.type == SkipSegmentType.NON_MUSIC -> youTubeTabStore.config.value.sponsorBlockAutoSkip
+        else -> false
       }
     val manualSegment = activeSegment?.takeUnless { autoSkipEnabled }
     val showChip =
@@ -3896,6 +3907,51 @@ fun restartFromBeginning() {
     _currentSkippableSegment.value = null
     _showSkipChipAuto.value = false
     mergeSkipSegments()
+
+    val youtubeVideoId =
+      PlaybackSession.state.value.currentItem
+        ?.originalUri
+        ?.let { runCatching { HttpUtils.extractYouTubeVideoId(Uri.parse(it)) }.getOrNull() }
+    if (youtubeVideoId != null) {
+      val durationSec = currentDurationSeconds()
+      if (durationSec <= 0) {
+        pendingIntroLookupTitle = mediaTitle
+        return
+      }
+      pendingIntroLookupTitle = null
+      if (!youTubeTabStore.config.value.sponsorBlockEnabled) {
+        _introDbStatus.value = IntroDbStatus(state = IntroDbStatusState.DISABLED, message = "SponsorBlock disabled")
+        return
+      }
+      introDbSourceKey = "sponsorblock"
+      _introDbStatus.value = IntroDbStatus(state = IntroDbStatusState.LOOKING_UP, message = "SponsorBlock: checking segments")
+      val lookupKey = mediaTitle
+      introLookupJob =
+        viewModelScope.launch {
+          val sbSegments = sponsorBlockRepository.fetchSegments(youtubeVideoId)
+          if (generation != introLookupGeneration || currentMediaTitle != lookupKey) return@launch
+          introDbSegments =
+            sbSegments.mapNotNull { dto ->
+              val start = dto.segment.getOrNull(0) ?: return@mapNotNull null
+              val end = dto.segment.getOrNull(1) ?: return@mapNotNull null
+              app.video.player.repository.IntroDbSegment(segmentType = dto.category, start = start, end = end)
+            }
+          _introDbStatus.value =
+            IntroDbStatus(
+              state = if (introDbSegments.isNotEmpty()) IntroDbStatusState.LOADED else IntroDbStatusState.NOT_FOUND,
+              message =
+                if (introDbSegments.isNotEmpty()) {
+                  "SponsorBlock: ${introDbSegments.size} segment(s)"
+                } else {
+                  "SponsorBlock: no sponsor segments"
+                },
+              segmentCount = introDbSegments.size,
+            )
+          mergeSkipSegments()
+        }
+      return
+    }
+
     if (!playerPreferences.enableIntroDb.get()) {
       pendingIntroLookupTitle = null
       _introDbStatus.value =
