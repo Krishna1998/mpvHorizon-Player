@@ -30,8 +30,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -336,15 +338,26 @@ fun YouTubeTabScreen(
               overflow = TextOverflow.Ellipsis,
               modifier = Modifier.weight(1f),
             )
-            AssistChip(
-              onClick = viewModel::openSettingsSheet,
-              label = {
-                Text(
-                  text = if (config.sponsorBlockEnabled) "SponsorBlock ON" else "SponsorBlock OFF",
-                  style = MaterialTheme.typography.labelSmall,
-                )
-              },
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              AssistChip(
+                onClick = viewModel::openSettingsSheet,
+                label = {
+                  Text(
+                    text = config.qualityLabel(),
+                    style = MaterialTheme.typography.labelSmall,
+                  )
+                },
+              )
+              AssistChip(
+                onClick = viewModel::openSettingsSheet,
+                label = {
+                  Text(
+                    text = if (config.sponsorBlockEnabled) "SponsorBlock ON" else "SponsorBlock OFF",
+                    style = MaterialTheme.typography.labelSmall,
+                  )
+                },
+              )
+            }
           }
 
           when {
@@ -416,7 +429,7 @@ fun YouTubeTabScreen(
                     video = video,
                     isSaved = isSaved,
                     isSubscribed = isSubscribed,
-                    onClick = { viewModel.playQuickBest(video) },
+                    onClick = { viewModel.onVideoCardClick(video) },
                     onMoreClick = { viewModel.openVideoSheet(video) },
                     onToggleSave = { viewModel.toggleSaved(video) },
                     onToggleSubscribe = {
@@ -504,6 +517,18 @@ fun YouTubeTabScreen(
           }
           uiState.resolvedStream != null -> {
             val stream = uiState.resolvedStream!!
+            val autoOption = remember(stream) { viewModel.resolveAutoQualityOption(stream.qualities) }
+            if (autoOption != null) {
+              Button(
+                onClick = {
+                  viewModel.closeVideoSheet()
+                  viewModel.launchPlayback(stream.video, autoOption)
+                },
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Text("Play Auto (${autoOption.label})")
+              }
+            }
             Text(
               text = stringResource(R.string.youtube_choose_quality),
               style = MaterialTheme.typography.labelLarge,
@@ -515,7 +540,7 @@ fun YouTubeTabScreen(
               verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
               stream.qualities.forEach { option ->
-                Button(
+                OutlinedButton(
                   onClick = {
                     viewModel.closeVideoSheet()
                     viewModel.launchPlayback(stream.video, option)
@@ -539,7 +564,7 @@ fun YouTubeTabScreen(
       sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
       Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         Text(
@@ -586,14 +611,31 @@ fun YouTubeTabScreen(
           color = MaterialTheme.colorScheme.primary,
         )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          listOf(1080, 720, 480, 360).forEach { height ->
+          val qualityOptions =
+            listOf(
+              -1 to "Auto",
+              2160 to "4K",
+              1440 to "1440p",
+              1080 to "1080p",
+              720 to "720p",
+              480 to "480p",
+              360 to "360p",
+              0 to "Audio Only",
+            )
+          qualityOptions.forEach { (height, label) ->
             FilterChip(
               selected = config.preferredQualityHeight == height,
               onClick = { viewModel.updateConfig { it.copy(preferredQualityHeight = height) } },
-              label = { Text("${height}p") },
+              label = { Text(label) },
             )
           }
         }
+        YouTubeToggleRow(
+          title = "Always ask quality before playing",
+          subtitle = "Opens quality selector instead of auto-playing on tap",
+          checked = config.askQualityOnPlay,
+          onCheckedChange = { ask -> viewModel.updateConfig { it.copy(askQualityOnPlay = ask) } },
+        )
 
         Text(
           text = "Subscriptions (${subscriptions.size})",

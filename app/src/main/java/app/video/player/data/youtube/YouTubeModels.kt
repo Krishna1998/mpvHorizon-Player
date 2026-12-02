@@ -94,7 +94,9 @@ data class YouTubeTabConfig(
   val skipInteraction: Boolean = true,
   val skipIntroOutro: Boolean = true,
   val skipNonMusic: Boolean = true,
-  val preferredQualityHeight: Int = 1080,
+  /** -1 = Auto (network-aware), 0 = Audio Only, 360..2160 = fixed target height */
+  val preferredQualityHeight: Int = -1,
+  val askQualityOnPlay: Boolean = false,
 ) {
   fun enabledCategories(): List<String> =
     buildList {
@@ -107,6 +109,14 @@ data class YouTubeTabConfig(
         add("preview")
       }
       if (skipNonMusic) add("music_offtopic")
+    }
+
+  fun qualityLabel(): String =
+    when (preferredQualityHeight) {
+      -1 -> "Auto"
+      0 -> "Audio Only"
+      2160 -> "4K"
+      else -> "${preferredQualityHeight}p"
     }
 }
 
@@ -145,6 +155,7 @@ class YouTubeTabStore(
       .putBoolean(KEY_SB_INTRO_OUTRO, updated.skipIntroOutro)
       .putBoolean(KEY_SB_NON_MUSIC, updated.skipNonMusic)
       .putInt(KEY_PREFERRED_QUALITY, updated.preferredQualityHeight)
+      .putBoolean(KEY_ASK_QUALITY, updated.askQualityOnPlay)
       .apply()
   }
 
@@ -341,7 +352,8 @@ class YouTubeTabStore(
       skipInteraction = prefs.getBoolean(KEY_SB_INTERACTION, true),
       skipIntroOutro = prefs.getBoolean(KEY_SB_INTRO_OUTRO, true),
       skipNonMusic = prefs.getBoolean(KEY_SB_NON_MUSIC, true),
-      preferredQualityHeight = prefs.getInt(KEY_PREFERRED_QUALITY, 1080),
+      preferredQualityHeight = prefs.getInt(KEY_PREFERRED_QUALITY, -1),
+      askQualityOnPlay = prefs.getBoolean(KEY_ASK_QUALITY, false),
     )
 
   private inline fun <reified T> loadList(key: String): List<T> {
@@ -368,6 +380,7 @@ class YouTubeTabStore(
     private const val KEY_SB_INTRO_OUTRO = "sb_intro_outro"
     private const val KEY_SB_NON_MUSIC = "sb_non_music"
     private const val KEY_PREFERRED_QUALITY = "preferred_quality_height"
+    private const val KEY_ASK_QUALITY = "ask_quality_on_play"
     private const val KEY_HISTORY = "watch_history_json"
     private const val KEY_SAVED = "saved_videos_json"
     private const val KEY_SUBSCRIPTIONS = "subscriptions_json"

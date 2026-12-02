@@ -10,7 +10,10 @@
 package app.video.player.ui.browser.youtube
 
 import android.app.Application
+import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -365,6 +368,14 @@ class YouTubeViewModel(
     }
   }
 
+  fun onVideoCardClick(video: YouTubeVideoItem) {
+    if (store.config.value.askQualityOnPlay) {
+      openVideoSheet(video)
+    } else {
+      playQuickBest(video)
+    }
+  }
+
   fun playQuickBest(video: YouTubeVideoItem) {
     streamJob?.cancel()
     _uiState.update {
@@ -476,10 +487,17 @@ class YouTubeViewModel(
     }
   }
 
+  fun resolveAutoQualityOption(options: List<YouTubeQualityOption>): YouTubeQualityOption? =
+    pickAutoQuality(options)
+
   private fun pickPreferredQuality(
     options: List<YouTubeQualityOption>,
     targetHeight: Int,
   ): YouTubeQualityOption? {
+    if (targetHeight == -1) return pickAutoQuality(options)
+    if (targetHeight == 0) {
+      return options.firstOrNull { it.isAudioOnly } ?: options.firstOrNull()
+    }
     val videoOptions = options.filterNot { it.isAudioOnly }
     if (videoOptions.isEmpty()) return options.firstOrNull()
     return videoOptions
@@ -487,4 +505,48 @@ class YouTubeViewModel(
       .maxByOrNull { it.height }
       ?: videoOptions.minByOrNull { it.height }
   }
+
+  private fun pickAutoQuality(options: List<YouTubeQualityOption>): YouTubeQualityOption? {
+    val videoOptions = options.filterNot { it.isAudioOnly }
+    if (videoOptions.isEmpty()) return options.firstOrNull()
+
+    // Prefer HLS auto-adaptive stream for live broadcasts.
+    options.firstOrNull { it.isHls && it.height >= 2160 }?.let { return it }
+
+    val targetCap = computeAutoHeightCap()
+    return videoOptions
+      .filter { it.height in 1..targetCap }
+      .maxByOrNull { it.height }
+      ?: videoOptions.filter { it.height > 0 }.minByOrNull { it.height }
+      ?: videoOptions.firstOrNull()
+  }
+
+  private fun computeAutoHeightCap(): Int =
+    runCatching {
+      val cm =
+        getApplication<Application>()
+          .getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+          ?: return 720
+      val network = cm.activeNetwork ?: return 720
+      val caps = cm.getNetworkCapabilities(network) ?: return 720
+      val unmetered =
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) ||
+          caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+          caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+      val downKbps = caps.linkDownstreamBandwidthKbps
+
+      if (unmetered) {
+        when {
+          downKbps >= 25_000 -> 1440
+          downKbps >= 6_000 || downKbps <= 0 -> 1080
+          else -> 720
+        }
+      } else {
+        when {
+          downKbps >= 15_000 -> 720
+          downKbps >= 3_500 -> 480
+          else -> 360
+        }
+      }
+    }.getOrDefault(720)
 }
