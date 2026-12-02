@@ -3938,7 +3938,7 @@ fun restartFromBeginning() {
             }
           _introDbStatus.value =
             IntroDbStatus(
-              state = if (introDbSegments.isNotEmpty()) IntroDbStatusState.LOADED else IntroDbStatusState.NOT_FOUND,
+              state = if (introDbSegments.isNotEmpty()) IntroDbStatusState.LOADED else IntroDbStatusState.NO_SEGMENTS,
               message =
                 if (introDbSegments.isNotEmpty()) {
                   "SponsorBlock: ${introDbSegments.size} segment(s)"
