@@ -16,6 +16,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.video.player.data.youtube.SponsorBlockRepository
 import app.video.player.data.youtube.SponsorBlockSegmentDto
+import app.video.player.data.youtube.YouTubeChannelSubscription
 import app.video.player.data.youtube.YouTubeFeedCategory
 import app.video.player.data.youtube.YouTubeQualityOption
 import app.video.player.data.youtube.YouTubeRepository
@@ -27,12 +28,14 @@ import app.video.player.ui.player.PlaybackItem
 import app.video.player.ui.player.PlayerActivity
 import app.video.player.ui.player.PreparedPlaybackLaunchStore
 import app.video.player.utils.media.MediaUtils
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 
@@ -40,6 +43,7 @@ data class YouTubeUiState(
   val selectedCategory: YouTubeFeedCategory = YouTubeFeedCategory.TRENDING,
   val searchQuery: String = "",
   val activeSearchLabel: String = "",
+  val selectedSubscriptionChannelId: String? = null,
   val videos: List<YouTubeVideoItem> = emptyList(),
   val isLoading: Boolean = false,
   val errorMessage: String? = null,
@@ -49,6 +53,7 @@ data class YouTubeUiState(
   val isResolvingStream: Boolean = false,
   val resolveError: String? = null,
   val showSettingsSheet: Boolean = false,
+  val statusBanner: String? = null,
 )
 
 class YouTubeViewModel(
@@ -61,6 +66,7 @@ class YouTubeViewModel(
   val config: StateFlow<YouTubeTabConfig> = store.config
   val history: StateFlow<List<YouTubeVideoItem>> = store.history
   val saved: StateFlow<List<YouTubeVideoItem>> = store.saved
+  val subscriptions: StateFlow<List<YouTubeChannelSubscription>> = store.subscriptions
 
   private val _uiState = MutableStateFlow(YouTubeUiState())
   val uiState: StateFlow<YouTubeUiState> = _uiState.asStateFlow()
@@ -73,8 +79,16 @@ class YouTubeViewModel(
   }
 
   fun selectCategory(category: YouTubeFeedCategory) {
-    _uiState.update { it.copy(selectedCategory = category, activeSearchLabel = "", errorMessage = null) }
+    _uiState.update {
+      it.copy(
+        selectedCategory = category,
+        activeSearchLabel = "",
+        selectedSubscriptionChannelId = null,
+        errorMessage = null,
+      )
+    }
     when (category) {
+      YouTubeFeedCategory.SUBSCRIPTIONS -> loadSubscriptionsFeed()
       YouTubeFeedCategory.HISTORY -> {
         feedJob?.cancel()
         _uiState.update { it.copy(videos = store.history.value, isLoading = false, errorMessage = null) }
@@ -87,10 +101,17 @@ class YouTubeViewModel(
     }
   }
 
+  fun selectSubscriptionChannelFilter(channelId: String?) {
+    _uiState.update { it.copy(selectedSubscriptionChannelId = channelId) }
+    loadSubscriptionsFeed(channelIdOverride = channelId)
+  }
+
   fun refreshCurrent() {
     val state = _uiState.value
     if (state.activeSearchLabel.isNotBlank()) {
       search(state.activeSearchLabel)
+    } else if (state.selectedCategory == YouTubeFeedCategory.SUBSCRIPTIONS) {
+      loadSubscriptionsFeed(state.selectedSubscriptionChannelId)
     } else {
       selectCategory(state.selectedCategory)
     }
@@ -157,6 +178,136 @@ class YouTubeViewModel(
       }
   }
 
+  private fun loadSubscriptionsFeed(channelIdOverride: String? = _uiState.value.selectedSubscriptionChannelId) {
+    feedJob?.cancel()
+    val allSubs = store.subscriptions.value
+    if (allSubs.isEmpty()) {
+      _uiState.update { it.copy(videos = emptyList(), isLoading = false, errorMessage = null) }
+      return
+    }
+    val targetSubs =
+      if (channelIdOverride.isNullOrBlank()) {
+        allSubs
+      } else {
+        allSubs.filter { it.channelId == channelIdOverride }
+      }
+    _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+    feedJob =
+      viewModelScope.launch {
+        repository
+          .fetchSubscriptionsFeed(targetSubs)
+          .onSuccess { items ->
+            _uiState.update {
+              it.copy(
+                videos = items,
+                isLoading = false,
+                errorMessage = if (items.isEmpty()) "No recent uploads found for subscribed channels" else null,
+              )
+            }
+          }.onFailure { err ->
+            _uiState.update {
+              it.copy(
+                isLoading = false,
+                errorMessage = err.message ?: "Unable to load subscriptions feed",
+              )
+            }
+          }
+      }
+  }
+
+  fun toggleSubscription(
+    channelId: String,
+    channelName: String,
+  ) {
+    if (channelId.isBlank()) {
+      _uiState.update { it.copy(statusBanner = "Channel ID not available for this video") }
+      return
+    }
+    val subscribed = store.toggleSubscription(channelId, channelName)
+    _uiState.update {
+      it.copy(
+        statusBanner = if (subscribed) "Subscribed to $channelName" else "Unsubscribed from $channelName",
+      )
+    }
+    if (_uiState.value.selectedCategory == YouTubeFeedCategory.SUBSCRIPTIONS) {
+      loadSubscriptionsFeed()
+    }
+  }
+
+  fun removeSubscription(channelId: String) {
+    store.removeSubscription(channelId)
+    if (_uiState.value.selectedSubscriptionChannelId == channelId) {
+      _uiState.update { it.copy(selectedSubscriptionChannelId = null) }
+    }
+    if (_uiState.value.selectedCategory == YouTubeFeedCategory.SUBSCRIPTIONS) {
+      loadSubscriptionsFeed()
+    }
+  }
+
+  fun importSubscriptionsFromUri(uri: Uri) {
+    viewModelScope.launch {
+      _uiState.update { it.copy(statusBanner = "Importing subscriptions...") }
+      val result =
+        withContext(Dispatchers.IO) {
+          runCatching {
+            val app = getApplication<Application>()
+            val rawText =
+              app.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                ?: error("Could not read selected file")
+            val direct = store.parseSubscriptionsText(rawText)
+            val resolvedHandles =
+              if (direct.isEmpty()) repository.resolveHandlesFromText(rawText) else emptyList()
+            val allParsed = (direct + resolvedHandles).distinctBy { it.channelId }
+            val added = store.mergeImportedSubscriptions(allParsed)
+            Pair(allParsed.size, added)
+          }
+        }
+      result
+        .onSuccess { (found, added) ->
+          _uiState.update {
+            it.copy(
+              statusBanner =
+                if (found == 0) {
+                  "No valid YouTube channels found in file (supports NewPipe JSON, LibreTube JSON, Takeout CSV, OPML)"
+                } else {
+                  "Imported $added new channel(s) ($found found in file)"
+                },
+            )
+          }
+          if (_uiState.value.selectedCategory == YouTubeFeedCategory.SUBSCRIPTIONS) {
+            loadSubscriptionsFeed()
+          }
+        }.onFailure { err ->
+          _uiState.update { it.copy(statusBanner = "Import failed: ${err.message}") }
+        }
+    }
+  }
+
+  fun exportSubscriptionsToUri(uri: Uri) {
+    viewModelScope.launch {
+      val result =
+        withContext(Dispatchers.IO) {
+          runCatching {
+            val app = getApplication<Application>()
+            val payload = store.exportSubscriptionsJson()
+            app.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(payload) }
+              ?: error("Could not write to selected location")
+            store.subscriptions.value.size
+          }
+        }
+      result
+        .onSuccess { count ->
+          _uiState.update { it.copy(statusBanner = "Exported $count subscription(s) as NewPipe JSON") }
+        }.onFailure { err ->
+          _uiState.update { it.copy(statusBanner = "Export failed: ${err.message}") }
+        }
+    }
+  }
+
+  fun dismissStatusBanner() {
+    _uiState.update { it.copy(statusBanner = null) }
+  }
+
   fun openVideoSheet(video: YouTubeVideoItem) {
     streamJob?.cancel()
     _uiState.update {
@@ -174,8 +325,15 @@ class YouTubeViewModel(
         val sbResult = sponsorBlockRepository.fetchSegments(video.videoId)
         streamResult
           .onSuccess { resolved ->
+            val mergedVideo =
+              if (video.channelId.isBlank() && resolved.video.channelId.isNotBlank()) {
+                resolved.video
+              } else {
+                video
+              }
             _uiState.update {
               it.copy(
+                selectedVideo = mergedVideo,
                 resolvedStream = resolved,
                 sponsorSegments = sbResult,
                 isResolvingStream = false,
@@ -298,8 +456,6 @@ class YouTubeViewModel(
       _uiState.update { it.copy(videos = store.saved.value) }
     }
   }
-
-  fun isSaved(videoId: String): Boolean = store.isSaved(videoId)
 
   fun openSettingsSheet() {
     _uiState.update { it.copy(showSettingsSheet = true) }

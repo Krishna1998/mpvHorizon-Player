@@ -11,16 +11,21 @@ package app.video.player.data.youtube
 
 import android.net.Uri
 import android.util.Log
+import android.util.Xml
 import app.video.player.network.awaitResponse
 import app.video.player.utils.media.HttpUtils
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
@@ -31,7 +36,12 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.xmlpull.v1.XmlPullParser
+import java.io.StringReader
 import java.net.URLEncoder
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
@@ -41,6 +51,7 @@ enum class YouTubeFeedCategory(
   val browseParams: String? = null,
 ) {
   TRENDING("Trending", "trending today", null),
+  SUBSCRIPTIONS("Subscriptions", "", null),
   MUSIC("Music", "new music videos official", "4gINGgttdXNpY19jaGFydA%3D%3D"),
   GAMING("Gaming", "gaming highlights walkthrough", "4gIcGhpnYW1pbmdfY29ycHVzX21vc3RfcG9wdWxhcg%3D%3D"),
   TECH("Tech", "tech review smartphones", null),
@@ -50,8 +61,8 @@ enum class YouTubeFeedCategory(
 }
 
 /**
- * Pure-Kotlin ad-free YouTube repository using YouTube InnerTube APIs with public Piped
- * fallbacks. Filters all ad renderers and extracts direct playable video/audio streams.
+ * Pure-Kotlin ad-free YouTube repository using YouTube InnerTube APIs, RSS channel feeds,
+ * and public Piped fallbacks. Filters all ad renderers and extracts direct playable streams.
  */
 class YouTubeRepository(
   okHttpClient: OkHttpClient,
@@ -64,7 +75,10 @@ class YouTubeRepository(
     private const val ANDROID_VR_UA =
       "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
     private const val IOS_UA =
-      "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X;)"
+      "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+
+    private val VISITOR_DATA_REGEX = Regex(""""visitorData":"([^"]+)"""")
+    private val CHANNEL_ID_REGEX = Regex(""""(?:externalId|channelId)":"(UC[A-Za-z0-9_-]{18,28})"""")
 
     private val AD_RENDERER_KEYS =
       setOf(
@@ -93,6 +107,9 @@ class YouTubeRepository(
       .readTimeout(15, TimeUnit.SECONDS)
       .build()
 
+  @Volatile private var cachedVisitorData: String? = null
+  @Volatile private var cachedVisitorFetchedAtMs: Long = 0L
+
   suspend fun fetchFeed(category: YouTubeFeedCategory): Result<List<YouTubeVideoItem>> =
     withContext(Dispatchers.IO) {
       try {
@@ -118,13 +135,177 @@ class YouTubeRepository(
       }
     }
 
+  suspend fun fetchSubscriptionsFeed(channels: List<YouTubeChannelSubscription>): Result<List<YouTubeVideoItem>> =
+    withContext(Dispatchers.IO) {
+      if (channels.isEmpty()) return@withContext Result.success(emptyList())
+      try {
+        val sem = Semaphore(6)
+        val combined =
+          coroutineScope {
+            channels
+              .map { sub ->
+                async {
+                  sem.withPermit {
+                    runCatching { fetchChannelRss(sub) }.getOrDefault(emptyList())
+                  }
+                }
+              }.awaitAll()
+              .flatten()
+          }
+        val sorted =
+          combined
+            .distinctBy { it.videoId }
+            .sortedByDescending { it.publishedEpochMs }
+        Result.success(sorted)
+      } catch (cancel: CancellationException) {
+        throw cancel
+      } catch (e: Exception) {
+        Result.failure(e)
+      }
+    }
+
+  suspend fun resolveHandlesFromText(rawText: String): List<YouTubeChannelSubscription> =
+    withContext(Dispatchers.IO) {
+      val handleRegex = Regex("""https?://(?:www\.)?youtube\.com/(@[A-Za-z0-9_.-]+)""", RegexOption.IGNORE_CASE)
+      val handles = handleRegex.findAll(rawText).map { it.groupValues[1] }.distinct().take(40).toList()
+      if (handles.isEmpty()) return@withContext emptyList()
+      val sem = Semaphore(4)
+      coroutineScope {
+        handles
+          .map { handle ->
+            async {
+              sem.withPermit {
+                runCatching {
+                  val req =
+                    Request
+                      .Builder()
+                      .url("https://www.youtube.com/$handle")
+                      .header("User-Agent", WEB_UA)
+                      .get()
+                      .build()
+                  client.newCall(req).awaitResponse().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    val html = resp.body.string()
+                    val cid = CHANNEL_ID_REGEX.find(html)?.groupValues?.getOrNull(1) ?: return@use null
+                    YouTubeChannelSubscription(channelId = cid, name = handle)
+                  }
+                }.getOrNull()
+              }
+            }
+          }.awaitAll()
+          .filterNotNull()
+      }
+    }
+
+  private suspend fun fetchChannelRss(sub: YouTubeChannelSubscription): List<YouTubeVideoItem> {
+    val req =
+      Request
+        .Builder()
+        .url("https://www.youtube.com/feeds/videos.xml?channel_id=${sub.channelId}")
+        .header("User-Agent", WEB_UA)
+        .get()
+        .build()
+    return client.newCall(req).awaitResponse().use { resp ->
+      if (!resp.isSuccessful) return@use emptyList()
+      val xmlText = resp.body.string()
+      parseChannelRssXml(xmlText, fallbackChannelId = sub.channelId, fallbackChannelName = sub.name)
+    }
+  }
+
+  private fun parseChannelRssXml(
+    xmlText: String,
+    fallbackChannelId: String,
+    fallbackChannelName: String,
+  ): List<YouTubeVideoItem> {
+    val parser = Xml.newPullParser()
+    parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
+    parser.setInput(StringReader(xmlText))
+
+    val items = mutableListOf<YouTubeVideoItem>()
+    var inEntry = false
+    var currentTag = ""
+    var videoId = ""
+    var title = ""
+    var author = fallbackChannelName
+    var channelId = fallbackChannelId
+    var published = ""
+    var views = ""
+    var thumb = ""
+
+    var eventType = parser.eventType
+    while (eventType != XmlPullParser.END_DOCUMENT) {
+      when (eventType) {
+        XmlPullParser.START_TAG -> {
+          currentTag = parser.name.orEmpty()
+          if (currentTag == "entry") {
+            inEntry = true
+            videoId = ""
+            title = ""
+            author = fallbackChannelName
+            channelId = fallbackChannelId
+            published = ""
+            views = ""
+            thumb = ""
+          } else if (inEntry) {
+            when (currentTag) {
+              "media:thumbnail" -> {
+                thumb = parser.getAttributeValue(null, "url").orEmpty()
+              }
+              "media:statistics" -> {
+                parser.getAttributeValue(null, "views")?.toLongOrNull()?.let { v ->
+                  views = formatViews(v)
+                }
+              }
+            }
+          }
+        }
+        XmlPullParser.TEXT -> {
+          if (inEntry) {
+            val text = parser.text.orEmpty()
+            when (currentTag) {
+              "yt:videoId" -> videoId += text
+              "yt:channelId" -> channelId = text.ifBlank { channelId }
+              "title" -> title += text
+              "name" -> author = text.ifBlank { author }
+              "published" -> published += text
+            }
+          }
+        }
+        XmlPullParser.END_TAG -> {
+          if (parser.name == "entry" && inEntry) {
+            inEntry = false
+            val vid = videoId.trim()
+            val cleanTitle = title.trim()
+            if (vid.isNotBlank() && cleanTitle.isNotBlank()) {
+              val epochMs = parseIsoEpochMs(published.trim())
+              items.add(
+                YouTubeVideoItem(
+                  videoId = vid,
+                  title = cleanTitle,
+                  channelName = author.trim().ifBlank { fallbackChannelName },
+                  channelId = channelId.trim().ifBlank { fallbackChannelId },
+                  viewCountText = views,
+                  uploadedText = formatRelativeDate(epochMs),
+                  thumbnailUrl = thumb.ifBlank { "https://i.ytimg.com/vi/$vid/hqdefault.jpg" },
+                  publishedEpochMs = epochMs,
+                ),
+              )
+            }
+          }
+          currentTag = ""
+        }
+      }
+      eventType = parser.next()
+    }
+    return items
+  }
+
   suspend fun search(query: String): Result<List<YouTubeVideoItem>> =
     withContext(Dispatchers.IO) {
       try {
         val trimmed = query.trim()
         if (trimmed.isBlank()) return@withContext fetchFeed(YouTubeFeedCategory.TRENDING)
 
-        // Direct YouTube URL pasted into the search box -> resolve that video card immediately.
         val directId =
           runCatching { HttpUtils.extractYouTubeVideoId(Uri.parse(trimmed)) }.getOrNull()
         if (directId != null) {
@@ -153,15 +334,38 @@ class YouTubeRepository(
   suspend fun resolveStream(videoId: String): Result<YouTubeStreamResult> =
     withContext(Dispatchers.IO) {
       try {
-        val fromVr = runCatching { fetchInnerTubePlayer(videoId, clientName = "ANDROID_VR", clientVersion = "1.60.19", userAgent = ANDROID_VR_UA) }.getOrNull()
+        val visitorData = fetchVisitorData(videoId)
+
+        // 1. iOS 20.10.4 + fresh visitorData (returns direct adaptive & HLS streams without bot-check)
         val fromIos =
-          if (fromVr == null || fromVr.qualities.isEmpty()) {
-            runCatching { fetchInnerTubePlayer(videoId, clientName = "IOS", clientVersion = "19.45.4", userAgent = IOS_UA) }.getOrNull()
+          runCatching {
+            fetchInnerTubePlayer(
+              videoId = videoId,
+              clientName = "IOS",
+              clientVersion = "20.10.4",
+              userAgent = IOS_UA,
+              visitorData = visitorData,
+            )
+          }.getOrNull()
+
+        // 2. Fallback: ANDROID_VR + visitorData
+        val fromVr =
+          if (fromIos == null || fromIos.qualities.isEmpty()) {
+            runCatching {
+              fetchInnerTubePlayer(
+                videoId = videoId,
+                clientName = "ANDROID_VR",
+                clientVersion = "1.60.19",
+                userAgent = ANDROID_VR_UA,
+                visitorData = visitorData,
+              )
+            }.getOrNull()
           } else {
             null
           }
+
         val playerResult =
-          listOfNotNull(fromVr, fromIos).firstOrNull { it.qualities.isNotEmpty() }
+          listOfNotNull(fromIos, fromVr).firstOrNull { it.qualities.isNotEmpty() }
             ?: fetchPipedStream(videoId)
             ?: error("Could not resolve playable streams for video $videoId")
 
@@ -174,6 +378,37 @@ class YouTubeRepository(
         Result.failure(e)
       }
     }
+
+  private suspend fun fetchVisitorData(videoId: String): String? {
+    val now = System.currentTimeMillis()
+    val existing = cachedVisitorData
+    if (!existing.isNullOrBlank() && (now - cachedVisitorFetchedAtMs) < 25 * 60_000L) {
+      return existing
+    }
+
+    val fetched =
+      runCatching {
+        val req =
+          Request
+            .Builder()
+            .url("https://www.youtube.com/watch?v=$videoId")
+            .header("User-Agent", WEB_UA)
+            .header("Accept-Language", "en-US,en;q=0.9")
+            .get()
+            .build()
+        client.newCall(req).awaitResponse().use { resp ->
+          if (!resp.isSuccessful) return@use null
+          val html = resp.body.string()
+          VISITOR_DATA_REGEX.find(html)?.groupValues?.getOrNull(1)
+        }
+      }.getOrNull()
+
+    if (!fetched.isNullOrBlank()) {
+      cachedVisitorData = fetched
+      cachedVisitorFetchedAtMs = now
+    }
+    return fetched ?: existing
+  }
 
   private suspend fun browseTrendingInnerTube(params: String?): List<YouTubeVideoItem> {
     val paramsField = if (!params.isNullOrBlank()) ""","params":"$params"""" else ""
@@ -203,16 +438,19 @@ class YouTubeRepository(
     clientName: String,
     clientVersion: String,
     userAgent: String,
+    visitorData: String?,
   ): YouTubeStreamResult? {
     val extraClientFields =
       when (clientName) {
         "ANDROID_VR" -> ""","androidSdkVersion":32,"osName":"Android","osVersion":"12L""""
-        "IOS" -> ""","deviceMake":"Apple","deviceModel":"iPhone16,2","osName":"iPhone","osVersion":"18.1.0.22B83""""
+        "IOS" -> ""","deviceMake":"Apple","deviceModel":"iPhone16,2","osName":"iPhone","osVersion":"18.3.2.22D82""""
         else -> ""
       }
+    val visitorField =
+      if (!visitorData.isNullOrBlank()) ""","visitorData":"${jsonEscape(visitorData)}"""" else ""
     val body =
-      """{"context":{"client":{"clientName":"$clientName","clientVersion":"$clientVersion","hl":"en","gl":"US"$extraClientFields}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}"""
-    val root = postInnerTube("player", body, userAgent) ?: return null
+      """{"context":{"client":{"clientName":"$clientName","clientVersion":"$clientVersion","hl":"en","gl":"IN"$visitorField$extraClientFields}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}"""
+    val root = postInnerTube("player", body, userAgent, visitorData) ?: return null
 
     val playability = root["playabilityStatus"]?.jsonObject
     val status = playability?.get("status")?.jsonPrimitive?.contentOrNull
@@ -245,7 +483,6 @@ class YouTubeRepository(
     val muxed = streamingData["formats"]?.jsonArray.orEmpty().mapNotNull { it as? JsonObject }
     val hlsUrl = streamingData["hlsManifestUrl"]?.jsonPrimitive?.contentOrNull
 
-    // Pick best AAC/Opus audio stream for adaptive high-resolution video tracks.
     val audioFormats =
       adaptive
         .filter { fmt ->
@@ -262,7 +499,6 @@ class YouTubeRepository(
     val options = mutableListOf<YouTubeQualityOption>()
     val seenHeights = mutableSetOf<Int>()
 
-    // High-res adaptive video formats (1080p, 720p, 480p, etc.) paired with bestAudioUrl.
     if (bestAudioUrl != null) {
       adaptive
         .filter { fmt ->
@@ -278,7 +514,7 @@ class YouTubeRepository(
           val h = fmt["height"]?.jsonPrimitive?.intOrNull ?: return@forEach
           if (h < 144 || !seenHeights.add(h)) return@forEach
           val fps = fmt["fps"]?.jsonPrimitive?.intOrNull ?: 30
-          val label = if (fps > 30) "${h}p${fps}" else "${h}p"
+          val label = if (fps > 30) "${h}p$fps" else "${h}p"
           options.add(
             YouTubeQualityOption(
               label = label,
@@ -292,7 +528,6 @@ class YouTubeRepository(
         }
     }
 
-    // Muxed fallback formats (usually 360p / 720p single stream)
     muxed
       .filter { !it["url"]?.jsonPrimitive?.contentOrNull.isNullOrBlank() }
       .sortedByDescending { it["height"]?.jsonPrimitive?.intOrNull ?: 0 }
@@ -361,18 +596,20 @@ class YouTubeRepository(
     endpoint: String,
     jsonBody: String,
     userAgent: String,
+    visitorData: String? = null,
   ): JsonObject? {
-    val req =
+    val builder =
       Request
         .Builder()
         .url("$INNERTUBE_BASE/$endpoint?prettyPrint=false")
         .header("User-Agent", userAgent)
         .header("Content-Type", "application/json")
         .header("Origin", "https://www.youtube.com")
-        .post(jsonBody.toRequestBody("application/json; charset=utf-8".toMediaType()))
-        .build()
+    if (!visitorData.isNullOrBlank()) {
+      builder.header("X-Goog-Visitor-Id", visitorData)
+    }
 
-    return client.newCall(req).awaitResponse().use { resp ->
+    return client.newCall(builder.post(jsonBody.toRequestBody("application/json; charset=utf-8".toMediaType())).build()).awaitResponse().use { resp ->
       if (!resp.isSuccessful) {
         Log.w(TAG, "InnerTube /$endpoint HTTP ${resp.code}")
         return@use null
@@ -421,20 +658,10 @@ class YouTubeRepository(
         ?: extractRunText(obj["shortBylineText"])
         ?: "YouTube"
     val channelId =
-      obj["ownerText"]
-        ?.jsonObject
-        ?.get("runs")
-        ?.jsonArray
-        ?.firstOrNull()
-        ?.jsonObject
-        ?.get("navigationEndpoint")
-        ?.jsonObject
-        ?.get("browseEndpoint")
-        ?.jsonObject
-        ?.get("browseId")
-        ?.jsonPrimitive
-        ?.contentOrNull
-        .orEmpty()
+      extractBrowseId(obj["ownerText"])
+        ?: extractBrowseId(obj["longBylineText"])
+        ?: extractBrowseId(obj["shortBylineText"])
+        ?: ""
 
     val lengthText = extractRunText(obj["lengthText"]).orEmpty()
     val durationSec = parseDurationText(lengthText)
@@ -473,6 +700,23 @@ class YouTubeRepository(
       thumbnailUrl = if (thumb.startsWith("//")) "https:$thumb" else thumb,
       isLive = isLive,
     )
+  }
+
+  private fun extractBrowseId(element: JsonElement?): String? {
+    val runs = (element as? JsonObject)?.get("runs") as? JsonArray ?: return null
+    for (run in runs) {
+      val browseId =
+        (run as? JsonObject)
+          ?.get("navigationEndpoint")
+          ?.jsonObject
+          ?.get("browseEndpoint")
+          ?.jsonObject
+          ?.get("browseId")
+          ?.jsonPrimitive
+          ?.contentOrNull
+      if (!browseId.isNullOrBlank()) return browseId
+    }
+    return null
   }
 
   private fun extractRunText(element: JsonElement?): String? {
@@ -589,6 +833,7 @@ class YouTubeRepository(
     val videoId = url.substringAfter("v=").substringBefore("&").takeIf { it.isNotBlank() } ?: return null
     val title = obj["title"]?.jsonPrimitive?.contentOrNull ?: return null
     val channel = obj["uploaderName"]?.jsonPrimitive?.contentOrNull ?: "YouTube"
+    val channelId = obj["uploaderUrl"]?.jsonPrimitive?.contentOrNull?.substringAfterLast("/")?.takeIf { it.startsWith("UC") }.orEmpty()
     val dur = obj["duration"]?.jsonPrimitive?.intOrNull ?: 0
     val thumb = obj["thumbnail"]?.jsonPrimitive?.contentOrNull ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
     val views = obj["views"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()?.let(::formatViews).orEmpty()
@@ -597,6 +842,7 @@ class YouTubeRepository(
       videoId = videoId,
       title = title,
       channelName = channel,
+      channelId = channelId,
       durationSeconds = dur,
       durationText = if (dur > 0) formatDuration(dur) else "LIVE",
       viewCountText = views,
@@ -604,6 +850,25 @@ class YouTubeRepository(
       thumbnailUrl = thumb,
       isLive = dur <= 0,
     )
+  }
+
+  private fun parseIsoEpochMs(iso: String): Long =
+    runCatching { Instant.parse(iso).toEpochMilli() }.getOrDefault(0L)
+
+  private fun formatRelativeDate(epochMs: Long): String {
+    if (epochMs <= 0L) return ""
+    val diffSec = ((System.currentTimeMillis() - epochMs) / 1000L).coerceAtLeast(0L)
+    return when {
+      diffSec < 3600L -> "${(diffSec / 60L).coerceAtLeast(1L)}m ago"
+      diffSec < 86_400L -> "${diffSec / 3600L}h ago"
+      diffSec < 86_400L * 30L -> "${diffSec / 86_400L}d ago"
+      else ->
+        runCatching {
+          DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.ROOT)
+            .withZone(ZoneId.systemDefault())
+            .format(Instant.ofEpochMilli(epochMs))
+        }.getOrDefault("")
+    }
   }
 
   private fun parseDurationText(text: String): Int {

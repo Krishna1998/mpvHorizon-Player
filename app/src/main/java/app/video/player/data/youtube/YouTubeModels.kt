@@ -17,6 +17,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 @Serializable
 data class YouTubeVideoItem(
@@ -30,6 +36,28 @@ data class YouTubeVideoItem(
   val uploadedText: String = "",
   val thumbnailUrl: String = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
   val isLive: Boolean = false,
+  val publishedEpochMs: Long = 0L,
+)
+
+@Serializable
+data class YouTubeChannelSubscription(
+  val channelId: String,
+  val name: String,
+  val url: String = "https://www.youtube.com/channel/$channelId",
+)
+
+@Serializable
+data class NewPipeSubscriptionEntry(
+  val service_id: Int = 0,
+  val url: String,
+  val name: String,
+)
+
+@Serializable
+data class NewPipeSubscriptionsExport(
+  val app_version: String = "HorizonPlayer",
+  val app_version_int: Int = 1,
+  val subscriptions: List<NewPipeSubscriptionEntry>,
 )
 
 @Serializable
@@ -83,23 +111,26 @@ data class YouTubeTabConfig(
 }
 
 /**
- * Isolated state store for the YouTube tab (watch history, saved videos, and SponsorBlock options).
- * Stored in its own SharedPreferences file so existing Horizon Player settings stay untouched.
+ * Isolated state store for the YouTube tab (watch history, saved videos, subscriptions,
+ * and SponsorBlock options). Stored in its own SharedPreferences file so existing settings stay untouched.
  */
 class YouTubeTabStore(
   context: Context,
 ) {
   private val prefs = context.getSharedPreferences("horizon_youtube_tab_prefs", Context.MODE_PRIVATE)
-  private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+  private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; prettyPrint = true }
 
   private val _config = MutableStateFlow(loadConfig())
   val config: StateFlow<YouTubeTabConfig> = _config.asStateFlow()
 
-  private val _history = MutableStateFlow(loadVideoList(KEY_HISTORY))
+  private val _history = MutableStateFlow(loadList<YouTubeVideoItem>(KEY_HISTORY))
   val history: StateFlow<List<YouTubeVideoItem>> = _history.asStateFlow()
 
-  private val _saved = MutableStateFlow(loadVideoList(KEY_SAVED))
+  private val _saved = MutableStateFlow(loadList<YouTubeVideoItem>(KEY_SAVED))
   val saved: StateFlow<List<YouTubeVideoItem>> = _saved.asStateFlow()
+
+  private val _subscriptions = MutableStateFlow(loadList<YouTubeChannelSubscription>(KEY_SUBSCRIPTIONS))
+  val subscriptions: StateFlow<List<YouTubeChannelSubscription>> = _subscriptions.asStateFlow()
 
   fun updateConfig(transform: (YouTubeTabConfig) -> YouTubeTabConfig) {
     val updated = transform(_config.value)
@@ -120,7 +151,7 @@ class YouTubeTabStore(
   fun recordWatch(video: YouTubeVideoItem) {
     _history.update { current ->
       val next = (listOf(video) + current.filterNot { it.videoId == video.videoId }).take(60)
-      saveVideoList(KEY_HISTORY, next)
+      saveList(KEY_HISTORY, next)
       next
     }
   }
@@ -142,13 +173,164 @@ class YouTubeTabStore(
           added = true
           (listOf(video) + current).take(100)
         }
-      saveVideoList(KEY_SAVED, next)
+      saveList(KEY_SAVED, next)
       next
     }
     return added
   }
 
-  fun isSaved(videoId: String): Boolean = _saved.value.any { it.videoId == videoId }
+  fun toggleSubscription(
+    channelId: String,
+    channelName: String,
+  ): Boolean {
+    val cleanId = channelId.trim()
+    if (cleanId.isBlank()) return false
+    var subscribed = false
+    _subscriptions.update { current ->
+      val exists = current.any { it.channelId == cleanId }
+      val next =
+        if (exists) {
+          subscribed = false
+          current.filterNot { it.channelId == cleanId }
+        } else {
+          subscribed = true
+          (listOf(YouTubeChannelSubscription(cleanId, channelName.ifBlank { cleanId })) + current)
+            .sortedBy { it.name.lowercase() }
+        }
+      saveList(KEY_SUBSCRIPTIONS, next)
+      next
+    }
+    return subscribed
+  }
+
+  fun mergeImportedSubscriptions(imported: List<YouTubeChannelSubscription>): Int {
+    if (imported.isEmpty()) return 0
+    var addedCount = 0
+    _subscriptions.update { current ->
+      val byId = current.associateBy { it.channelId }.toMutableMap()
+      imported.forEach { entry ->
+        val cid = entry.channelId.trim()
+        if (cid.isNotBlank() && !byId.containsKey(cid)) {
+          byId[cid] = entry.copy(channelId = cid, name = entry.name.ifBlank { cid })
+          addedCount++
+        }
+      }
+      val next = byId.values.sortedBy { it.name.lowercase() }
+      saveList(KEY_SUBSCRIPTIONS, next)
+      next
+    }
+    return addedCount
+  }
+
+  fun removeSubscription(channelId: String) {
+    _subscriptions.update { current ->
+      val next = current.filterNot { it.channelId == channelId }
+      saveList(KEY_SUBSCRIPTIONS, next)
+      next
+    }
+  }
+
+  fun exportSubscriptionsJson(): String {
+    val entries =
+      _subscriptions.value.map { sub ->
+        NewPipeSubscriptionEntry(
+          service_id = 0,
+          url = sub.url.ifBlank { "https://www.youtube.com/channel/${sub.channelId}" },
+          name = sub.name,
+        )
+      }
+    return json.encodeToString(NewPipeSubscriptionsExport(subscriptions = entries))
+  }
+
+  /**
+   * Parse NewPipe JSON, LibreTube/Piped JSON, Google Takeout CSV, OPML/XML, or plain channel URLs.
+   */
+  fun parseSubscriptionsText(rawText: String): List<YouTubeChannelSubscription> {
+    val trimmed = rawText.trim()
+    if (trimmed.isBlank()) return emptyList()
+
+    val parsed = mutableListOf<YouTubeChannelSubscription>()
+    if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+      runCatching {
+        val elem = json.parseToJsonElement(trimmed)
+        val arr: JsonArray? =
+          when (elem) {
+            is JsonArray -> elem
+            is JsonObject -> elem["subscriptions"] as? JsonArray ?: elem["channels"] as? JsonArray
+            else -> null
+          }
+        arr?.forEach { item ->
+          val obj = item as? JsonObject ?: return@forEach
+          val rawUrl =
+            obj["url"]?.jsonPrimitive?.contentOrNull
+              ?: obj["id"]?.jsonPrimitive?.contentOrNull
+              ?: obj["channelId"]?.jsonPrimitive?.contentOrNull
+              ?: return@forEach
+          val name =
+            obj["name"]?.jsonPrimitive?.contentOrNull
+              ?: obj["title"]?.jsonPrimitive?.contentOrNull
+              ?: rawUrl
+          extractChannelId(rawUrl)?.let { cid ->
+            parsed.add(YouTubeChannelSubscription(channelId = cid, name = name))
+          }
+        }
+      }
+      if (parsed.isNotEmpty()) return parsed.distinctBy { it.channelId }
+    }
+
+    // OPML / XML outline format (xmlUrl="...channel_id=UC...")
+    val opmlRegex = Regex("""title="([^"]*)"[^>]*xmlUrl="([^"]*channel_id=([A-Za-z0-9_-]+)[^"]*)"""", RegexOption.IGNORE_CASE)
+    opmlRegex.findAll(trimmed).forEach { m ->
+      val title = m.groupValues[1].ifBlank { m.groupValues[3] }
+      val cid = m.groupValues[3]
+      parsed.add(YouTubeChannelSubscription(channelId = cid, name = title))
+    }
+    if (parsed.isNotEmpty()) return parsed.distinctBy { it.channelId }
+
+    // Google Takeout CSV (`Channel Id,Channel Url,Channel Title`) or plain URL lines
+    trimmed.lineSequence().forEach { line ->
+      val row = line.trim()
+      if (row.isBlank() || row.startsWith("Channel Id", ignoreCase = true)) return@forEach
+      val cols = parseCsvRow(row)
+      if (cols.size >= 3) {
+        val cid = extractChannelId(cols[0]) ?: extractChannelId(cols[1])
+        val title = cols[2].ifBlank { cid.orEmpty() }
+        if (cid != null) {
+          parsed.add(YouTubeChannelSubscription(channelId = cid, name = title))
+          return@forEach
+        }
+      }
+      extractChannelId(row)?.let { cid ->
+        parsed.add(YouTubeChannelSubscription(channelId = cid, name = cid))
+      }
+    }
+    return parsed.distinctBy { it.channelId }
+  }
+
+  private fun extractChannelId(raw: String): String? {
+    val clean = raw.trim()
+    if (clean.startsWith("UC") && clean.length in 20..30 && !clean.contains("/")) return clean
+    val channelMatch = Regex("""(?:channel/|channel_id=)(UC[A-Za-z0-9_-]{18,28})""").find(clean)
+    return channelMatch?.groupValues?.getOrNull(1)
+  }
+
+  private fun parseCsvRow(line: String): List<String> {
+    val out = mutableListOf<String>()
+    val cur = StringBuilder()
+    var inQuotes = false
+    for (ch in line) {
+      when {
+        ch == '"' -> inQuotes = !inQuotes
+        ch == ',' && !inQuotes -> {
+          out.add(cur.toString().trim())
+          cur.clear()
+        }
+        else -> cur.append(ch)
+      }
+    }
+    out.add(cur.toString().trim())
+    return out
+  }
 
   private fun loadConfig(): YouTubeTabConfig =
     YouTubeTabConfig(
@@ -162,15 +344,15 @@ class YouTubeTabStore(
       preferredQualityHeight = prefs.getInt(KEY_PREFERRED_QUALITY, 1080),
     )
 
-  private fun loadVideoList(key: String): List<YouTubeVideoItem> {
+  private inline fun <reified T> loadList(key: String): List<T> {
     val raw = prefs.getString(key, null).orEmpty()
     if (raw.isBlank()) return emptyList()
-    return runCatching { json.decodeFromString<List<YouTubeVideoItem>>(raw) }.getOrDefault(emptyList())
+    return runCatching { json.decodeFromString<List<T>>(raw) }.getOrDefault(emptyList())
   }
 
-  private fun saveVideoList(
+  private inline fun <reified T> saveList(
     key: String,
-    items: List<YouTubeVideoItem>,
+    items: List<T>,
   ) {
     runCatching {
       prefs.edit().putString(key, json.encodeToString(items)).apply()
@@ -188,5 +370,6 @@ class YouTubeTabStore(
     private const val KEY_PREFERRED_QUALITY = "preferred_quality_height"
     private const val KEY_HISTORY = "watch_history_json"
     private const val KEY_SAVED = "saved_videos_json"
+    private const val KEY_SUBSCRIPTIONS = "subscriptions_json"
   }
 }

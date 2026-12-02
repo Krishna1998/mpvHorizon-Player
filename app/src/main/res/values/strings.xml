@@ -3174,4 +3174,9 @@
   <string name="youtube_resolving_stream">Loading ad-free streams…</string>
   <string name="youtube_choose_quality">Choose playback quality</string>
   <string name="youtube_clear_history">Clear YouTube Watch History</string>
+  <string name="youtube_import_subs">Import Subs</string>
+  <string name="youtube_export_subs">Export Subs</string>
+  <string name="youtube_dismiss">Dismiss</string>
+  <string name="youtube_no_subs_title">No YouTube subscriptions yet</string>
+  <string name="youtube_no_subs_desc">Subscribe to channels from any video, or import NewPipe / LibreTube JSON or Google Takeout CSV.</string>
 </resources>
