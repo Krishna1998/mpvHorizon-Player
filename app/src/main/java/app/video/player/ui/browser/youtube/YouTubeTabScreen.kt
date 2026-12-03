@@ -465,6 +465,8 @@ fun YouTubeTabScreen(
     MeeTubeWatchSheet(
       selected = selected,
       channelAvatarUrl = uiState.channelAvatars[selected.channelId],
+      description = uiState.selectedDescription,
+      isLoadingDescription = uiState.isLoadingDescription,
       isSaved = isSaved,
       isSubscribed = isSubscribed,
       isResolvingStream = uiState.isResolvingStream,
@@ -591,8 +593,8 @@ fun YouTubeTabScreen(
           }
         }
         YouTubeToggleRow(
-          title = "Always ask quality before playing",
-          subtitle = "Opens quality selector instead of auto-playing on tap",
+          title = "Open Watch Details & Description on tap",
+          subtitle = "Shows description, quality options, and Up Next before playing",
           checked = config.askQualityOnPlay,
           onCheckedChange = { ask -> viewModel.updateConfig { it.copy(askQualityOnPlay = ask) } },
         )

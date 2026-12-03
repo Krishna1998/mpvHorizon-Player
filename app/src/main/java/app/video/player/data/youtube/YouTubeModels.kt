@@ -82,6 +82,12 @@ data class YouTubeStreamResult(
   val video: YouTubeVideoItem,
   val qualities: List<YouTubeQualityOption>,
   val relatedVideos: List<YouTubeVideoItem> = emptyList(),
+  val description: String = "",
+)
+
+data class YouTubeNextMetadata(
+  val description: String = "",
+  val relatedVideos: List<YouTubeVideoItem> = emptyList(),
 )
 
 data class YouTubeChannelVideosPage(
@@ -115,7 +121,7 @@ data class YouTubeTabConfig(
   val skipNonMusic: Boolean = true,
   /** -1 = Auto (network-aware), 0 = Audio Only, 360..2160 = fixed target height */
   val preferredQualityHeight: Int = -1,
-  val askQualityOnPlay: Boolean = false,
+  val askQualityOnPlay: Boolean = true,
   val showShorts: Boolean = true,
   val viewMode: YouTubeViewMode = YouTubeViewMode.CARD,
 ) {
@@ -182,7 +188,7 @@ class YouTubeTabStore(
       .putBoolean(KEY_SB_INTRO_OUTRO, updated.skipIntroOutro)
       .putBoolean(KEY_SB_NON_MUSIC, updated.skipNonMusic)
       .putInt(KEY_PREFERRED_QUALITY, updated.preferredQualityHeight)
-      .putBoolean(KEY_ASK_QUALITY, updated.askQualityOnPlay)
+      .putBoolean(KEY_OPEN_DETAILS_ON_TAP, updated.askQualityOnPlay)
       .putBoolean(KEY_SHOW_SHORTS, updated.showShorts)
       .putString(KEY_VIEW_MODE, updated.viewMode.name)
       .apply()
@@ -402,7 +408,7 @@ class YouTubeTabStore(
       skipIntroOutro = prefs.getBoolean(KEY_SB_INTRO_OUTRO, true),
       skipNonMusic = prefs.getBoolean(KEY_SB_NON_MUSIC, true),
       preferredQualityHeight = prefs.getInt(KEY_PREFERRED_QUALITY, -1),
-      askQualityOnPlay = prefs.getBoolean(KEY_ASK_QUALITY, false),
+      askQualityOnPlay = prefs.getBoolean(KEY_OPEN_DETAILS_ON_TAP, true),
       showShorts = prefs.getBoolean(KEY_SHOW_SHORTS, true),
       viewMode =
         runCatching { YouTubeViewMode.valueOf(prefs.getString(KEY_VIEW_MODE, YouTubeViewMode.CARD.name).orEmpty()) }
@@ -433,7 +439,7 @@ class YouTubeTabStore(
     private const val KEY_SB_INTRO_OUTRO = "sb_intro_outro"
     private const val KEY_SB_NON_MUSIC = "sb_non_music"
     private const val KEY_PREFERRED_QUALITY = "preferred_quality_height"
-    private const val KEY_ASK_QUALITY = "ask_quality_on_play"
+    private const val KEY_OPEN_DETAILS_ON_TAP = "open_details_on_tap"
     private const val KEY_SHOW_SHORTS = "show_shorts"
     private const val KEY_VIEW_MODE = "view_mode"
     private const val KEY_HISTORY = "watch_history_json"

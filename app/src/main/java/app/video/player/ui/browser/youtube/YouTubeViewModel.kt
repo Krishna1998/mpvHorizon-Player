@@ -66,6 +66,8 @@ data class YouTubeUiState(
   val channelAvatars: Map<String, String> = emptyMap(),
   val channelContinuationToken: String? = null,
   val isLoadingMore: Boolean = false,
+  val selectedDescription: String = "",
+  val isLoadingDescription: Boolean = false,
 )
 
 class YouTubeViewModel(
@@ -559,10 +561,23 @@ class YouTubeViewModel(
         isResolvingStream = true,
         resolveError = null,
         requiresBotVerification = false,
+        selectedDescription = "",
+        isLoadingDescription = true,
       )
     }
     streamJob =
       viewModelScope.launch {
+        launch {
+          val meta = runCatching { repository.fetchVideoDetailsAndRelated(video.videoId) }.getOrNull()
+          _uiState.update { state ->
+            if (state.selectedVideo?.videoId != video.videoId) return@update state
+            val desc = meta?.description?.takeIf { it.isNotBlank() } ?: state.selectedDescription
+            state.copy(
+              selectedDescription = desc,
+              isLoadingDescription = false,
+            )
+          }
+        }
         val streamResult = repository.resolveStream(video.videoId)
         val sbResult = sponsorBlockRepository.fetchSegments(video.videoId)
         streamResult
@@ -573,20 +588,22 @@ class YouTubeViewModel(
               } else {
                 video
               }
-            _uiState.update {
-              it.copy(
+            _uiState.update { state ->
+              state.copy(
                 selectedVideo = mergedVideo,
                 resolvedStream = resolved,
                 sponsorSegments = sbResult,
                 isResolvingStream = false,
                 resolveError = null,
                 requiresBotVerification = false,
+                selectedDescription = state.selectedDescription.ifBlank { resolved.description },
+                isLoadingDescription = false,
               )
             }
           }.onFailure { err ->
             val (botRequired, message) = formatStreamFailure(err, "Failed to extract ad-free stream")
-            _uiState.update {
-              it.copy(
+            _uiState.update { state ->
+              state.copy(
                 sponsorSegments = sbResult,
                 isResolvingStream = false,
                 requiresBotVerification = botRequired,
@@ -607,6 +624,8 @@ class YouTubeViewModel(
         isResolvingStream = false,
         resolveError = null,
         requiresBotVerification = false,
+        selectedDescription = "",
+        isLoadingDescription = false,
       )
     }
   }

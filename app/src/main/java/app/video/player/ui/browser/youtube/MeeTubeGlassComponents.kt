@@ -15,6 +15,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -44,6 +45,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -59,7 +61,9 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -882,6 +886,8 @@ internal fun MeeTubeGlassPillButton(
 internal fun MeeTubeWatchSheet(
   selected: YouTubeVideoItem,
   channelAvatarUrl: String? = null,
+  description: String = "",
+  isLoadingDescription: Boolean = false,
   isSaved: Boolean,
   isSubscribed: Boolean,
   isResolvingStream: Boolean,
@@ -1035,6 +1041,15 @@ internal fun MeeTubeWatchSheet(
             )
           }
         }
+      }
+
+      val cleanDesc = description.trim()
+      if (cleanDesc.isNotEmpty() || isLoadingDescription) {
+        MeeTubeDescriptionCard(
+          videoId = selected.videoId,
+          description = cleanDesc,
+          isLoading = isLoadingDescription,
+        )
       }
 
       when {
@@ -1195,6 +1210,73 @@ internal fun MeeTubeWatchSheet(
         }
       }
       Spacer(Modifier.height(16.dp))
+    }
+  }
+}
+
+@Composable
+private fun MeeTubeDescriptionCard(
+  videoId: String,
+  description: String,
+  isLoading: Boolean,
+) {
+  var expanded by remember(videoId) { mutableStateOf(false) }
+  val shape = RoundedCornerShape(14.dp)
+  Column(
+    modifier =
+      Modifier
+        .fillMaxWidth()
+        .clip(shape)
+        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.56f))
+        .border(0.75.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f), shape)
+        .animateContentSize()
+        .then(if (description.isNotEmpty()) Modifier.clickable { expanded = !expanded } else Modifier)
+        .padding(horizontal = 12.dp, vertical = 10.dp),
+    verticalArrangement = Arrangement.spacedBy(6.dp),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+        text = "Description",
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurface,
+      )
+      if (description.isNotEmpty()) {
+        Text(
+          text = if (expanded) "Show less" else "Show more",
+          style = MaterialTheme.typography.labelMedium,
+          fontWeight = FontWeight.SemiBold,
+          color = MaterialTheme.colorScheme.primary,
+        )
+      }
+    }
+
+    if (description.isEmpty() && isLoading) {
+      Text(
+        text = "Loading description...",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    } else if (expanded) {
+      SelectionContainer {
+        Text(
+          text = description,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+    } else if (description.isNotEmpty()) {
+      Text(
+        text = description,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 4,
+        overflow = TextOverflow.Ellipsis,
+      )
     }
   }
 }

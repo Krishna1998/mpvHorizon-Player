@@ -653,8 +653,13 @@ class YouTubeRepository(
               error("Could not resolve playable streams for video $videoId")
             }
 
-        val related = runCatching { fetchRelatedInnerTube(videoId) }.getOrDefault(emptyList())
-        Result.success(resolved.copy(relatedVideos = related))
+        val meta = runCatching { fetchVideoDetailsAndRelated(videoId) }.getOrDefault(YouTubeNextMetadata())
+        Result.success(
+          resolved.copy(
+            relatedVideos = meta.relatedVideos,
+            description = meta.description.ifBlank { resolved.description },
+          ),
+        )
       } catch (cancel: CancellationException) {
         throw cancel
       } catch (e: Exception) {
@@ -710,11 +715,63 @@ class YouTubeRepository(
     return extractVideoRenderers(root)
   }
 
-  private suspend fun fetchRelatedInnerTube(videoId: String): List<YouTubeVideoItem> {
-    val body =
-      """{"context":{"client":{"clientName":"WEB","clientVersion":"2.20241126.01.00","hl":"en","gl":"US"}},"videoId":"$videoId"}"""
-    val root = postInnerTube("next", body, WEB_UA) ?: return emptyList()
-    return extractVideoRenderers(root).filterNot { it.videoId == videoId }.take(20)
+  suspend fun fetchVideoDetailsAndRelated(videoId: String): YouTubeNextMetadata =
+    withContext(Dispatchers.IO) {
+      val body =
+        """{"context":{"client":{"clientName":"WEB","clientVersion":"2.20241126.01.00","hl":"en","gl":"IN"}},"videoId":"$videoId"}"""
+      val root = postInnerTube("next", body, WEB_UA) ?: return@withContext YouTubeNextMetadata()
+      val description = extractDescriptionFromNext(root)
+      val related = extractVideoRenderers(root).filterNot { it.videoId == videoId }.take(20)
+      YouTubeNextMetadata(description = description, relatedVideos = related)
+    }
+
+  private fun extractDescriptionFromNext(root: JsonElement): String {
+    fun walk(node: JsonElement): String? =
+      when (node) {
+        is JsonObject -> {
+          val direct =
+            node["attributedDescription"]
+              ?.jsonObject
+              ?.get("content")
+              ?.jsonPrimitive
+              ?.contentOrNull
+              ?.trim()
+          if (!direct.isNullOrBlank()) {
+            direct
+          } else {
+            val secondary =
+              node["videoSecondaryInfoRenderer"]
+                ?.jsonObject
+                ?.get("attributedDescription")
+                ?.jsonObject
+                ?.get("content")
+                ?.jsonPrimitive
+                ?.contentOrNull
+                ?.trim()
+                ?: extractRunText(node["videoSecondaryInfoRenderer"]?.jsonObject?.get("description"))
+            if (!secondary.isNullOrBlank()) {
+              secondary
+            } else {
+              var found: String? = null
+              for (value in node.values) {
+                found = walk(value)
+                if (found != null) break
+              }
+              found
+            }
+          }
+        }
+        is JsonArray -> {
+          var found: String? = null
+          for (item in node) {
+            found = walk(item)
+            if (found != null) break
+          }
+          found
+        }
+        else -> null
+      }
+    return walk(root).orEmpty()
   }
 
   private suspend fun fetchInnerTubePlayer(
@@ -770,6 +827,7 @@ class YouTubeRepository(
     val title = details?.get("title")?.jsonPrimitive?.contentOrNull ?: "YouTube Video"
     val author = details?.get("author")?.jsonPrimitive?.contentOrNull ?: "YouTube"
     val channelId = details?.get("channelId")?.jsonPrimitive?.contentOrNull.orEmpty()
+    val description = details?.get("shortDescription")?.jsonPrimitive?.contentOrNull.orEmpty()
     val durationSec = details?.get("lengthSeconds")?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0
     val isLive = details?.get("isLiveContent")?.jsonPrimitive?.booleanOrNull ?: false
     val thumb =
@@ -972,6 +1030,7 @@ class YouTubeRepository(
           isLive = isLive,
         ),
       qualities = options.sortedByDescending { it.height },
+      description = description,
     )
   }
 
@@ -1647,6 +1706,7 @@ class YouTubeRepository(
                   isLive = isLive,
                 ),
               qualities = options.sortedByDescending { it.height },
+              description = obj["description"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             )
           }
         }.getOrNull()
@@ -1668,6 +1728,7 @@ class YouTubeRepository(
             val duration = obj["duration"]?.jsonPrimitive?.intOrNull ?: 0
             val thumb = obj["thumbnailUrl"]?.jsonPrimitive?.contentOrNull ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
             val hls = obj["hls"]?.jsonPrimitive?.contentOrNull
+            val pipedDesc = obj["description"]?.jsonPrimitive?.contentOrNull.orEmpty()
 
             val bestAudio =
               obj["audioStreams"]
@@ -1713,6 +1774,7 @@ class YouTubeRepository(
             YouTubeStreamResult(
               video = YouTubeVideoItem(videoId, title, uploader, durationSeconds = duration, durationText = formatDuration(duration), thumbnailUrl = thumb),
               qualities = options.sortedByDescending { it.height },
+              description = pipedDesc,
             )
           }
         }.getOrNull()
