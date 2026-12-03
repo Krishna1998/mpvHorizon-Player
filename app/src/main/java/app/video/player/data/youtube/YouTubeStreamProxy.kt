@@ -9,7 +9,9 @@
 
 package app.video.player.data.youtube
 
+import android.text.Html
 import android.util.Log
+import android.util.Xml
 import app.video.player.data.network.proxy.HttpByteRange
 import fi.iki.elonen.NanoHTTPD
 import okhttp3.CookieJar
@@ -17,9 +19,12 @@ import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response as OkHttpResponse
+import org.xmlpull.v1.XmlPullParser
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.StringReader
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -59,6 +64,7 @@ class YouTubeStreamProxy(
     val mimeType: String,
     val useAuthCookies: Boolean = false,
     val createdAtMs: Long = System.currentTimeMillis(),
+    @Volatile var cachedTextBytes: ByteArray? = null,
   )
 
   private class HeadResponse(
@@ -263,9 +269,7 @@ class YouTubeStreamProxy(
 
     return try {
       if (entry.mimeType.startsWith("text/")) {
-        return serveUnboundedFallback(entry, null, headOnly).apply {
-          addHeader("Connection", "close")
-        }
+        return serveTextSubtitle(entry, headOnly)
       }
       val totalLength = resolveContentLength(entry)
       val rangeHeader =
@@ -561,6 +565,117 @@ class YouTubeStreamProxy(
     upstream.header("Content-Range")?.let { response.addHeader("Content-Range", it) }
     response.addHeader("Accept-Ranges", "bytes")
     return response
+  }
+
+  private fun serveTextSubtitle(
+    entry: RegisteredStream,
+    headOnly: Boolean,
+  ): Response {
+    val bytes =
+      entry.cachedTextBytes ?: run {
+        val req = newUpstreamRequestBuilder(entry).get().build()
+        val rawText =
+          httpClientFor(entry.useAuthCookies).newCall(req).execute().use { upstream ->
+            if (!upstream.isSuccessful) {
+              val code = upstream.code
+              Log.w(TAG, "Subtitle upstream HTTP $code for ${upstream.request.url.host}")
+              throw IOException("Subtitle HTTP $code")
+            }
+            upstream.body.string()
+          }
+        val normalized =
+          if (rawText.trimStart().startsWith("<")) {
+            convertTimedTextXmlToVtt(rawText) ?: rawText
+          } else {
+            rawText
+          }
+        normalized.toByteArray(Charsets.UTF_8).also {
+          entry.cachedTextBytes = it
+          entry.contentLength = it.size.toLong()
+        }
+      }
+    val mime = if (entry.mimeType.contains("vtt")) "text/vtt; charset=utf-8" else entry.mimeType
+    val response =
+      if (headOnly) {
+        HeadResponse(Response.Status.OK, mime, bytes.size.toLong())
+      } else {
+        newFixedLengthResponse(Response.Status.OK, mime, ByteArrayInputStream(bytes), bytes.size.toLong())
+      }
+    response.addHeader("Cache-Control", "no-store")
+    response.addHeader("Connection", "close")
+    return response
+  }
+
+  private fun convertTimedTextXmlToVtt(xmlText: String): String? =
+    runCatching {
+      val parser = Xml.newPullParser()
+      parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
+      parser.setInput(StringReader(xmlText))
+      val out = StringBuilder("WEBVTT\n\n")
+      var event = parser.eventType
+      var inCue = false
+      var startMs = -1L
+      var endMs = -1L
+      val cueText = StringBuilder()
+      while (event != XmlPullParser.END_DOCUMENT) {
+        when (event) {
+          XmlPullParser.START_TAG -> {
+            val tag = parser.name
+            if (tag == "p" || tag == "text") {
+              inCue = true
+              cueText.setLength(0)
+              val tAttr = parser.getAttributeValue(null, "t")?.toLongOrNull()
+              val dAttr = parser.getAttributeValue(null, "d")?.toLongOrNull()
+              val startAttr = parser.getAttributeValue(null, "start")?.toDoubleOrNull()
+              val durAttr = parser.getAttributeValue(null, "dur")?.toDoubleOrNull()
+              if (tAttr != null) {
+                startMs = tAttr
+                endMs = tAttr + (dAttr ?: 2500L)
+              } else if (startAttr != null) {
+                startMs = (startAttr * 1000.0).toLong()
+                endMs = startMs + ((durAttr ?: 2.5) * 1000.0).toLong()
+              } else {
+                startMs = -1L
+                endMs = -1L
+              }
+            }
+          }
+          XmlPullParser.TEXT -> {
+            if (inCue) cueText.append(parser.text.orEmpty())
+          }
+          XmlPullParser.END_TAG -> {
+            val tag = parser.name
+            if ((tag == "p" || tag == "text") && inCue) {
+              inCue = false
+              val plain =
+                Html
+                  .fromHtml(cueText.toString(), Html.FROM_HTML_MODE_LEGACY)
+                  .toString()
+                  .trim()
+              if (startMs >= 0L && endMs > startMs && plain.isNotEmpty()) {
+                out
+                  .append(formatVttTimestamp(startMs))
+                  .append(" --> ")
+                  .append(formatVttTimestamp(endMs))
+                  .append('\n')
+                  .append(plain)
+                  .append("\n\n")
+              }
+            }
+          }
+        }
+        event = parser.next()
+      }
+      out.toString().takeIf { it.length > 10 }
+    }.getOrNull()
+
+  private fun formatVttTimestamp(ms: Long): String {
+    val safe = ms.coerceAtLeast(0L)
+    val hours = safe / 3_600_000L
+    val mins = (safe % 3_600_000L) / 60_000L
+    val secs = (safe % 60_000L) / 1000L
+    val millis = safe % 1000L
+    return String.format(Locale.US, "%02d:%02d:%02d.%03d", hours, mins, secs, millis)
   }
 
   private fun newUpstreamRequestBuilder(entry: RegisteredStream): Request.Builder {

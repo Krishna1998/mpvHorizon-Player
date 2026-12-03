@@ -5153,7 +5153,9 @@ class PlayerActivity :
 
     val ytCaptions = loadedPlaybackItem.youtubeCaptions
     if (ytCaptions.isNotEmpty()) {
-      val disableByDefault = subtitlesPreferences.disableSubtitlesByDefault.get()
+      val selectFirst =
+        !subtitlesPreferences.disableSubtitlesByDefault.get() &&
+          subtitlesPreferences.autoEnableSubtitles.get()
       val deviceLang = java.util.Locale.getDefault().language
       val orderedCaptions =
         ytCaptions
@@ -5166,20 +5168,22 @@ class PlayerActivity :
           )
           .take(24)
       lifecycleScope.launch(Dispatchers.IO) {
-        orderedCaptions.forEach { track ->
+        orderedCaptions.forEachIndexed { index, track ->
           if (!PlaybackSession.isCurrentGeneration(loadGeneration)) return@launch
           val proxiedSubUrl =
             youTubeStreamProxy.registerStream(
               url = track.url,
+              userAgent = track.userAgent,
               mimeType = "text/vtt",
+              useAuthCookies = track.useAuthCookies,
             )
-          val flag = if (disableByDefault) "cached" else "auto"
+          val flag = if (index == 0 && selectFirst) "select" else "auto"
           PlaybackSession.commandForGeneration(
             loadGeneration,
             "sub-add",
             proxiedSubUrl,
             flag,
-            track.label,
+            track.label.ifBlank { track.languageCode.ifBlank { "Captions" } },
             track.languageCode,
           )
         }

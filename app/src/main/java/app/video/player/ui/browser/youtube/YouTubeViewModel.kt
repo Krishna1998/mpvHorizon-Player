@@ -943,7 +943,7 @@ class YouTubeViewModel(
             val preferred = pickPreferredQuality(resolved.qualities, store.config.value.preferredQualityHeight)
             if (preferred != null) {
               closeVideoSheet()
-              launchPlayback(resolved.video, preferred, resolved.qualities)
+              launchPlayback(resolved.video, preferred, resolved.qualities, resolvedStreamOverride = resolved)
             } else {
               _uiState.update {
                 it.copy(resolvedStream = resolved, isResolvingStream = false, resolveError = "No playable stream found")
@@ -984,6 +984,7 @@ class YouTubeViewModel(
         ?.takeIf { it.video.videoId == video.videoId }
         ?.qualities
         .orEmpty(),
+    resolvedStreamOverride: YouTubeStreamResult? = null,
   ) {
     store.recordWatch(video)
     if (_uiState.value.selectedCategory == YouTubeFeedCategory.HISTORY) {
@@ -993,7 +994,9 @@ class YouTubeViewModel(
 
     val app = getApplication<Application>()
     val activeState = _uiState.value
-    val activeStream = activeState.resolvedStream?.takeIf { it.video.videoId == video.videoId }
+    val activeStream =
+      resolvedStreamOverride?.takeIf { it.video.videoId == video.videoId }
+        ?: activeState.resolvedStream?.takeIf { it.video.videoId == video.videoId }
     val description = activeState.selectedDescription.ifBlank { activeStream?.description.orEmpty() }
     val canonicalYoutubeUrl = "https://www.youtube.com/watch?v=${video.videoId}"
     val resolvedUrls = streamProxy.registerQualityUrls(quality)
