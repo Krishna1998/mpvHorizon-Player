@@ -59,6 +59,8 @@ interface PlayerHost {
 
   fun reloadCurrentYtdlFormat(format: String): Boolean = false
 
+  fun reloadCurrentYouTubeQuality(qualityIndex: Int): Boolean = false
+
   fun playQueueItem(index: Int)
 
   fun reorderQueueItem(

@@ -416,8 +416,9 @@ fun YouTubeTabScreen(
       onDismiss = viewModel::closeVideoSheet,
       onRetry = { viewModel.openVideoSheet(selected) },
       onPlayQuality = { video, option ->
+        val qualities = uiState.resolvedStream?.qualities.orEmpty()
         viewModel.closeVideoSheet()
-        viewModel.launchPlayback(video, option)
+        viewModel.launchPlayback(video, option, qualities)
       },
       onToggleSave = { viewModel.toggleSaved(selected) },
       onToggleSubscribe = { viewModel.toggleSubscription(selected.channelId, selected.channelName) },

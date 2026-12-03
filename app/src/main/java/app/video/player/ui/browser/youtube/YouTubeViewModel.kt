@@ -396,7 +396,7 @@ class YouTubeViewModel(
             val preferred = pickPreferredQuality(resolved.qualities, store.config.value.preferredQualityHeight)
             if (preferred != null) {
               closeVideoSheet()
-              launchPlayback(resolved.video, preferred)
+              launchPlayback(resolved.video, preferred, resolved.qualities)
             } else {
               _uiState.update {
                 it.copy(resolvedStream = resolved, isResolvingStream = false, resolveError = "No playable stream found")
@@ -413,6 +413,11 @@ class YouTubeViewModel(
   fun launchPlayback(
     video: YouTubeVideoItem,
     quality: YouTubeQualityOption,
+    availableQualities: List<YouTubeQualityOption> =
+      _uiState.value.resolvedStream
+        ?.takeIf { it.video.videoId == video.videoId }
+        ?.qualities
+        .orEmpty(),
   ) {
     store.recordWatch(video)
     if (_uiState.value.selectedCategory == YouTubeFeedCategory.HISTORY) {
@@ -421,54 +426,23 @@ class YouTubeViewModel(
 
     val app = getApplication<Application>()
     val canonicalYoutubeUrl = "https://www.youtube.com/watch?v=${video.videoId}"
-    val proxiedVideoUrl =
-      if (!quality.isHls && quality.videoUrl.startsWith("http", ignoreCase = true) && !quality.videoUrl.startsWith("http://127.0.0.1")) {
-        streamProxy.registerStream(
-          url = quality.videoUrl,
-          contentLength = quality.videoContentLength,
-          userAgent = quality.userAgent,
-          mimeType = quality.mimeType ?: if (quality.isAudioOnly) "audio/mp4" else "video/mp4",
-        )
-      } else {
-        quality.videoUrl
-      }
-    val proxiedAudioUrl =
-      quality.audioUrl
-        ?.takeIf { it.isNotBlank() }
-        ?.let { audioUrl ->
-          if (audioUrl.startsWith("http", ignoreCase = true) && !audioUrl.startsWith("http://127.0.0.1")) {
-            streamProxy.registerStream(
-              url = audioUrl,
-              contentLength = quality.audioContentLength,
-              userAgent = quality.userAgent,
-              mimeType = quality.audioMimeType ?: "audio/mp4",
-            )
-          } else {
-            audioUrl
-          }
-        }
-    val headers =
-      if (quality.isHls) {
-        quality.userAgent
-          ?.takeIf { it.isNotBlank() }
-          ?.let { mapOf("User-Agent" to it) }
-          .orEmpty()
-      } else {
-        emptyMap()
-      }
+    val resolvedUrls = streamProxy.registerQualityUrls(quality)
+    val switchableQualities = availableQualities.filterNot { it.isAudioOnly }
 
     val item =
       PlaybackItem(
         stableId = "youtube:${video.videoId}",
         originalUri = canonicalYoutubeUrl,
-        playableUri = proxiedVideoUrl,
+        playableUri = resolvedUrls.playableUri,
         title = video.title,
         artist = video.channelName,
         mimeType = if (quality.isAudioOnly) "audio/*" else "video/*",
-        headers = headers,
+        headers = resolvedUrls.headers,
         artworkUri = video.thumbnailUrl,
         durationSeconds = video.durationSeconds.takeIf { it > 0 },
-        externalAudioUrl = proxiedAudioUrl,
+        externalAudioUrl = resolvedUrls.externalAudioUrl,
+        youtubeQualities = if (quality.isAudioOnly) emptyList() else switchableQualities,
+        selectedYoutubeQualityLabel = quality.label,
       )
 
     if (quality.isAudioOnly) {

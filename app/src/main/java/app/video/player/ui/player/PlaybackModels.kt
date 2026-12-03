@@ -9,6 +9,7 @@
 
 package app.video.player.ui.player
 
+import app.video.player.data.youtube.YouTubeQualityOption
 import app.video.player.utils.media.HttpUtils
 import app.video.player.utils.media.fileExtension
 import app.video.player.utils.storage.FileTypeUtils
@@ -65,6 +66,9 @@ data class PlaybackItem(
   val audiobook: AudiobookPlaybackInfo? = null,
   /** Optional separate adaptive audio stream URL (e.g., 1080p YouTube video + AAC/Opus audio). */
   val externalAudioUrl: String? = null,
+  /** Available video quality options for in-player YouTube quality switching. */
+  val youtubeQualities: List<YouTubeQualityOption> = emptyList(),
+  val selectedYoutubeQualityLabel: String? = null,
   /** UI identity for this queue entry; copies and moves retain it even for duplicate media. */
   val queueEntryId: Long = nextPlaybackQueueEntryId.getAndIncrement(),
 ) {

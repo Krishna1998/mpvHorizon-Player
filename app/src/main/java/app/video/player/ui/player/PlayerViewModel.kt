@@ -634,6 +634,36 @@ class PlayerViewModel(
         return@combine persistentListOf()
       }
 
+      val ytQualities = session.currentItem?.youtubeQualities.orEmpty()
+      if (ytQualities.size > 1) {
+        val selectedLabel = session.currentItem?.selectedYoutubeQualityLabel
+        val currentTrackH = tracks.firstOrNull { it.isVideo && it.isSelected }?.demuxH?.toInt()
+        return@combine ytQualities.mapIndexed { idx, opt ->
+          val parsedFps = Regex("""p(\d+)""").find(opt.label)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+          val parsedCodec =
+            opt.mimeType
+              ?.substringAfter("codecs=\"", missingDelimiterValue = "")
+              ?.substringBefore('"')
+              ?.takeIf { it.isNotBlank() }
+          val isSelected =
+            if (!selectedLabel.isNullOrBlank()) {
+              opt.label == selectedLabel
+            } else {
+              currentTrackH != null && opt.height == currentTrackH
+            }
+          TrackNode(
+            id = -(idx + 1),
+            type = "video",
+            title = opt.label,
+            selected = isSelected,
+            codec = parsedCodec,
+            codecDesc = if (opt.isHls) "HLS Streaming" else null,
+            demuxH = opt.height.takeIf { it >= 144 }?.toLong(),
+            demuxFps = parsedFps,
+          )
+        }.toImmutableList()
+      }
+
       val qualityTracks = tracks
         .asSequence()
         .filter { track -> track.isVideo && !track.isAlbumArtwork }
@@ -752,6 +782,11 @@ class PlayerViewModel(
       session.phase !in setOf(PlaybackPhase.READY, PlaybackPhase.BACKGROUND) ||
       videoQualityTracks.value.none { candidate -> candidate == track }
     ) return
+
+    if (track.id < 0 && session.currentItem?.youtubeQualities?.isNotEmpty() == true) {
+      val qualityIndex = (-track.id) - 1
+      if (host?.reloadCurrentYouTubeQuality(qualityIndex) == true) return
+    }
 
     if (currentItemRequiresYtdlp() && !MpvConfigOverridePolicy.isOwnedByMpvConf("ytdl-format")) {
       val selectedAudio = pairedYtdlTrack(track, TrackNode::isAudio)

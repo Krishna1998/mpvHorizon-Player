@@ -295,6 +295,7 @@ class PlayerActivity :
    * Manager for file operations.
    */
   private val fileManager: FileManager by inject()
+  private val youTubeStreamProxy: app.video.player.data.youtube.YouTubeStreamProxy by inject()
 
   /**
    * Track selector for automatic audio/subtitle selection
@@ -4409,9 +4410,47 @@ class PlayerActivity :
     ) {
       return false
     }
+    return reloadItemAtCurrentPosition(item = item, ytdlFormat = format, errorContext = "yt-dlp format $format")
+  }
 
-    val duration =
-      PlaybackSession.getPropertyDouble("duration")
+  override fun reloadCurrentYouTubeQuality(qualityIndex: Int): Boolean {
+    val session = PlaybackSession.state.value
+    val item = session.currentItem ?: return false
+    if (session.phase !in setOf(PlaybackPhase.READY, PlaybackPhase.BACKGROUND)) return false
+    val chosen = item.youtubeQualities.getOrNull(qualityIndex) ?: return false
+    if (chosen.label == item.selectedYoutubeQualityLabel && item.playableUri.isNotBlank()) return true
+    val resolvedUrls = youTubeStreamProxy.registerQualityUrls(chosen)
+    val updatedItem =
+      item.copy(
+        playableUri = resolvedUrls.playableUri,
+        externalAudioUrl = resolvedUrls.externalAudioUrl,
+        headers = resolvedUrls.headers,
+        selectedYoutubeQualityLabel = chosen.label,
+      )
+    val currentQueue = PlaybackSession.queue.value
+    if (currentQueue.currentIndex in currentQueue.items.indices) {
+      val updatedQueue = currentQueue.items.toMutableList().apply { set(currentQueue.currentIndex, updatedItem) }
+      PlaybackSession.replaceQueue(
+        items = updatedQueue,
+        currentIndex = currentQueue.currentIndex,
+        isExplicitQueue = currentQueue.isExplicitQueue,
+        isM3u = currentQueue.isM3u,
+      )
+    }
+    return reloadItemAtCurrentPosition(
+      item = updatedItem,
+      ytdlFormat = null,
+      errorContext = "YouTube quality ${chosen.label}",
+    )
+  }
+
+  private fun reloadItemAtCurrentPosition(
+    item: PlaybackItem,
+    ytdlFormat: String? = null,
+    errorContext: String,
+  ): Boolean {
+    val session = PlaybackSession.state.value
+    val duration = PlaybackSession.getPropertyDouble("duration")
     val position =
       if (duration != null && duration > 0.0) {
         PlaybackSession.getPropertyDouble("time-pos")
@@ -4439,13 +4478,13 @@ class PlayerActivity :
             attempt = 0,
             requestGeneration = requestGeneration,
             legacyMediaIdentifier = legacyMediaIdentifier,
-            ytdlFormat = format,
+            ytdlFormat = ytdlFormat,
             positionRestoreOverride = restoreOverride,
           )
         } catch (cancellation: CancellationException) {
           throw cancellation
         } catch (error: Exception) {
-          Log.e(TAG, "Unable to reload yt-dlp format: $format", error)
+          Log.e(TAG, "Unable to reload $errorContext", error)
           withContext(Dispatchers.Main) {
             if (!isCurrentMediaRequest(requestGeneration)) return@withContext
             playWhenFileLoaded = false

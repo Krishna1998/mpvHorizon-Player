@@ -88,8 +88,8 @@ class YouTubeStreamProxy(
         ?: "video/mp4"
     val ext =
       when {
-        cleanMime.startsWith("audio/") -> "m4a"
         cleanMime.contains("webm") -> "webm"
+        cleanMime.startsWith("audio/") -> "m4a"
         else -> "mp4"
       }
     val token = UUID.randomUUID().toString().replace("-", "")
@@ -102,6 +102,55 @@ class YouTubeStreamProxy(
       )
     val port = ensureStarted()
     return "http://127.0.0.1:$port/yt/$token.$ext"
+  }
+
+  data class ResolvedYouTubePlaybackUrls(
+    val playableUri: String,
+    val externalAudioUrl: String?,
+    val headers: Map<String, String>,
+  )
+
+  fun registerQualityUrls(quality: YouTubeQualityOption): ResolvedYouTubePlaybackUrls {
+    val proxiedVideoUrl =
+      if (!quality.isHls && quality.videoUrl.startsWith("http", ignoreCase = true) && !quality.videoUrl.startsWith("http://127.0.0.1")) {
+        registerStream(
+          url = quality.videoUrl,
+          contentLength = quality.videoContentLength,
+          userAgent = quality.userAgent,
+          mimeType = quality.mimeType ?: if (quality.isAudioOnly) "audio/mp4" else "video/mp4",
+        )
+      } else {
+        quality.videoUrl
+      }
+    val proxiedAudioUrl =
+      quality.audioUrl
+        ?.takeIf { it.isNotBlank() }
+        ?.let { audioUrl ->
+          if (audioUrl.startsWith("http", ignoreCase = true) && !audioUrl.startsWith("http://127.0.0.1")) {
+            registerStream(
+              url = audioUrl,
+              contentLength = quality.audioContentLength,
+              userAgent = quality.userAgent,
+              mimeType = quality.audioMimeType ?: "audio/mp4",
+            )
+          } else {
+            audioUrl
+          }
+        }
+    val headers =
+      if (quality.isHls) {
+        quality.userAgent
+          ?.takeIf { it.isNotBlank() }
+          ?.let { mapOf("User-Agent" to it) }
+          .orEmpty()
+      } else {
+        emptyMap()
+      }
+    return ResolvedYouTubePlaybackUrls(
+      playableUri = proxiedVideoUrl,
+      externalAudioUrl = proxiedAudioUrl,
+      headers = headers,
+    )
   }
 
   @Synchronized
