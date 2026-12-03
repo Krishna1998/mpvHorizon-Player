@@ -1261,7 +1261,7 @@ fun MediaLibraryContent(
                 }
                 val baseTopPadding = LocalBrowserTopBarContentPadding.current
                 val density = LocalDensity.current
-                var moviesChipsHeight by remember { mutableStateOf(44.dp) }
+                var moviesChipsHeight by remember { mutableStateOf(52.dp) }
                 val allNonAudioVideosWithInfo = remember(sortedVideosWithInfo) {
                   sortedVideosWithInfo.filter { !it.video.isAudio }
                 }
@@ -1409,7 +1409,7 @@ fun MediaLibraryContent(
                 }
                 val baseTopPadding = LocalBrowserTopBarContentPadding.current
                 val density = LocalDensity.current
-                var videoChipsHeight by remember { mutableStateOf(44.dp) }
+                var videoChipsHeight by remember { mutableStateOf(52.dp) }
                 Box(modifier = Modifier.fillMaxSize()) {
                   androidx.compose.runtime.CompositionLocalProvider(
                     LocalBrowserTopBarContentPadding provides (baseTopPadding + videoChipsHeight),
@@ -1518,7 +1518,7 @@ fun MediaLibraryContent(
                 val baseTopPadding = LocalBrowserTopBarContentPadding.current
                 val density = LocalDensity.current
                 var audioChipsHeight by remember(activeMusicSubTabs.size) {
-                  mutableStateOf(if (activeMusicSubTabs.size > 1) 44.dp else 0.dp)
+                  mutableStateOf(if (activeMusicSubTabs.size > 1) 52.dp else 0.dp)
                 }
                 Box(modifier = Modifier.fillMaxSize()) {
                   androidx.compose.runtime.CompositionLocalProvider(

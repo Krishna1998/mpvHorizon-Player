@@ -182,7 +182,7 @@ fun YouTubeTabScreen(
     viewModel.updateConfig { it.copy(viewMode = next) }
   }
 
-  val chipsClearance = with(density) { chipsHeightPx.toDp() }.takeIf { chipsHeightPx > 0 } ?: 44.dp
+  val chipsClearance = with(density) { chipsHeightPx.toDp() }.takeIf { chipsHeightPx > 0 } ?: 52.dp
   val bottomClearance = maxOf(LocalNavigationBarHeight.current, NavigationBarState.miniPlayerClearance) + 16.dp
 
   ProvideBrowserTopBarBackdrop { topBarSourceModifier ->
@@ -422,7 +422,7 @@ fun YouTubeTabScreen(
                       onOpenSettings = viewModel::openSettingsSheet,
                     )
                   }
-                  gridItems(uiState.videos, key = { it.videoId }) { video ->
+                  gridItems(uiState.videos, key = { it.videoId }, contentType = { "yt_grid_card" }) { video ->
                     val isSaved = savedVideos.any { it.videoId == video.videoId }
                     MeeTubeVideoCard(
                       video = video,
@@ -475,7 +475,7 @@ fun YouTubeTabScreen(
                       onOpenSettings = viewModel::openSettingsSheet,
                     )
                   }
-                  items(uiState.videos, key = { it.videoId }) { video ->
+                  items(uiState.videos, key = { it.videoId }, contentType = { "yt_list_row" }) { video ->
                     val isSaved = savedVideos.any { it.videoId == video.videoId }
                     MeeTubeVideoListRow(
                       video = video,
@@ -527,7 +527,7 @@ fun YouTubeTabScreen(
                       onOpenSettings = viewModel::openSettingsSheet,
                     )
                   }
-                  items(uiState.videos, key = { it.videoId }) { video ->
+                  items(uiState.videos, key = { it.videoId }, contentType = { "yt_list_row" }) { video ->
                     val isSaved = savedVideos.any { it.videoId == video.videoId }
                     MeeTubeVideoCard(
                       video = video,

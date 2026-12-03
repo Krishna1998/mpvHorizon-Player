@@ -319,6 +319,7 @@ internal fun MeeTubeVideoCard(
         url = video.thumbnailUrl,
         contentDescription = video.title,
         contentScale = ContentScale.Crop,
+        maxDimensionPx = 512,
         modifier = Modifier.fillMaxSize(),
       )
 
@@ -438,6 +439,7 @@ internal fun MeeTubeVideoListRow(
         url = video.thumbnailUrl,
         contentDescription = video.title,
         contentScale = ContentScale.Crop,
+        maxDimensionPx = 512,
         modifier = Modifier.fillMaxSize(),
       )
       if (video.durationText.isNotBlank() || video.isLive) {

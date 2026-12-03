@@ -393,7 +393,7 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
     }
 
     val targetPage = pagerState.targetPage.coerceIn(0, (visibleTabs.size - 1).coerceAtLeast(0))
-    val selectedTab = visibleTabs.getOrNull(targetPage) ?: visibleTabs.firstOrNull() ?: MainTab.HOME
+    val selectedTab = activeAnimationTargetTab ?: visibleTabs.getOrNull(targetPage) ?: visibleTabs.firstOrNull() ?: MainTab.HOME
     SideEffect {
       NavigationBarState.isHomeTabActive = (selectedTab == MainTab.HOME)
     }
@@ -420,9 +420,8 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
           pagerState.currentPageOffsetFraction == 0f
       val isAlreadyNavigatingHere = tabNavigationJob?.isActive == true && activeAnimationTargetTab == tab
       if (targetIndex >= 0 && !isAlreadySettled && !isAlreadyNavigatingHere) {
-        // Bottom-nav taps are destination changes, not a request to visibly traverse every
-        // intermediate tab. Keep the native pager animation for adjacent destinations, but
-        // fade through long jumps so heavyweight Music/Network pages are never animated across.
+        // Bottom-nav taps switch between independent full-screen tabs cleanly using fade + instant
+        // pager switch instead of sliding two full-screen blurred Scaffolds side-by-side.
         val previousJob = tabNavigationJob
         previousJob?.cancel()
         activeAnimationTargetTab = tab
@@ -430,11 +429,7 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
           coroutineScope.launch {
             previousJob?.join()
 
-            val currentIndex = pagerState.currentPage.coerceIn(0, (visibleTabs.size - 1).coerceAtLeast(0))
-            val isLongJump = abs(targetIndex - currentIndex) > 1
-
             tabContentAlpha.stop()
-            tabContentAlpha.snapTo(1f)
 
             if (navStyle == NavigationAnimStyle.None || reduceMotion) {
               isDirectTabJumpInProgress = true
@@ -444,21 +439,16 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
                 tabContentAlpha.snapTo(1f)
                 isDirectTabJumpInProgress = false
               }
-            } else if (!isLongJump) {
-              pagerState.animateScrollToPage(
-                page = targetIndex,
-                animationSpec = navigationTabAnimationSpec(navStyle, animSpeed),
-              )
             } else {
               isDirectTabJumpInProgress = true
               try {
-                // Fade the current destination out first. The actual pager jump happens while
-                // content is hidden, then the destination fades in after it has been composed.
+                val outDuration =
+                  (navigationDurationMillis(animSpeed, 65) * tabContentAlpha.value).roundToInt().coerceAtLeast(1)
                 tabContentAlpha.animateTo(
                   targetValue = 0f,
                   animationSpec =
                     tween(
-                      durationMillis = navigationDurationMillis(animSpeed, 85),
+                      durationMillis = outDuration,
                       easing = FastOutSlowInEasing,
                     ),
                 )
@@ -468,7 +458,7 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
                   targetValue = 1f,
                   animationSpec =
                     tween(
-                      durationMillis = navigationDurationMillis(animSpeed, 145),
+                      durationMillis = navigationDurationMillis(animSpeed, 120),
                       easing = FastOutSlowInEasing,
                     ),
                 )
@@ -641,7 +631,7 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
                     },
                   ),
               key = { page -> visibleTabs.getOrNull(page)?.name ?: "removed-tab-$page" },
-              beyondViewportPageCount = if (adjacentTabsWarm) 1 else 0,
+              beyondViewportPageCount = if (adjacentTabsWarm) (visibleTabs.size - 1).coerceAtLeast(1) else 0,
               userScrollEnabled = false,
               activePageFocusRequester = tvContentFocusRequester.takeIf { isTelevision },
             ) { page ->
