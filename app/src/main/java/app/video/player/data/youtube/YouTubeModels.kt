@@ -67,6 +67,7 @@ data class YouTubeQualityOption(
   val videoUrl: String,
   val audioUrl: String? = null,
   val mimeType: String? = null,
+  val audioMimeType: String? = null,
   val userAgent: String? = null,
   val isAudioOnly: Boolean = false,
   val isHls: Boolean = false,

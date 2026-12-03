@@ -441,7 +441,7 @@ class YouTubeViewModel(
               url = audioUrl,
               contentLength = quality.audioContentLength,
               userAgent = quality.userAgent,
-              mimeType = "audio/mp4",
+              mimeType = quality.audioMimeType ?: "audio/mp4",
             )
           } else {
             audioUrl
@@ -569,6 +569,7 @@ class YouTubeViewModel(
 
       if (unmetered) {
         when {
+          downKbps >= 45_000 -> 2160
           downKbps >= 25_000 -> 1440
           downKbps >= 6_000 || downKbps <= 0 -> 1080
           else -> 720

@@ -72,6 +72,8 @@ class YouTubeRepository(
     private const val INNERTUBE_BASE = "https://www.youtube.com/youtubei/v1"
     private const val WEB_UA =
       "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    private const val VISIONOS_UA =
+      "com.google.ios.youtube/1.02 (RealityDevice14,1; U; CPU OS 25_6_0 like Mac OS X;)"
     private const val ANDROID_UA =
       "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip"
     private const val ANDROID_VR_UA =
@@ -338,21 +340,41 @@ class YouTubeRepository(
       try {
         val visitorData = fetchVisitorData(videoId)
 
-        // 1. ANDROID 20.10.38 + fresh visitorData (returns muxed 360p full-length stream + adaptive metadata)
-        val fromAndroid =
+        // 1. VISIONOS 1.02 + visitorData (un-gated adaptive streams up to 4K 2160p60 + HLS + Audio)
+        val fromVisionOs =
           runCatching {
             fetchInnerTubePlayer(
               videoId = videoId,
-              clientName = "ANDROID",
-              clientVersion = "20.10.38",
-              userAgent = ANDROID_UA,
+              clientName = "VISIONOS",
+              clientVersion = "1.02",
+              userAgent = VISIONOS_UA,
               visitorData = visitorData,
+              clientId = "101",
             )
           }.getOrNull()
 
-        // 2. Fallback: iOS 20.10.4 + visitorData
+        // 2. Fallback: ANDROID 20.10.38 + visitorData (returns muxed 360p full-length stream)
+        val fromAndroid =
+          if (fromVisionOs == null || fromVisionOs.qualities.isEmpty()) {
+            runCatching {
+              fetchInnerTubePlayer(
+                videoId = videoId,
+                clientName = "ANDROID",
+                clientVersion = "20.10.38",
+                userAgent = ANDROID_UA,
+                visitorData = visitorData,
+                clientId = "3",
+              )
+            }.getOrNull()
+          } else {
+            null
+          }
+
+        // 3. Fallback: iOS 20.10.4 + visitorData
         val fromIos =
-          if (fromAndroid == null || fromAndroid.qualities.isEmpty()) {
+          if ((fromVisionOs == null || fromVisionOs.qualities.isEmpty()) &&
+            (fromAndroid == null || fromAndroid.qualities.isEmpty())
+          ) {
             runCatching {
               fetchInnerTubePlayer(
                 videoId = videoId,
@@ -360,15 +382,17 @@ class YouTubeRepository(
                 clientVersion = "20.10.4",
                 userAgent = IOS_UA,
                 visitorData = visitorData,
+                clientId = "5",
               )
             }.getOrNull()
           } else {
             null
           }
 
-        // 3. Fallback: ANDROID_VR + visitorData
+        // 4. Fallback: ANDROID_VR + visitorData
         val fromVr =
-          if ((fromAndroid == null || fromAndroid.qualities.isEmpty()) &&
+          if ((fromVisionOs == null || fromVisionOs.qualities.isEmpty()) &&
+            (fromAndroid == null || fromAndroid.qualities.isEmpty()) &&
             (fromIos == null || fromIos.qualities.isEmpty())
           ) {
             runCatching {
@@ -378,6 +402,7 @@ class YouTubeRepository(
                 clientVersion = "1.60.19",
                 userAgent = ANDROID_VR_UA,
                 visitorData = visitorData,
+                clientId = "28",
               )
             }.getOrNull()
           } else {
@@ -385,7 +410,7 @@ class YouTubeRepository(
           }
 
         val playerResult =
-          listOfNotNull(fromAndroid, fromIos, fromVr).firstOrNull { it.qualities.isNotEmpty() }
+          listOfNotNull(fromVisionOs, fromAndroid, fromIos, fromVr).firstOrNull { it.qualities.isNotEmpty() }
             ?: fetchPipedStream(videoId)
             ?: error("Could not resolve playable streams for video $videoId")
 
@@ -459,9 +484,11 @@ class YouTubeRepository(
     clientVersion: String,
     userAgent: String,
     visitorData: String?,
+    clientId: String? = null,
   ): YouTubeStreamResult? {
     val extraClientFields =
       when (clientName) {
+        "VISIONOS" -> ""","deviceMake":"Apple","deviceModel":"RealityDevice14,1","osName":"visionOS","osVersion":"25.6.0.23O471""""
         "ANDROID" -> ""","androidSdkVersion":34,"osName":"Android","osVersion":"14""""
         "ANDROID_VR" -> ""","androidSdkVersion":32,"osName":"Android","osVersion":"12L""""
         "IOS" -> ""","deviceMake":"Apple","deviceModel":"iPhone16,2","osName":"iPhone","osVersion":"18.3.2.22D82""""
@@ -471,7 +498,15 @@ class YouTubeRepository(
       if (!visitorData.isNullOrBlank()) ""","visitorData":"${jsonEscape(visitorData)}"""" else ""
     val body =
       """{"context":{"client":{"clientName":"$clientName","clientVersion":"$clientVersion","hl":"en","gl":"IN"$visitorField$extraClientFields}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}"""
-    val root = postInnerTube("player", body, userAgent, visitorData) ?: return null
+    val root =
+      postInnerTube(
+        endpoint = "player",
+        jsonBody = body,
+        userAgent = userAgent,
+        visitorData = visitorData,
+        clientId = clientId,
+        clientVersion = clientVersion,
+      ) ?: return null
 
     val playability = root["playabilityStatus"]?.jsonObject
     val status = playability?.get("status")?.jsonPrimitive?.contentOrNull
@@ -517,6 +552,7 @@ class YouTubeRepository(
         )
     val bestAudioFmt = audioFormats.firstOrNull()
     val bestAudioUrl = bestAudioFmt?.get("url")?.jsonPrimitive?.contentOrNull
+    val bestAudioMime = bestAudioFmt?.get("mimeType")?.jsonPrimitive?.contentOrNull ?: "audio/mp4"
     val bestAudioLength = bestAudioFmt?.get("contentLength")?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: -1L
 
     val adaptiveVideoFormats =
@@ -528,7 +564,11 @@ class YouTubeRepository(
           compareByDescending<JsonObject> { it["height"]?.jsonPrimitive?.intOrNull ?: 0 }
             .thenByDescending {
               val mime = it["mimeType"]?.jsonPrimitive?.contentOrNull.orEmpty()
-              if (mime.contains("avc1") || mime.contains("mp4")) 1 else 0
+              when {
+                mime.contains("avc1") -> 2
+                mime.contains("vp9") -> 1
+                else -> 0
+              }
             }.thenByDescending { it["bitrate"]?.jsonPrimitive?.intOrNull ?: 0 },
         )
 
@@ -611,6 +651,7 @@ class YouTubeRepository(
             videoUrl = fmt["url"]!!.jsonPrimitive.content,
             audioUrl = bestAudioUrl,
             mimeType = fmt["mimeType"]?.jsonPrimitive?.contentOrNull,
+            audioMimeType = bestAudioMime,
             userAgent = userAgent,
             videoContentLength = videoLen,
             audioContentLength = bestAudioLength,
@@ -640,7 +681,7 @@ class YouTubeRepository(
           height = 0,
           videoUrl = bestAudioUrl,
           audioUrl = null,
-          mimeType = "audio/mp4",
+          mimeType = bestAudioMime,
           userAgent = userAgent,
           isAudioOnly = true,
           videoContentLength = bestAudioLength,
@@ -745,6 +786,8 @@ class YouTubeRepository(
     jsonBody: String,
     userAgent: String,
     visitorData: String? = null,
+    clientId: String? = null,
+    clientVersion: String? = null,
   ): JsonObject? {
     val builder =
       Request
@@ -755,6 +798,12 @@ class YouTubeRepository(
         .header("Origin", "https://www.youtube.com")
     if (!visitorData.isNullOrBlank()) {
       builder.header("X-Goog-Visitor-Id", visitorData)
+    }
+    if (!clientId.isNullOrBlank()) {
+      builder.header("X-YouTube-Client-Name", clientId)
+    }
+    if (!clientVersion.isNullOrBlank()) {
+      builder.header("X-YouTube-Client-Version", clientVersion)
     }
 
     return client.newCall(builder.post(jsonBody.toRequestBody("application/json; charset=utf-8".toMediaType())).build()).awaitResponse().use { resp ->
