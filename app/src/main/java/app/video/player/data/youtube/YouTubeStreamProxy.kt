@@ -12,6 +12,7 @@ package app.video.player.data.youtube
 import android.util.Log
 import app.video.player.data.network.proxy.HttpByteRange
 import fi.iki.elonen.NanoHTTPD
+import okhttp3.CookieJar
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -41,13 +42,14 @@ class YouTubeStreamProxy(
     private const val MAX_CHUNK_RETRIES = 2
     private const val STREAM_TTL_MS = 6L * 60L * 60L * 1000L
     private const val MAX_REGISTERED_STREAMS = 64
-    private const val MAX_HLS_ENTRIES = 512
+    private const val MAX_HLS_ENTRIES = 8192
     private val HLS_URI_ATTR_REGEX = Regex("""URI="([^"]+)"""")
   }
 
   private data class HlsEntry(
     val url: String,
     val userAgent: String?,
+    val useAuthCookies: Boolean = false,
   )
 
   private data class RegisteredStream(
@@ -55,6 +57,7 @@ class YouTubeStreamProxy(
     @Volatile var contentLength: Long,
     val userAgent: String?,
     val mimeType: String,
+    val useAuthCookies: Boolean = false,
     val createdAtMs: Long = System.currentTimeMillis(),
   )
 
@@ -73,14 +76,29 @@ class YouTubeStreamProxy(
       .followSslRedirects(true)
       .build()
 
+  private val cookieFreeClient =
+    client
+      .newBuilder()
+      .cookieJar(CookieJar.NO_COOKIES)
+      .build()
+
+  private fun httpClientFor(useAuthCookies: Boolean): OkHttpClient =
+    if (useAuthCookies) client else cookieFreeClient
+
+  private fun hlsCacheKey(
+    url: String,
+    userAgent: String?,
+    useAuthCookies: Boolean,
+  ): String = "${if (useAuthCookies) '1' else '0'}|${userAgent.orEmpty()}|$url"
+
   private val streams = ConcurrentHashMap<String, RegisteredStream>()
   private val hlsLock = Any()
-  private val hlsTokenByKey = HashMap<String, String>(128)
+  private val hlsTokenByKey = HashMap<String, String>(256)
   private val hlsByToken =
-    object : LinkedHashMap<String, HlsEntry>(128, 0.75f, true) {
+    object : LinkedHashMap<String, HlsEntry>(256, 0.75f, true) {
       override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, HlsEntry>?): Boolean {
         if (size > MAX_HLS_ENTRIES && eldest != null) {
-          hlsTokenByKey.remove("${eldest.value.userAgent.orEmpty()}|${eldest.value.url}")
+          hlsTokenByKey.remove(hlsCacheKey(eldest.value.url, eldest.value.userAgent, eldest.value.useAuthCookies))
           return true
         }
         return false
@@ -95,6 +113,7 @@ class YouTubeStreamProxy(
     contentLength: Long = -1L,
     userAgent: String? = null,
     mimeType: String? = null,
+    useAuthCookies: Boolean = false,
   ): String {
     if (streams.size >= MAX_REGISTERED_STREAMS) {
       val cutoff = System.currentTimeMillis() - STREAM_TTL_MS
@@ -120,6 +139,7 @@ class YouTubeStreamProxy(
         contentLength = contentLength,
         userAgent = userAgent?.takeIf { it.isNotBlank() },
         mimeType = cleanMime,
+        useAuthCookies = useAuthCookies,
       )
     val port = ensureStarted()
     return "http://127.0.0.1:$port/yt/$token.$ext"
@@ -135,13 +155,19 @@ class YouTubeStreamProxy(
     val proxiedVideoUrl =
       when {
         quality.isHls && quality.videoUrl.startsWith("http", ignoreCase = true) && !quality.videoUrl.startsWith("http://127.0.0.1") ->
-          registerHlsUrl(url = quality.videoUrl, userAgent = quality.userAgent, isPlaylistHint = true)
+          registerHlsUrl(
+            url = quality.videoUrl,
+            userAgent = quality.userAgent,
+            isPlaylistHint = true,
+            useAuthCookies = quality.useAuthCookies,
+          )
         !quality.isHls && quality.videoUrl.startsWith("http", ignoreCase = true) && !quality.videoUrl.startsWith("http://127.0.0.1") ->
           registerStream(
             url = quality.videoUrl,
             contentLength = quality.videoContentLength,
             userAgent = quality.userAgent,
             mimeType = quality.mimeType ?: if (quality.isAudioOnly) "audio/mp4" else "video/mp4",
+            useAuthCookies = quality.useAuthCookies,
           )
         else -> quality.videoUrl
       }
@@ -155,6 +181,7 @@ class YouTubeStreamProxy(
               contentLength = quality.audioContentLength,
               userAgent = quality.userAgent,
               mimeType = quality.audioMimeType ?: "audio/mp4",
+              useAuthCookies = quality.useAuthCookies,
             )
           } else {
             audioUrl
@@ -167,24 +194,31 @@ class YouTubeStreamProxy(
     )
   }
 
+  private fun isLikelyHlsPlaylistUrl(url: String): Boolean =
+    url.contains(".m3u8", ignoreCase = true) ||
+      url.contains("hls_variant", ignoreCase = true) ||
+      url.contains("hls_playlist", ignoreCase = true) ||
+      url.contains("playlist_type", ignoreCase = true)
+
   private fun registerHlsUrl(
     url: String,
     userAgent: String?,
     isPlaylistHint: Boolean = false,
+    useAuthCookies: Boolean = false,
   ): String {
     val cleanUa = userAgent?.takeIf { it.isNotBlank() }
-    val key = "${cleanUa.orEmpty()}|$url"
+    val key = hlsCacheKey(url, cleanUa, useAuthCookies)
     val token =
       synchronized(hlsLock) {
         hlsTokenByKey[key]?.takeIf { hlsByToken.containsKey(it) }
           ?: UUID.randomUUID().toString().replace("-", "").also { generated ->
             hlsTokenByKey[key] = generated
-            hlsByToken[generated] = HlsEntry(url = url, userAgent = cleanUa)
+            hlsByToken[generated] = HlsEntry(url = url, userAgent = cleanUa, useAuthCookies = useAuthCookies)
           }
       }
     val ext =
       when {
-        isPlaylistHint || url.contains(".m3u8", ignoreCase = true) || url.contains("hls_variant", ignoreCase = true) -> "m3u8"
+        isPlaylistHint || isLikelyHlsPlaylistUrl(url) -> "m3u8"
         url.contains(".m4s", ignoreCase = true) || url.contains(".mp4", ignoreCase = true) -> "mp4"
         url.contains(".aac", ignoreCase = true) -> "aac"
         else -> "ts"
@@ -307,18 +341,25 @@ class YouTubeStreamProxy(
         ?: return textResponse(Response.Status.NOT_FOUND, "HLS entry expired", headOnly).apply { addHeader("Connection", "close") }
 
     return try {
+      val uriLooksPlaylist = session.uri.endsWith(".m3u8", ignoreCase = true)
       val builder = Request.Builder().url(entry.url)
       entry.userAgent?.let { builder.header("User-Agent", it) }
       val rangeHeader =
-        session.headers["range"]
-          ?: session.headers.entries.firstOrNull { it.key.equals("range", ignoreCase = true) }?.value
+        if (uriLooksPlaylist) {
+          null
+        } else {
+          session.headers["range"]
+            ?: session.headers.entries.firstOrNull { it.key.equals("range", ignoreCase = true) }?.value
+        }
       if (!rangeHeader.isNullOrBlank()) builder.header("Range", rangeHeader)
-      if (headOnly) builder.head() else builder.get()
+      if (headOnly && !uriLooksPlaylist) builder.head() else builder.get()
 
-      val upstream = client.newCall(builder.build()).execute()
+      val upstream = httpClientFor(entry.useAuthCookies).newCall(builder.build()).execute()
       if (!upstream.isSuccessful) {
         val code = upstream.code
+        val host = upstream.request.url.host
         upstream.close()
+        Log.w(TAG, "Upstream HLS HTTP $code from $host (uri=${session.uri})")
         return textResponse(Response.Status.SERVICE_UNAVAILABLE, "Upstream HLS HTTP $code", headOnly).apply {
           addHeader("Connection", "close")
         }
@@ -326,22 +367,22 @@ class YouTubeStreamProxy(
 
       val contentType = upstream.header("Content-Type")?.substringBefore(';')?.trim().orEmpty()
       val isPlaylist =
-        session.uri.endsWith(".m3u8", ignoreCase = true) ||
+        uriLooksPlaylist ||
           contentType.contains("mpegurl", ignoreCase = true) ||
           contentType.contains("m3u8", ignoreCase = true) ||
           upstream.request.url.encodedPath.endsWith(".m3u8", ignoreCase = true)
 
       if (isPlaylist) {
+        val baseUrl = upstream.request.url
+        val bodyText = upstream.use { it.body.string() }
+        val rewritten = rewriteHlsPlaylist(bodyText, baseUrl, entry.userAgent, entry.useAuthCookies)
         if (headOnly) {
-          upstream.close()
-          return HeadResponse(Response.Status.OK, "application/vnd.apple.mpegurl", 0L).apply {
+          val byteLen = rewritten.toByteArray(Charsets.UTF_8).size.toLong()
+          return HeadResponse(Response.Status.OK, "application/vnd.apple.mpegurl", byteLen).apply {
             addHeader("Cache-Control", "no-store")
             addHeader("Connection", "close")
           }
         }
-        val baseUrl = upstream.request.url
-        val bodyText = upstream.use { it.body.string() }
-        val rewritten = rewriteHlsPlaylist(bodyText, baseUrl, entry.userAgent)
         return newFixedLengthResponse(Response.Status.OK, "application/vnd.apple.mpegurl", rewritten).apply {
           addHeader("Cache-Control", "no-store")
           addHeader("Connection", "close")
@@ -388,6 +429,7 @@ class YouTubeStreamProxy(
     playlistText: String,
     baseUrl: HttpUrl,
     userAgent: String?,
+    useAuthCookies: Boolean,
   ): String {
     val out = StringBuilder(playlistText.length + 256)
     playlistText.lineSequence().forEach { rawLine ->
@@ -395,11 +437,20 @@ class YouTubeStreamProxy(
       when {
         trimmed.isEmpty() -> out.append('\n')
         trimmed.startsWith("#") -> {
+          val isAttrPlaylist =
+            trimmed.startsWith("#EXT-X-MEDIA", ignoreCase = true) ||
+              trimmed.startsWith("#EXT-X-I-FRAME-STREAM-INF", ignoreCase = true)
           val replaced =
             HLS_URI_ATTR_REGEX.replace(rawLine) { match ->
               val resolved = baseUrl.resolve(match.groupValues[1])?.toString()
               if (resolved != null) {
-                val proxied = registerHlsUrl(resolved, userAgent, isPlaylistHint = false)
+                val proxied =
+                  registerHlsUrl(
+                    url = resolved,
+                    userAgent = userAgent,
+                    isPlaylistHint = isAttrPlaylist || isLikelyHlsPlaylistUrl(resolved),
+                    useAuthCookies = useAuthCookies,
+                  )
                 """URI="$proxied""""
               } else {
                 match.value
@@ -410,7 +461,14 @@ class YouTubeStreamProxy(
         else -> {
           val resolved = baseUrl.resolve(trimmed)?.toString()
           if (resolved != null) {
-            out.append(registerHlsUrl(resolved, userAgent, isPlaylistHint = trimmed.contains(".m3u8", ignoreCase = true) || trimmed.contains("hls_variant", ignoreCase = true))).append('\n')
+            out.append(
+              registerHlsUrl(
+                url = resolved,
+                userAgent = userAgent,
+                isPlaylistHint = isLikelyHlsPlaylistUrl(trimmed) || isLikelyHlsPlaylistUrl(resolved),
+                useAuthCookies = useAuthCookies,
+              ),
+            ).append('\n')
           } else {
             out.append(rawLine).append('\n')
           }
@@ -431,7 +489,7 @@ class YouTubeStreamProxy(
         .build()
     val discovered =
       runCatching {
-        client.newCall(req).execute().use { resp ->
+        httpClientFor(entry.useAuthCookies).newCall(req).execute().use { resp ->
           if (!resp.isSuccessful) {
             Log.w(TAG, "Probe request returned HTTP ${resp.code}")
             return@use -1L
@@ -472,7 +530,7 @@ class YouTubeStreamProxy(
     if (!rangeHeader.isNullOrBlank()) {
       builder.header("Range", rangeHeader)
     }
-    val upstream = client.newCall(builder.build()).execute()
+    val upstream = httpClientFor(entry.useAuthCookies).newCall(builder.build()).execute()
     if (!upstream.isSuccessful) {
       val code = upstream.code
       upstream.close()
@@ -618,7 +676,7 @@ class YouTubeStreamProxy(
             .get()
             .build()
         try {
-          val call = client.newCall(req)
+          val call = httpClientFor(entry.useAuthCookies).newCall(req)
           currentCall = call
           val resp = call.execute()
           if (!resp.isSuccessful) {

@@ -53,6 +53,9 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -93,6 +96,8 @@ import app.video.player.ui.components.IconSwitch
 import app.video.player.ui.components.InlineSearchBar
 import app.video.player.ui.icons.Icon
 import app.video.player.ui.icons.Icons
+import app.video.player.ui.tv.TvRefreshContainer
+import app.video.player.ui.tv.isTelevision
 import app.video.player.ui.utils.NavigationBackHandler as BackHandler
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -324,7 +329,9 @@ fun YouTubeTabScreen(
       val contentTopClearance = padding.calculateTopPadding()
       val bodyPadding = padding.withoutTop()
 
-      Box(modifier = Modifier.fillMaxSize().padding(bodyPadding).then(topBarSourceModifier)) {
+      val isPullRefreshing = uiState.isLoading && uiState.videos.isNotEmpty()
+      val pullRefreshState = rememberPullToRefreshState()
+      val feedBody: @Composable () -> Unit = {
         when {
           uiState.isLoading && uiState.videos.isEmpty() -> {
             Box(
@@ -378,7 +385,11 @@ fun YouTubeTabScreen(
             uiState.selectedCategory == YouTubeFeedCategory.SAVED &&
             uiState.videos.isEmpty() -> {
             Box(
-              modifier = Modifier.fillMaxSize().padding(top = contentTopClearance, start = 24.dp, end = 24.dp, bottom = bottomClearance),
+              modifier =
+                Modifier
+                  .fillMaxSize()
+                  .verticalScroll(rememberScrollState())
+                  .padding(top = contentTopClearance, start = 24.dp, end = 24.dp, bottom = bottomClearance),
               contentAlignment = Alignment.Center,
             ) {
               Column(
@@ -408,7 +419,11 @@ fun YouTubeTabScreen(
             uiState.selectedCategory == YouTubeFeedCategory.HISTORY &&
             uiState.videos.isEmpty() -> {
             Box(
-              modifier = Modifier.fillMaxSize().padding(top = contentTopClearance, start = 24.dp, end = 24.dp, bottom = bottomClearance),
+              modifier =
+                Modifier
+                  .fillMaxSize()
+                  .verticalScroll(rememberScrollState())
+                  .padding(top = contentTopClearance, start = 24.dp, end = 24.dp, bottom = bottomClearance),
               contentAlignment = Alignment.Center,
             ) {
               Column(
@@ -438,7 +453,11 @@ fun YouTubeTabScreen(
             uiState.selectedCategory == YouTubeFeedCategory.DOWNLOAD &&
             downloadedVideos.isEmpty() -> {
             Box(
-              modifier = Modifier.fillMaxSize().padding(top = contentTopClearance, start = 24.dp, end = 24.dp, bottom = bottomClearance),
+              modifier =
+                Modifier
+                  .fillMaxSize()
+                  .verticalScroll(rememberScrollState())
+                  .padding(top = contentTopClearance, start = 24.dp, end = 24.dp, bottom = bottomClearance),
               contentAlignment = Alignment.Center,
             ) {
               Column(
@@ -505,7 +524,11 @@ fun YouTubeTabScreen(
           }
           uiState.errorMessage != null && uiState.videos.isEmpty() -> {
             Box(
-              modifier = Modifier.fillMaxSize().padding(top = contentTopClearance, start = 24.dp, end = 24.dp, bottom = bottomClearance),
+              modifier =
+                Modifier
+                  .fillMaxSize()
+                  .verticalScroll(rememberScrollState())
+                  .padding(top = contentTopClearance, start = 24.dp, end = 24.dp, bottom = bottomClearance),
               contentAlignment = Alignment.Center,
             ) {
               Column(
@@ -689,6 +712,31 @@ fun YouTubeTabScreen(
               }
             }
           }
+        }
+      }
+      if (isTelevision()) {
+        TvRefreshContainer(
+          isRefreshing = isPullRefreshing,
+          onRefresh = viewModel::refreshCurrent,
+          modifier = Modifier.fillMaxSize().padding(bodyPadding).then(topBarSourceModifier),
+        ) {
+          feedBody()
+        }
+      } else {
+        PullToRefreshBox(
+          isRefreshing = isPullRefreshing,
+          onRefresh = viewModel::refreshCurrent,
+          state = pullRefreshState,
+          modifier = Modifier.fillMaxSize().padding(bodyPadding).then(topBarSourceModifier),
+          indicator = {
+            PullToRefreshDefaults.Indicator(
+              state = pullRefreshState,
+              isRefreshing = isPullRefreshing,
+              modifier = Modifier.align(Alignment.TopCenter).padding(top = contentTopClearance),
+            )
+          },
+        ) {
+          feedBody()
         }
       }
     }

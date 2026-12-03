@@ -76,6 +76,7 @@ data class YouTubeQualityOption(
   val userAgent: String? = null,
   val isAudioOnly: Boolean = false,
   val isHls: Boolean = false,
+  val useAuthCookies: Boolean = false,
   val videoContentLength: Long = -1L,
   val audioContentLength: Long = -1L,
 )

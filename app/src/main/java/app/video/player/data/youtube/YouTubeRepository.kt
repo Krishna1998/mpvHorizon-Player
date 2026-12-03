@@ -692,8 +692,7 @@ class YouTubeRepository(
               tryClient("VISIONOS", "1.02", VISIONOS_UA, "101", poToken = poToken)
                 ?: tryClient("MWEB", "2.20250312.04.00", MWEB_UA, "2", poToken = poToken)
           }
-          // Only probe mobile fallbacks if not already hard bot-walled by LOGIN_REQUIRED
-          if (playerResult == null && botCheckReason.get().isNullOrBlank()) {
+          if (playerResult == null) {
             playerResult =
               tryClient("ANDROID", "20.10.38", ANDROID_UA, "3", poToken = poToken)
                 ?: tryClient("IOS", "20.10.4", IOS_UA, "5", poToken = poToken)
@@ -1007,7 +1006,9 @@ class YouTubeRepository(
     val channelId = details?.get("channelId")?.jsonPrimitive?.contentOrNull.orEmpty()
     val description = details?.get("shortDescription")?.jsonPrimitive?.contentOrNull.orEmpty()
     val durationSec = details?.get("lengthSeconds")?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0
-    val isLive = details?.get("isLiveContent")?.jsonPrimitive?.booleanOrNull ?: false
+    val isLive =
+      (details?.get("isLive")?.jsonPrimitive?.booleanOrNull == true) ||
+        (details?.get("isLiveContent")?.jsonPrimitive?.booleanOrNull == true && durationSec == 0)
     val thumb =
       details
         ?.get("thumbnail")
@@ -1134,6 +1135,7 @@ class YouTubeRepository(
               audioUrl = null,
               mimeType = fmt["mimeType"]?.jsonPrimitive?.contentOrNull,
               userAgent = userAgent,
+              useAuthCookies = sendSessionAuth,
               videoContentLength = videoLen,
             ),
           )
@@ -1167,6 +1169,7 @@ class YouTubeRepository(
             mimeType = videoMime,
             audioMimeType = matchedAudioMime,
             userAgent = userAgent,
+            useAuthCookies = sendSessionAuth,
             videoContentLength = videoLen,
             audioContentLength = matchedAudioLen,
           ),
@@ -1183,6 +1186,7 @@ class YouTubeRepository(
           audioUrl = null,
           userAgent = userAgent,
           isHls = true,
+          useAuthCookies = sendSessionAuth,
         ),
       )
     }
@@ -1198,6 +1202,7 @@ class YouTubeRepository(
           mimeType = bestAudioMime,
           userAgent = userAgent,
           isAudioOnly = true,
+          useAuthCookies = sendSessionAuth,
           videoContentLength = bestAudioLength,
         ),
       )
@@ -1214,6 +1219,7 @@ class YouTubeRepository(
             mimeType = "audio/mp4",
             userAgent = userAgent,
             isAudioOnly = true,
+            useAuthCookies = sendSessionAuth,
             videoContentLength = mLen,
           ),
         )
@@ -1344,23 +1350,23 @@ class YouTubeRepository(
           .header("User-Agent", userAgent)
           .get()
           .build()
-      val masterBody =
+      val (masterFinalUrl, masterBody) =
         httpClient.newCall(req).awaitResponse().use { resp ->
           if (!resp.isSuccessful) {
             Log.w(TAG, "HLS master manifest probe returned HTTP ${resp.code}")
             return@use null
           }
-          resp.body.string().takeIf { it.contains("#EXTM3U") }
+          val text = resp.body.string().takeIf { it.contains("#EXTM3U") } ?: return@use null
+          resp.request.url to text
         } ?: return false
 
       val firstVariantUrl =
         masterBody
           .lineSequence()
           .map { it.trim() }
-          .firstOrNull { line ->
-            line.isNotEmpty() && !line.startsWith("#") &&
-              (line.startsWith("http://", ignoreCase = true) || line.startsWith("https://", ignoreCase = true))
-          } ?: return true
+          .firstOrNull { it.isNotEmpty() && !it.startsWith("#") }
+          ?.let { line -> masterFinalUrl.resolve(line)?.toString() }
+          ?: return true
 
       val variantReq =
         Request
@@ -1369,12 +1375,38 @@ class YouTubeRepository(
           .header("User-Agent", userAgent)
           .get()
           .build()
-      httpClient.newCall(variantReq).awaitResponse().use { resp ->
+      val (variantFinalUrl, variantBody) =
+        httpClient.newCall(variantReq).awaitResponse().use { resp ->
+          if (!resp.isSuccessful) {
+            Log.w(TAG, "HLS variant probe returned HTTP ${resp.code}")
+            return@use null
+          }
+          val text = resp.body.string().takeIf { it.contains("#EXTM3U") } ?: return@use null
+          resp.request.url to text
+        } ?: return false
+
+      val firstSegmentUrl =
+        variantBody
+          .lineSequence()
+          .map { it.trim() }
+          .firstOrNull { it.isNotEmpty() && !it.startsWith("#") }
+          ?.let { line -> variantFinalUrl.resolve(line)?.toString() }
+          ?: return true
+
+      val segmentReq =
+        Request
+          .Builder()
+          .url(firstSegmentUrl)
+          .header("User-Agent", userAgent)
+          .header("Range", "bytes=0-1023")
+          .get()
+          .build()
+      httpClient.newCall(segmentReq).awaitResponse().use { resp ->
         if (!resp.isSuccessful) {
-          Log.w(TAG, "HLS variant probe returned HTTP ${resp.code}")
+          Log.w(TAG, "HLS segment probe returned HTTP ${resp.code}")
           return@use false
         }
-        resp.body.string().contains("#EXTM3U")
+        true
       }
     } catch (cancel: CancellationException) {
       throw cancel
@@ -1966,7 +1998,7 @@ class YouTubeRepository(
                 .filter { !it["url"]?.jsonPrimitive?.contentOrNull.isNullOrBlank() }
                 .sortedByDescending { parseQualityHeight(it["qualityLabel"]?.jsonPrimitive?.contentOrNull) }
 
-            val (adaptiveAudioOk, adaptiveVideoOk, muxedOk) =
+            val (adaptiveAudioOk, adaptiveVideoOk, muxedOk, hlsOk) =
               coroutineScope {
                 val topVideo = adaptiveVideos.firstOrNull()
                 val topMuxed = muxedStreams.firstOrNull()
@@ -1985,7 +2017,15 @@ class YouTubeRepository(
                     val mUrl = topMuxed?.get("url")?.jsonPrimitive?.contentOrNull
                     if (mUrl != null) isStreamPlayableEndToEnd(mUrl, -1L, WEB_UA) else false
                   }
-                Triple(aOk.await(), vOk.await(), mOk.await())
+                val hOk =
+                  async {
+                    if (!hlsUrl.isNullOrBlank()) {
+                      isHlsManifestPlayable(hlsUrl, WEB_UA, useAuthCookies = false)
+                    } else {
+                      false
+                    }
+                  }
+                listOf(aOk.await(), vOk.await(), mOk.await(), hOk.await())
               }
 
             val options = mutableListOf<YouTubeQualityOption>()
@@ -2034,7 +2074,7 @@ class YouTubeRepository(
               }
             }
 
-            if (!hlsUrl.isNullOrBlank()) {
+            if (hlsOk && !hlsUrl.isNullOrBlank()) {
               options.add(
                 YouTubeQualityOption(
                   label = if (isLive) "Live HLS" else "Auto (HLS)",
@@ -2115,6 +2155,7 @@ class YouTubeRepository(
             val title = obj["title"]?.jsonPrimitive?.contentOrNull ?: "YouTube Video"
             val uploader = obj["uploader"]?.jsonPrimitive?.contentOrNull ?: "YouTube"
             val duration = obj["duration"]?.jsonPrimitive?.intOrNull ?: 0
+            val isLive = obj["livestream"]?.jsonPrimitive?.booleanOrNull == true || duration <= 0
             val thumb = obj["thumbnailUrl"]?.jsonPrimitive?.contentOrNull ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
             val hls = obj["hls"]?.jsonPrimitive?.contentOrNull
             val pipedDesc = obj["description"]?.jsonPrimitive?.contentOrNull.orEmpty()
@@ -2153,8 +2194,16 @@ class YouTubeRepository(
                   ),
                 )
               }
-            if (!hls.isNullOrBlank()) {
-              options.add(YouTubeQualityOption("Auto (HLS)", 1, hls, isHls = true))
+            if (!hls.isNullOrBlank() && isHlsManifestPlayable(hls, WEB_UA, useAuthCookies = false)) {
+              options.add(
+                YouTubeQualityOption(
+                  label = if (isLive) "Live HLS" else "Auto (HLS)",
+                  height = if (isLive) 2160 else 1,
+                  videoUrl = hls,
+                  userAgent = WEB_UA,
+                  isHls = true,
+                ),
+              )
             }
             if (bestAudio != null) {
               options.add(YouTubeQualityOption("Audio Only", 0, bestAudio, mimeType = "audio/mp4", isAudioOnly = true))
@@ -2173,7 +2222,16 @@ class YouTubeRepository(
                   YouTubeCaptionTrack(languageCode = lang, label = label, url = subUrl, isAutoGenerated = isAuto)
                 }
             YouTubeStreamResult(
-              video = YouTubeVideoItem(videoId, title, uploader, durationSeconds = duration, durationText = formatDuration(duration), thumbnailUrl = thumb),
+              video =
+                YouTubeVideoItem(
+                  videoId = videoId,
+                  title = title,
+                  channelName = uploader,
+                  durationSeconds = duration,
+                  durationText = if (isLive) "LIVE" else formatDuration(duration),
+                  thumbnailUrl = thumb,
+                  isLive = isLive,
+                ),
               qualities = options.sortedByDescending { it.height },
               description = pipedDesc,
               captions = pipedCaptions,
