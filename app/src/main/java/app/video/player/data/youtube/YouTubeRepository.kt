@@ -338,27 +338,27 @@ class YouTubeRepository(
       try {
         val visitorData = fetchVisitorData(videoId)
 
-        // 1. iOS 20.10.4 + fresh visitorData (returns direct adaptive & HLS streams without bot-check)
-        val fromIos =
+        // 1. ANDROID 20.10.38 + fresh visitorData (returns muxed 360p full-length stream + adaptive metadata)
+        val fromAndroid =
           runCatching {
             fetchInnerTubePlayer(
               videoId = videoId,
-              clientName = "IOS",
-              clientVersion = "20.10.4",
-              userAgent = IOS_UA,
+              clientName = "ANDROID",
+              clientVersion = "20.10.38",
+              userAgent = ANDROID_UA,
               visitorData = visitorData,
             )
           }.getOrNull()
 
-        // 2. Fallback: ANDROID 20.10.38 + visitorData (includes explicit contentLength + muxed stream)
-        val fromAndroid =
-          if (fromIos == null || fromIos.qualities.isEmpty()) {
+        // 2. Fallback: iOS 20.10.4 + visitorData
+        val fromIos =
+          if (fromAndroid == null || fromAndroid.qualities.isEmpty()) {
             runCatching {
               fetchInnerTubePlayer(
                 videoId = videoId,
-                clientName = "ANDROID",
-                clientVersion = "20.10.38",
-                userAgent = ANDROID_UA,
+                clientName = "IOS",
+                clientVersion = "20.10.4",
+                userAgent = IOS_UA,
                 visitorData = visitorData,
               )
             }.getOrNull()
@@ -368,8 +368,8 @@ class YouTubeRepository(
 
         // 3. Fallback: ANDROID_VR + visitorData
         val fromVr =
-          if ((fromIos == null || fromIos.qualities.isEmpty()) &&
-            (fromAndroid == null || fromAndroid.qualities.isEmpty())
+          if ((fromAndroid == null || fromAndroid.qualities.isEmpty()) &&
+            (fromIos == null || fromIos.qualities.isEmpty())
           ) {
             runCatching {
               fetchInnerTubePlayer(
@@ -385,7 +385,7 @@ class YouTubeRepository(
           }
 
         val playerResult =
-          listOfNotNull(fromIos, fromAndroid, fromVr).firstOrNull { it.qualities.isNotEmpty() }
+          listOfNotNull(fromAndroid, fromIos, fromVr).firstOrNull { it.qualities.isNotEmpty() }
             ?: fetchPipedStream(videoId)
             ?: error("Could not resolve playable streams for video $videoId")
 
@@ -519,10 +519,7 @@ class YouTubeRepository(
     val bestAudioUrl = bestAudioFmt?.get("url")?.jsonPrimitive?.contentOrNull
     val bestAudioLength = bestAudioFmt?.get("contentLength")?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: -1L
 
-    val options = mutableListOf<YouTubeQualityOption>()
-    val seenHeights = mutableSetOf<Int>()
-
-    if (bestAudioUrl != null) {
+    val adaptiveVideoFormats =
       adaptive
         .filter { fmt ->
           val mime = fmt["mimeType"]?.jsonPrimitive?.contentOrNull.orEmpty()
@@ -533,31 +530,55 @@ class YouTubeRepository(
               val mime = it["mimeType"]?.jsonPrimitive?.contentOrNull.orEmpty()
               if (mime.contains("avc1") || mime.contains("mp4")) 1 else 0
             }.thenByDescending { it["bitrate"]?.jsonPrimitive?.intOrNull ?: 0 },
-        ).forEach { fmt ->
-          val h = fmt["height"]?.jsonPrimitive?.intOrNull ?: return@forEach
-          if (h < 144 || !seenHeights.add(h)) return@forEach
-          val fps = fmt["fps"]?.jsonPrimitive?.intOrNull ?: 30
-          val label = if (fps > 30) "${h}p$fps" else "${h}p"
-          val videoLen = fmt["contentLength"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: -1L
-          options.add(
-            YouTubeQualityOption(
-              label = label,
-              height = h,
-              videoUrl = fmt["url"]!!.jsonPrimitive.content,
-              audioUrl = bestAudioUrl,
-              mimeType = fmt["mimeType"]?.jsonPrimitive?.contentOrNull,
-              userAgent = userAgent,
-              videoContentLength = videoLen,
-              audioContentLength = bestAudioLength,
-            ),
-          )
-        }
-    }
+        )
 
-    muxed
-      .filter { !it["url"]?.jsonPrimitive?.contentOrNull.isNullOrBlank() }
-      .sortedByDescending { it["height"]?.jsonPrimitive?.intOrNull ?: 0 }
-      .forEach { fmt ->
+    val muxedFormats =
+      muxed
+        .filter { !it["url"]?.jsonPrimitive?.contentOrNull.isNullOrBlank() }
+        .sortedByDescending { it["height"]?.jsonPrimitive?.intOrNull ?: 0 }
+
+    // Probe tail byte ranges in parallel: YouTube PoToken-gates adaptive streams past ~10s (HTTP 403)
+    // while ANDROID progressive muxed formats (itag=18) allow full-file seeking to the last byte.
+    val (adaptiveAudioOk, adaptiveVideoOk, muxedOk) =
+      coroutineScope {
+        val topAdaptiveVideo = adaptiveVideoFormats.firstOrNull()
+        val topMuxed = muxedFormats.firstOrNull()
+        val audioCheck =
+          async {
+            if (bestAudioUrl != null) {
+              isStreamPlayableEndToEnd(bestAudioUrl, bestAudioLength, userAgent)
+            } else {
+              false
+            }
+          }
+        val videoCheck =
+          async {
+            val vUrl = topAdaptiveVideo?.get("url")?.jsonPrimitive?.contentOrNull
+            if (vUrl != null) {
+              val vLen = topAdaptiveVideo["contentLength"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: -1L
+              isStreamPlayableEndToEnd(vUrl, vLen, userAgent)
+            } else {
+              false
+            }
+          }
+        val muxCheck =
+          async {
+            val mUrl = topMuxed?.get("url")?.jsonPrimitive?.contentOrNull
+            if (mUrl != null) {
+              val mLen = topMuxed["contentLength"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: -1L
+              isStreamPlayableEndToEnd(mUrl, mLen, userAgent)
+            } else {
+              false
+            }
+          }
+        Triple(audioCheck.await(), videoCheck.await(), muxCheck.await())
+      }
+
+    val options = mutableListOf<YouTubeQualityOption>()
+    val seenHeights = mutableSetOf<Int>()
+
+    if (muxedOk) {
+      muxedFormats.forEach { fmt ->
         val h = fmt["height"]?.jsonPrimitive?.intOrNull ?: 360
         if (seenHeights.add(h)) {
           val videoLen = fmt["contentLength"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: -1L
@@ -574,6 +595,29 @@ class YouTubeRepository(
           )
         }
       }
+    }
+
+    if (adaptiveAudioOk && adaptiveVideoOk && bestAudioUrl != null) {
+      adaptiveVideoFormats.forEach { fmt ->
+        val h = fmt["height"]?.jsonPrimitive?.intOrNull ?: return@forEach
+        if (h < 144 || !seenHeights.add(h)) return@forEach
+        val fps = fmt["fps"]?.jsonPrimitive?.intOrNull ?: 30
+        val label = if (fps > 30) "${h}p$fps" else "${h}p"
+        val videoLen = fmt["contentLength"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: -1L
+        options.add(
+          YouTubeQualityOption(
+            label = label,
+            height = h,
+            videoUrl = fmt["url"]!!.jsonPrimitive.content,
+            audioUrl = bestAudioUrl,
+            mimeType = fmt["mimeType"]?.jsonPrimitive?.contentOrNull,
+            userAgent = userAgent,
+            videoContentLength = videoLen,
+            audioContentLength = bestAudioLength,
+          ),
+        )
+      }
+    }
 
     if (!hlsUrl.isNullOrBlank()) {
       options.add(
@@ -588,7 +632,8 @@ class YouTubeRepository(
       )
     }
 
-    if (bestAudioUrl != null) {
+    val fallbackMuxedForAudio = if (!adaptiveAudioOk && muxedOk) muxedFormats.firstOrNull() else null
+    if (adaptiveAudioOk && bestAudioUrl != null) {
       options.add(
         YouTubeQualityOption(
           label = "Audio Only",
@@ -601,6 +646,23 @@ class YouTubeRepository(
           videoContentLength = bestAudioLength,
         ),
       )
+    } else if (fallbackMuxedForAudio != null) {
+      val mUrl = fallbackMuxedForAudio["url"]?.jsonPrimitive?.contentOrNull
+      val mLen = fallbackMuxedForAudio["contentLength"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: -1L
+      if (!mUrl.isNullOrBlank()) {
+        options.add(
+          YouTubeQualityOption(
+            label = "Audio Only",
+            height = 0,
+            videoUrl = mUrl,
+            audioUrl = null,
+            mimeType = "audio/mp4",
+            userAgent = userAgent,
+            isAudioOnly = true,
+            videoContentLength = mLen,
+          ),
+        )
+      }
     }
 
     if (options.isEmpty()) return null
@@ -619,6 +681,63 @@ class YouTubeRepository(
         ),
       qualities = options.sortedByDescending { it.height },
     )
+  }
+
+  private suspend fun isStreamPlayableEndToEnd(
+    url: String,
+    knownLength: Long,
+    userAgent: String,
+  ): Boolean {
+    return try {
+      var totalLen = knownLength
+      if (totalLen <= 0L) {
+        val probeReq =
+          Request
+            .Builder()
+            .url(url)
+            .header("User-Agent", userAgent)
+            .header("Range", "bytes=0-65535")
+            .get()
+            .build()
+        totalLen =
+          client.newCall(probeReq).awaitResponse().use { resp ->
+            if (!resp.isSuccessful) return@use -1L
+            val cr = resp.header("Content-Range")
+            val fromCr =
+              cr
+                ?.substringAfterLast('/', missingDelimiterValue = "")
+                ?.trim()
+                ?.toLongOrNull()
+                ?: -1L
+            if (fromCr > 0L) {
+              fromCr
+            } else if (resp.code == 200) {
+              resp.header("Content-Length")?.toLongOrNull() ?: -1L
+            } else {
+              -1L
+            }
+          }
+      }
+      if (totalLen <= 0L) return false
+
+      val tailStart = (totalLen - 2048L).coerceAtLeast(0L)
+      val tailReq =
+        Request
+          .Builder()
+          .url(url)
+          .header("User-Agent", userAgent)
+          .header("Range", "bytes=$tailStart-${totalLen - 1L}")
+          .get()
+          .build()
+      client.newCall(tailReq).awaitResponse().use { resp ->
+        resp.isSuccessful
+      }
+    } catch (cancel: CancellationException) {
+      throw cancel
+    } catch (e: Exception) {
+      Log.w(TAG, "Tail probe failed: ${e.message}")
+      false
+    }
   }
 
   private suspend fun postInnerTube(

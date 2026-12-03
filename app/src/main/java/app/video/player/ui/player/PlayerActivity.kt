@@ -5099,7 +5099,8 @@ class PlayerActivity :
 
     val adaptiveAudioUrl = loadedPlaybackItem.externalAudioUrl
     if (!adaptiveAudioUrl.isNullOrBlank()) {
-      lifecycleScope.launch(Dispatchers.Main) {
+      // MPVLib.command("audio-add", ...) blocks until the external stream opens; keep off Main to avoid ANR.
+      lifecycleScope.launch(Dispatchers.IO) {
         if (PlaybackSession.isCurrentGeneration(loadGeneration)) {
           PlaybackSession.commandForGeneration(
             loadGeneration,
