@@ -156,11 +156,25 @@ fun YouTubeTabScreen(
     }
   }
 
-  BackHandler(enabled = isSearching) {
-    isSearching = false
-    viewModel.updateSearchQuery("")
-    if (uiState.activeSearchLabel.isNotBlank()) {
-      viewModel.selectCategory(YouTubeFeedCategory.SUBSCRIPTIONS)
+  val handleYouTubeBack =
+    isSearching ||
+      uiState.activeSearchLabel.isNotBlank() ||
+      uiState.selectedSubscriptionChannelId != null ||
+      uiState.selectedCategory != YouTubeFeedCategory.SUBSCRIPTIONS
+
+  BackHandler(enabled = handleYouTubeBack) {
+    when {
+      isSearching || uiState.activeSearchLabel.isNotBlank() -> {
+        isSearching = false
+        viewModel.updateSearchQuery("")
+        viewModel.selectCategory(YouTubeFeedCategory.SUBSCRIPTIONS)
+      }
+      uiState.selectedSubscriptionChannelId != null -> {
+        viewModel.selectSubscriptionChannelFilter(null)
+      }
+      uiState.selectedCategory != YouTubeFeedCategory.SUBSCRIPTIONS -> {
+        viewModel.selectCategory(YouTubeFeedCategory.SUBSCRIPTIONS)
+      }
     }
   }
 
