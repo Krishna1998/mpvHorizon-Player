@@ -1,0 +1,1160 @@
+/*
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published
+ * by the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ */
+
+package app.video.player.ui.browser.youtube
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.video.player.R
+import app.video.player.data.youtube.SponsorBlockSegmentDto
+import app.video.player.data.youtube.YouTubeChannelSubscription
+import app.video.player.data.youtube.YouTubeFeedCategory
+import app.video.player.data.youtube.YouTubeQualityOption
+import app.video.player.data.youtube.YouTubeStreamResult
+import app.video.player.data.youtube.YouTubeTabConfig
+import app.video.player.data.youtube.YouTubeVideoItem
+import app.video.player.data.youtube.YouTubeViewMode
+import app.video.player.presentation.components.RemoteImage
+import app.video.player.ui.icons.AppIcon
+import app.video.player.ui.icons.Icon
+import app.video.player.ui.icons.Icons
+import app.video.player.ui.liquidglass.playerGlassSurface
+import com.kyant.backdrop.Backdrop
+import com.kyant.shapes.Capsule
+import kotlin.math.absoluteValue
+
+private val YouTubeCrimson = Color(0xFFFF2D2D)
+private val SponsorGreen = Color(0xFF00E676)
+
+private val AvatarGradients =
+  listOf(
+    listOf(Color(0xFFFF4B4B), Color(0xFFB71C1C)),
+    listOf(Color(0xFF3F8CFF), Color(0xFF1A46A0)),
+    listOf(Color(0xFF9C42F4), Color(0xFF512DA8)),
+    listOf(Color(0xFF00BFA5), Color(0xFF00695C)),
+    listOf(Color(0xFFFF8F00), Color(0xFFE65100)),
+    listOf(Color(0xFFE91E63), Color(0xFF880E4F)),
+  )
+
+@Composable
+internal fun MeeTubeFloatingHeader(
+  isSearching: Boolean,
+  searchQuery: String,
+  searchFocusRequester: FocusRequester,
+  selectedCategory: YouTubeFeedCategory,
+  activeSearchLabel: String,
+  subscriptionCount: Int,
+  viewMode: YouTubeViewMode,
+  backdrop: Backdrop?,
+  onQueryChange: (String) -> Unit,
+  onSearchSubmit: (String) -> Unit,
+  onEnterSearch: () -> Unit,
+  onExitSearch: () -> Unit,
+  onSelectCategory: (YouTubeFeedCategory) -> Unit,
+  onCycleViewMode: () -> Unit,
+  onRefresh: () -> Unit,
+  onOpenSettings: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val isDark = isSystemInDarkTheme()
+  val glassBaseColor = MaterialTheme.colorScheme.surfaceContainerHigh
+  val viewModeIcon =
+    when (viewMode) {
+      YouTubeViewMode.CARD -> Icons.RoundedFilled.ViewAgenda
+      YouTubeViewMode.GRID -> Icons.RoundedFilled.ViewModule
+      YouTubeViewMode.LIST -> Icons.RoundedFilled.ViewList
+    }
+
+  Column(
+    modifier =
+      modifier
+        .fillMaxWidth()
+        .statusBarsPadding()
+        .padding(top = 8.dp, bottom = 4.dp),
+    verticalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    if (isSearching) {
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        MeeTubeGlassCircleButton(
+          icon = Icons.RoundedFilled.ArrowBack,
+          contentDescription = stringResource(R.string.generic_cancel),
+          backdrop = backdrop,
+          containerColor = glassBaseColor,
+          onClick = onExitSearch,
+        )
+
+        val capsuleShape = Capsule()
+        Row(
+          modifier =
+            Modifier
+              .weight(1f)
+              .height(44.dp)
+              .clip(capsuleShape)
+              .playerGlassSurface(
+                backdrop = backdrop,
+                shape = capsuleShape,
+                containerColor = glassBaseColor,
+                enabled = true,
+              ).padding(horizontal = 14.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Icon(
+            imageVector = Icons.RoundedFilled.Search,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp),
+          )
+          Box(
+            modifier = Modifier.weight(1f),
+            contentAlignment = Alignment.CenterStart,
+          ) {
+            if (searchQuery.isEmpty()) {
+              Text(
+                text = stringResource(R.string.youtube_search_hint),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+            BasicTextField(
+              value = searchQuery,
+              onValueChange = onQueryChange,
+              singleLine = true,
+              textStyle =
+                MaterialTheme.typography.bodyMedium.copy(
+                  color = MaterialTheme.colorScheme.onSurface,
+                ),
+              cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+              keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+              keyboardActions = KeyboardActions(onSearch = { onSearchSubmit(searchQuery) }),
+              modifier = Modifier.fillMaxWidth().focusRequester(searchFocusRequester),
+            )
+          }
+          if (searchQuery.isNotEmpty()) {
+            Icon(
+              imageVector = Icons.RoundedFilled.Close,
+              contentDescription = "Clear",
+              tint = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.size(18.dp).clickable { onQueryChange("") },
+            )
+          }
+        }
+
+        MeeTubeGlassCircleButton(
+          icon = viewModeIcon,
+          contentDescription = "Layout: ${viewMode.title}",
+          backdrop = backdrop,
+          containerColor = glassBaseColor,
+          onClick = onCycleViewMode,
+        )
+      }
+    } else {
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        val brandCapsule = Capsule()
+        Row(
+          modifier =
+            Modifier
+              .height(44.dp)
+              .clip(brandCapsule)
+              .playerGlassSurface(
+                backdrop = backdrop,
+                shape = brandCapsule,
+                containerColor = glassBaseColor,
+                enabled = true,
+              ).padding(start = 6.dp, end = 14.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Box(
+            modifier =
+              Modifier
+                .size(32.dp)
+                .clip(CircleShape)
+                .background(YouTubeCrimson),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              imageVector = Icons.RoundedFilled.PlayArrow,
+              contentDescription = null,
+              tint = Color.White,
+              modifier = Modifier.size(20.dp),
+            )
+          }
+          Text(
+            text = stringResource(R.string.ui_youtube),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          MeeTubeGlassCircleButton(
+            icon = Icons.RoundedFilled.Search,
+            contentDescription = stringResource(R.string.youtube_search_hint),
+            backdrop = backdrop,
+            containerColor = glassBaseColor,
+            onClick = onEnterSearch,
+          )
+          MeeTubeGlassCircleButton(
+            icon = viewModeIcon,
+            contentDescription = "Layout: ${viewMode.title}",
+            backdrop = backdrop,
+            containerColor = glassBaseColor,
+            onClick = onCycleViewMode,
+          )
+          MeeTubeGlassCircleButton(
+            icon = Icons.RoundedFilled.Refresh,
+            contentDescription = stringResource(R.string.youtube_refresh),
+            backdrop = backdrop,
+            containerColor = glassBaseColor,
+            onClick = onRefresh,
+          )
+          MeeTubeGlassCircleButton(
+            icon = Icons.RoundedFilled.Tune,
+            contentDescription = stringResource(R.string.youtube_options_title),
+            backdrop = backdrop,
+            containerColor = glassBaseColor,
+            onClick = onOpenSettings,
+          )
+        }
+      }
+    }
+
+    // Floating Liquid Glass Category Strip (MeeTube pill style)
+    val categoryCapsule = Capsule()
+    Box(
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 14.dp)
+          .clip(categoryCapsule)
+          .playerGlassSurface(
+            backdrop = backdrop,
+            shape = categoryCapsule,
+            containerColor = glassBaseColor,
+            enabled = true,
+          ),
+    ) {
+      LazyRow(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 5.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        items(YouTubeFeedCategory.entries) { category ->
+          val selected = activeSearchLabel.isBlank() && selectedCategory == category
+          val label =
+            if (category == YouTubeFeedCategory.SUBSCRIPTIONS && subscriptionCount > 0) {
+              "${category.title} ($subscriptionCount)"
+            } else {
+              category.title
+            }
+          val pillBg by animateColorAsState(
+            targetValue =
+              when {
+                selected && isDark -> Color.White
+                selected -> MaterialTheme.colorScheme.primary
+                else -> Color.Transparent
+              },
+            label = "categoryPillBg",
+          )
+          val pillFg by animateColorAsState(
+            targetValue =
+              when {
+                selected && isDark -> Color(0xFF0F0F12)
+                selected -> MaterialTheme.colorScheme.onPrimary
+                else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.86f)
+              },
+            label = "categoryPillFg",
+          )
+          Box(
+            modifier =
+              Modifier
+                .clip(Capsule())
+                .background(pillBg)
+                .clickable { onSelectCategory(category) }
+                .padding(horizontal = 14.dp, vertical = 7.dp),
+            contentAlignment = Alignment.Center,
+          ) {
+            Text(
+              text = label,
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+              color = pillFg,
+              maxLines = 1,
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+internal fun MeeTubeGlassCircleButton(
+  icon: AppIcon,
+  contentDescription: String?,
+  backdrop: Backdrop?,
+  containerColor: Color,
+  onClick: () -> Unit,
+  size: Dp = 42.dp,
+  tint: Color = MaterialTheme.colorScheme.onSurface,
+) {
+  Box(
+    modifier =
+      Modifier
+        .size(size)
+        .clip(CircleShape)
+        .playerGlassSurface(
+          backdrop = backdrop,
+          shape = CircleShape,
+          containerColor = containerColor,
+          enabled = true,
+        ).clickable(onClick = onClick),
+    contentAlignment = Alignment.Center,
+  ) {
+    Icon(
+      imageVector = icon,
+      contentDescription = contentDescription,
+      tint = tint,
+      modifier = Modifier.size(20.dp),
+    )
+  }
+}
+
+@Composable
+internal fun MeeTubeSubscriptionsStrip(
+  subscriptions: List<YouTubeChannelSubscription>,
+  selectedChannelId: String?,
+  onSelectChannel: (String?) -> Unit,
+  onRemoveChannel: (String) -> Unit,
+  onImportClick: () -> Unit,
+  onExportClick: () -> Unit,
+) {
+  Column(
+    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      MeeTubeGlassPillButton(
+        text = stringResource(R.string.youtube_import_subs),
+        icon = Icons.RoundedFilled.FileUpload,
+        onClick = onImportClick,
+        modifier = Modifier.weight(1f),
+      )
+      MeeTubeGlassPillButton(
+        text = stringResource(R.string.youtube_export_subs),
+        icon = Icons.RoundedFilled.FileDownload,
+        enabled = subscriptions.isNotEmpty(),
+        onClick = onExportClick,
+        modifier = Modifier.weight(1f),
+      )
+    }
+
+    if (subscriptions.isNotEmpty()) {
+      LazyRow(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+      ) {
+        item(key = "all_subs") {
+          val selected = selectedChannelId == null
+          Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier =
+              Modifier
+                .width(60.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable { onSelectChannel(null) }
+                .padding(vertical = 2.dp),
+          ) {
+            Box(
+              modifier =
+                Modifier
+                  .size(48.dp)
+                  .clip(CircleShape)
+                  .background(
+                    if (selected) {
+                      YouTubeCrimson.copy(alpha = 0.22f)
+                    } else {
+                      MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                  ).border(
+                    width = if (selected) 2.dp else 1.dp,
+                    color =
+                      if (selected) {
+                        YouTubeCrimson
+                      } else {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f)
+                      },
+                    shape = CircleShape,
+                  ),
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(
+                imageVector = Icons.RoundedFilled.Subscriptions,
+                contentDescription = "All",
+                tint = if (selected) YouTubeCrimson else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(22.dp),
+              )
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+              text = "All (${subscriptions.size})",
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+
+        items(subscriptions, key = { it.channelId }) { sub ->
+          val selected = selectedChannelId == sub.channelId
+          Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier =
+              Modifier
+                .width(64.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable { onSelectChannel(sub.channelId) }
+                .padding(vertical = 2.dp),
+          ) {
+            Box {
+              MeeTubeChannelAvatar(
+                name = sub.name,
+                channelId = sub.channelId,
+                size = 48.dp,
+                highlighted = selected,
+              )
+              if (selected) {
+                Box(
+                  modifier =
+                    Modifier
+                      .align(Alignment.TopEnd)
+                      .size(18.dp)
+                      .clip(CircleShape)
+                      .background(MaterialTheme.colorScheme.surface)
+                      .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.24f), CircleShape)
+                      .clickable { onRemoveChannel(sub.channelId) },
+                  contentAlignment = Alignment.Center,
+                ) {
+                  Icon(
+                    imageVector = Icons.RoundedFilled.Close,
+                    contentDescription = "Unsubscribe",
+                    modifier = Modifier.size(11.dp),
+                  )
+                }
+              }
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+              text = sub.name,
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+              color =
+                if (selected) {
+                  MaterialTheme.colorScheme.onSurface
+                } else {
+                  MaterialTheme.colorScheme.onSurfaceVariant
+                },
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+internal fun MeeTubeChannelAvatar(
+  name: String,
+  channelId: String,
+  size: Dp = 38.dp,
+  highlighted: Boolean = false,
+) {
+  val palette =
+    remember(channelId, name) {
+      val seed = (channelId.ifBlank { name }).hashCode().absoluteValue
+      AvatarGradients[seed % AvatarGradients.size]
+    }
+  val initial = name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "Y"
+  Box(
+    modifier =
+      Modifier
+        .size(size)
+        .clip(CircleShape)
+        .background(Brush.linearGradient(palette))
+        .then(
+          if (highlighted) {
+            Modifier.border(2.dp, Color.White, CircleShape)
+          } else {
+            Modifier.border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+          },
+        ),
+    contentAlignment = Alignment.Center,
+  ) {
+    Text(
+      text = initial,
+      color = Color.White,
+      fontWeight = FontWeight.Bold,
+      fontSize = (size.value * 0.42f).sp,
+    )
+  }
+}
+
+@Composable
+internal fun MeeTubeVideoCard(
+  video: YouTubeVideoItem,
+  isSaved: Boolean,
+  compact: Boolean,
+  onClick: () -> Unit,
+  onMoreClick: () -> Unit,
+  onToggleSave: () -> Unit,
+) {
+  val cardShape = RoundedCornerShape(if (compact) 16.dp else 18.dp)
+  Column(
+    modifier =
+      Modifier
+        .fillMaxWidth()
+        .clip(cardShape)
+        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.52f))
+        .border(
+          width = 0.75.dp,
+          color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
+          shape = cardShape,
+        ).clickable(onClick = onClick),
+  ) {
+    Box(
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .aspectRatio(16f / 9f)
+          .clip(RoundedCornerShape(topStart = if (compact) 16.dp else 18.dp, topEnd = if (compact) 16.dp else 18.dp)),
+    ) {
+      RemoteImage(
+        url = video.thumbnailUrl,
+        contentDescription = video.title,
+        contentScale = ContentScale.Crop,
+        modifier = Modifier.fillMaxSize(),
+      )
+
+      // Top-right frosted quick-save icon (MeeTube card style)
+      Box(
+        modifier =
+          Modifier
+            .align(Alignment.TopEnd)
+            .padding(8.dp)
+            .size(32.dp)
+            .clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.56f))
+            .border(0.75.dp, Color.White.copy(alpha = 0.2f), CircleShape)
+            .clickable(onClick = onToggleSave),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(
+          imageVector = Icons.RoundedFilled.Bookmark,
+          contentDescription = "Save",
+          tint = if (isSaved) YouTubeCrimson else Color.White.copy(alpha = 0.9f),
+          modifier = Modifier.size(16.dp),
+        )
+      }
+
+      if (video.durationText.isNotBlank() || video.isLive) {
+        MeeTubeDurationBadge(
+          durationText = if (video.isLive) "LIVE" else video.durationText,
+          isLive = video.isLive,
+          modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp),
+        )
+      }
+    }
+
+    Row(
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .padding(start = if (compact) 10.dp else 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+      verticalAlignment = Alignment.Top,
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      if (!compact) {
+        MeeTubeChannelAvatar(
+          name = video.channelName,
+          channelId = video.channelId,
+          size = 38.dp,
+        )
+      }
+      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(
+          text = video.title,
+          style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.SemiBold,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
+        val meta =
+          listOf(video.channelName, video.viewCountText, video.uploadedText)
+            .filter { it.isNotBlank() }
+            .joinToString(" • ")
+        Text(
+          text = meta,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+      IconButton(
+        onClick = onMoreClick,
+        modifier = Modifier.size(34.dp),
+      ) {
+        Icon(
+          imageVector = Icons.RoundedFilled.MoreVert,
+          contentDescription = "Watch details & quality",
+          tint = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.size(20.dp),
+        )
+      }
+    }
+  }
+}
+
+@Composable
+internal fun MeeTubeVideoListRow(
+  video: YouTubeVideoItem,
+  isSaved: Boolean,
+  onClick: () -> Unit,
+  onMoreClick: () -> Unit,
+  onToggleSave: () -> Unit,
+) {
+  val shape = RoundedCornerShape(16.dp)
+  Row(
+    modifier =
+      Modifier
+        .fillMaxWidth()
+        .clip(shape)
+        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.52f))
+        .border(0.75.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f), shape)
+        .clickable(onClick = onClick)
+        .padding(8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    Box(
+      modifier = Modifier.width(146.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)),
+    ) {
+      RemoteImage(
+        url = video.thumbnailUrl,
+        contentDescription = video.title,
+        contentScale = ContentScale.Crop,
+        modifier = Modifier.fillMaxSize(),
+      )
+      if (video.durationText.isNotBlank() || video.isLive) {
+        MeeTubeDurationBadge(
+          durationText = if (video.isLive) "LIVE" else video.durationText,
+          isLive = video.isLive,
+          modifier = Modifier.align(Alignment.BottomEnd).padding(5.dp),
+        )
+      }
+    }
+
+    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+      Text(
+        text = video.title,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+      )
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        MeeTubeChannelAvatar(name = video.channelName, channelId = video.channelId, size = 20.dp)
+        Text(
+          text = video.channelName,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+      val meta = listOf(video.viewCountText, video.uploadedText).filter { it.isNotBlank() }.joinToString(" • ")
+      if (meta.isNotBlank()) {
+        Text(
+          text = meta,
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+    }
+
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+      IconButton(onClick = onToggleSave, modifier = Modifier.size(34.dp)) {
+        Icon(
+          imageVector = Icons.RoundedFilled.Bookmark,
+          contentDescription = "Save",
+          tint = if (isSaved) YouTubeCrimson else MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.size(18.dp),
+        )
+      }
+      IconButton(onClick = onMoreClick, modifier = Modifier.size(34.dp)) {
+        Icon(
+          imageVector = Icons.RoundedFilled.MoreVert,
+          contentDescription = "Watch details & quality",
+          tint = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.size(18.dp),
+        )
+      }
+    }
+  }
+}
+
+@Composable
+internal fun MeeTubeDurationBadge(
+  durationText: String,
+  isLive: Boolean,
+  modifier: Modifier = Modifier,
+) {
+  Row(
+    modifier =
+      modifier
+        .clip(RoundedCornerShape(8.dp))
+        .background(if (isLive) YouTubeCrimson else Color.Black.copy(alpha = 0.72f))
+        .border(0.5.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(8.dp))
+        .padding(horizontal = 7.dp, vertical = 3.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(4.dp),
+  ) {
+    if (isLive) {
+      Box(
+        modifier = Modifier.size(6.dp).clip(CircleShape).background(Color.White),
+      )
+    }
+    Text(
+      text = durationText,
+      color = Color.White,
+      style = MaterialTheme.typography.labelSmall,
+      fontWeight = FontWeight.SemiBold,
+    )
+  }
+}
+
+@Composable
+internal fun MeeTubeGlassPillButton(
+  text: String,
+  icon: AppIcon? = null,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+  enabled: Boolean = true,
+  highlighted: Boolean = false,
+  accentColor: Color = Color.White,
+) {
+  val bg =
+    when {
+      highlighted -> accentColor.copy(alpha = 0.92f)
+      else -> MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f)
+    }
+  val fg =
+    when {
+      highlighted && accentColor == Color.White -> Color(0xFF0F0F12)
+      highlighted -> Color.White
+      !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+      else -> MaterialTheme.colorScheme.onSurface
+    }
+  Row(
+    modifier =
+      modifier
+        .height(38.dp)
+        .clip(Capsule())
+        .background(bg)
+        .border(0.75.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f), Capsule())
+        .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier)
+        .padding(horizontal = 14.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.Center,
+  ) {
+    if (icon != null) {
+      Icon(
+        imageVector = icon,
+        contentDescription = null,
+        tint = fg,
+        modifier = Modifier.size(16.dp),
+      )
+      Spacer(Modifier.width(6.dp))
+    }
+    Text(
+      text = text,
+      style = MaterialTheme.typography.labelLarge,
+      fontWeight = FontWeight.SemiBold,
+      color = fg,
+      maxLines = 1,
+    )
+  }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+internal fun MeeTubeWatchSheet(
+  selected: YouTubeVideoItem,
+  isSaved: Boolean,
+  isSubscribed: Boolean,
+  isResolvingStream: Boolean,
+  resolveError: String?,
+  resolvedStream: YouTubeStreamResult?,
+  sponsorSegments: List<SponsorBlockSegmentDto>,
+  config: YouTubeTabConfig,
+  resolveAutoQualityOption: (List<YouTubeQualityOption>) -> YouTubeQualityOption?,
+  onDismiss: () -> Unit,
+  onRetry: () -> Unit,
+  onPlayQuality: (YouTubeVideoItem, YouTubeQualityOption) -> Unit,
+  onToggleSave: () -> Unit,
+  onToggleSubscribe: () -> Unit,
+  onOpenRelated: (YouTubeVideoItem) -> Unit,
+) {
+  ModalBottomSheet(
+    onDismissRequest = onDismiss,
+    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+  ) {
+    Column(
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .verticalScroll(rememberScrollState())
+          .padding(horizontal = 18.dp, vertical = 6.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      // Video Header Preview (MeeTube watch card look)
+      Box(
+        modifier =
+          Modifier
+            .fillMaxWidth()
+            .aspectRatio(16f / 9f)
+            .clip(RoundedCornerShape(16.dp))
+            .border(0.75.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f), RoundedCornerShape(16.dp)),
+      ) {
+        RemoteImage(
+          url = selected.thumbnailUrl,
+          contentDescription = selected.title,
+          contentScale = ContentScale.Crop,
+          modifier = Modifier.fillMaxSize(),
+        )
+        if (selected.durationText.isNotBlank() || selected.isLive) {
+          MeeTubeDurationBadge(
+            durationText = if (selected.isLive) "LIVE" else selected.durationText,
+            isLive = selected.isLive,
+            modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp),
+          )
+        }
+      }
+
+      Text(
+        text = selected.title,
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.Bold,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+      )
+
+      val statsText = listOf(selected.viewCountText, selected.uploadedText).filter { it.isNotBlank() }.joinToString(" • ")
+      if (statsText.isNotBlank()) {
+        Text(
+          text = statsText,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+
+      // Channel & High-Contrast Subscribe Pill Row (MeeTube watch.jpg)
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        MeeTubeChannelAvatar(name = selected.channelName, channelId = selected.channelId, size = 38.dp)
+        Text(
+          text = selected.channelName,
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.SemiBold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f),
+        )
+        if (selected.channelId.isNotBlank()) {
+          MeeTubeGlassPillButton(
+            text = if (isSubscribed) "Subscribed" else "Subscribe",
+            icon = if (isSubscribed) Icons.RoundedFilled.Check else null,
+            highlighted = !isSubscribed,
+            onClick = onToggleSubscribe,
+          )
+        }
+      }
+
+      // Liquid Glass Action Pills Row
+      Row(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        MeeTubeGlassPillButton(
+          text = if (isSaved) "Saved" else "Save",
+          icon = Icons.RoundedFilled.Bookmark,
+          highlighted = isSaved,
+          accentColor = YouTubeCrimson,
+          onClick = onToggleSave,
+        )
+        Surface(
+          shape = Capsule(),
+          color =
+            if (sponsorSegments.isNotEmpty()) {
+              SponsorGreen.copy(alpha = 0.16f)
+            } else {
+              MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f)
+            },
+          modifier =
+            Modifier
+              .height(38.dp)
+              .border(
+                0.75.dp,
+                if (sponsorSegments.isNotEmpty()) SponsorGreen.copy(alpha = 0.45f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f),
+                Capsule(),
+              ),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Icon(
+              imageVector = Icons.RoundedFilled.Bolt,
+              contentDescription = null,
+              tint = if (sponsorSegments.isNotEmpty()) SponsorGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.size(16.dp),
+            )
+            Text(
+              text =
+                when {
+                  !config.sponsorBlockEnabled -> "SponsorBlock OFF"
+                  sponsorSegments.isNotEmpty() -> "SponsorBlock: ${sponsorSegments.size} skipped"
+                  else -> "Ad-Free Stream"
+                },
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.SemiBold,
+              color = if (sponsorSegments.isNotEmpty()) SponsorGreen else MaterialTheme.colorScheme.onSurface,
+            )
+          }
+        }
+      }
+
+      when {
+        isResolvingStream -> {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
+            Text(stringResource(R.string.youtube_resolving_stream))
+          }
+        }
+        resolveError != null -> {
+          Text(
+            text = resolveError,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.error,
+          )
+          Button(
+            onClick = onRetry,
+            shape = Capsule(),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text(stringResource(R.string.youtube_retry))
+          }
+        }
+        resolvedStream != null -> {
+          val autoOption = remember(resolvedStream) { resolveAutoQualityOption(resolvedStream.qualities) }
+          if (autoOption != null) {
+            Button(
+              onClick = { onPlayQuality(resolvedStream.video, autoOption) },
+              shape = Capsule(),
+              colors =
+                ButtonDefaults.buttonColors(
+                  containerColor = YouTubeCrimson,
+                  contentColor = Color.White,
+                ),
+              modifier = Modifier.fillMaxWidth().height(46.dp),
+            ) {
+              Icon(imageVector = Icons.RoundedFilled.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
+              Spacer(Modifier.width(6.dp))
+              Text(
+                text = "Play Auto (${autoOption.label})",
+                fontWeight = FontWeight.Bold,
+              )
+            }
+          }
+
+          Text(
+            text = stringResource(R.string.youtube_choose_quality),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            resolvedStream.qualities.forEach { option ->
+              MeeTubeGlassPillButton(
+                text = option.label,
+                highlighted = option == autoOption,
+                accentColor = MaterialTheme.colorScheme.primary,
+                onClick = { onPlayQuality(resolvedStream.video, option) },
+              )
+            }
+          }
+
+          if (resolvedStream.relatedVideos.isNotEmpty()) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+              text = "Up next",
+              style = MaterialTheme.typography.titleMedium,
+              fontWeight = FontWeight.Bold,
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+              resolvedStream.relatedVideos.take(10).forEach { nextVideo ->
+                Row(
+                  modifier =
+                    Modifier
+                      .fillMaxWidth()
+                      .clip(RoundedCornerShape(12.dp))
+                      .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f))
+                      .border(0.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f), RoundedCornerShape(12.dp))
+                      .clickable { onOpenRelated(nextVideo) }
+                      .padding(6.dp),
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Box(
+                    modifier = Modifier.width(124.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)),
+                  ) {
+                    RemoteImage(
+                      url = nextVideo.thumbnailUrl,
+                      contentDescription = nextVideo.title,
+                      contentScale = ContentScale.Crop,
+                      modifier = Modifier.fillMaxSize(),
+                    )
+                    if (nextVideo.durationText.isNotBlank() || nextVideo.isLive) {
+                      MeeTubeDurationBadge(
+                        durationText = if (nextVideo.isLive) "LIVE" else nextVideo.durationText,
+                        isLive = nextVideo.isLive,
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp),
+                      )
+                    }
+                  }
+                  Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                      text = nextVideo.title,
+                      style = MaterialTheme.typography.bodyMedium,
+                      fontWeight = FontWeight.SemiBold,
+                      maxLines = 2,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                      text = listOf(nextVideo.channelName, nextVideo.viewCountText).filter { it.isNotBlank() }.joinToString(" • "),
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      Spacer(Modifier.height(16.dp))
+    }
+  }
+}

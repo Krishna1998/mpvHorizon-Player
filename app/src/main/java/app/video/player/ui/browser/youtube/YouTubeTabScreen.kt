@@ -11,7 +11,6 @@ package app.video.player.ui.browser.youtube
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,7 +19,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,27 +26,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -56,6 +48,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -64,9 +57,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -77,20 +69,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.video.player.R
 import app.video.player.data.youtube.YouTubeFeedCategory
-import app.video.player.data.youtube.YouTubeVideoItem
 import app.video.player.data.youtube.YouTubeViewMode
-import app.video.player.presentation.components.RemoteImage
-import app.video.player.ui.browser.LocalIsMainTabPage
+import app.video.player.presentation.components.captureLiquidGlassBackdrop
+import app.video.player.presentation.components.rememberLiquidGlassBackdrop
+import app.video.player.presentation.components.rememberSceneGlassBackdrop
 import app.video.player.ui.browser.LocalNavigationBarHeight
 import app.video.player.ui.browser.NavigationBarState
-import app.video.player.ui.browser.components.BrowserTopBar
-import app.video.player.ui.browser.components.LocalBrowserTopBarContentPadding
-import app.video.player.ui.browser.components.ProvideBrowserTopBarBackdrop
-import app.video.player.ui.browser.components.withoutTop
 import app.video.player.ui.components.IconSwitch
-import app.video.player.ui.components.InlineSearchBar
 import app.video.player.ui.icons.Icon
 import app.video.player.ui.icons.Icons
+import app.video.player.ui.liquidglass.liquidGlassActive
 import app.video.player.ui.theme.wallpaperAwareBackgroundColor
 import app.video.player.ui.utils.NavigationBackHandler as BackHandler
 
@@ -106,8 +94,14 @@ fun YouTubeTabScreen(
   val subscriptions by viewModel.subscriptions.collectAsStateWithLifecycle()
 
   var isSearching by rememberSaveable { mutableStateOf(false) }
+  var headerHeightPx by remember { mutableIntStateOf(0) }
   val searchFocusRequester = remember { FocusRequester() }
   val keyboardController = LocalSoftwareKeyboardController.current
+  val density = LocalDensity.current
+
+  val glassActive = liquidGlassActive()
+  val feedBackdrop = rememberLiquidGlassBackdrop().takeIf { glassActive }
+  val headerBackdrop = rememberSceneGlassBackdrop(feedBackdrop)
 
   val importLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -133,268 +127,41 @@ fun YouTubeTabScreen(
     }
   }
 
-  ProvideBrowserTopBarBackdrop { topBarSourceModifier ->
-    Scaffold(
-      containerColor = wallpaperAwareBackgroundColor(),
-      modifier = modifier.fillMaxSize(),
-      topBar = {
-        Column(modifier = Modifier.fillMaxWidth()) {
-          if (isSearching) {
-            InlineSearchBar(
-              query = uiState.searchQuery,
-              onQueryChange = viewModel::updateSearchQuery,
-              onSearch = { submitted ->
-                keyboardController?.hide()
-                viewModel.search(submitted)
-              },
-              modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-              inputFieldModifier = Modifier.focusRequester(searchFocusRequester),
-              placeholder = { Text(stringResource(R.string.youtube_search_hint)) },
-              leadingIcon = {
-                Icon(
-                  imageVector = Icons.RoundedFilled.Search,
-                  contentDescription = stringResource(R.string.youtube_search_hint),
-                )
-              },
-              trailingIcon = {
-                IconButton(
-                  onClick = {
-                    if (uiState.searchQuery.isNotBlank()) {
-                      viewModel.updateSearchQuery("")
-                    } else {
-                      isSearching = false
-                      viewModel.selectCategory(YouTubeFeedCategory.TRENDING)
-                    }
-                  },
-                ) {
-                  Icon(
-                    imageVector = Icons.RoundedFilled.Close,
-                    contentDescription = stringResource(R.string.generic_cancel),
-                  )
-                }
-              },
-              shape = MaterialTheme.shapes.extraLarge,
-              tonalElevation = 6.dp,
-            )
-          } else {
-            BrowserTopBar(
-              title = stringResource(R.string.ui_youtube),
-              isInSelectionMode = false,
-              selectedCount = 0,
-              totalCount = uiState.videos.size,
-              onBackClick = if (LocalIsMainTabPage.current) null else ({}),
-              onCancelSelection = {},
-              onSearchClick = { isSearching = true },
-              onSettingsClick = null,
-              additionalActions = {
-                IconButton(
-                  onClick = {
-                    val next =
-                      when (config.viewMode) {
-                        YouTubeViewMode.CARD -> YouTubeViewMode.GRID
-                        YouTubeViewMode.GRID -> YouTubeViewMode.LIST
-                        YouTubeViewMode.LIST -> YouTubeViewMode.CARD
-                      }
-                    viewModel.updateConfig { it.copy(viewMode = next) }
-                  },
-                ) {
-                  val modeIcon =
-                    when (config.viewMode) {
-                      YouTubeViewMode.CARD -> Icons.RoundedFilled.ViewAgenda
-                      YouTubeViewMode.GRID -> Icons.RoundedFilled.ViewModule
-                      YouTubeViewMode.LIST -> Icons.RoundedFilled.ViewList
-                    }
-                  Icon(
-                    imageVector = modeIcon,
-                    contentDescription = "Layout: ${config.viewMode.title}",
-                  )
-                }
-                IconButton(onClick = viewModel::refreshCurrent) {
-                  Icon(
-                    imageVector = Icons.RoundedFilled.Refresh,
-                    contentDescription = stringResource(R.string.youtube_refresh),
-                  )
-                }
-                IconButton(onClick = viewModel::openSettingsSheet) {
-                  Icon(
-                    imageVector = Icons.RoundedFilled.Tune,
-                    contentDescription = stringResource(R.string.youtube_options_title),
-                  )
-                }
-              },
-            )
-          }
-        }
-      },
-    ) { paddingValues ->
-      val topPadding = paddingValues.calculateTopPadding()
-      val bottomClearance = maxOf(LocalNavigationBarHeight.current, NavigationBarState.miniPlayerClearance) + 16.dp
+  val topClearance =
+    with(density) { headerHeightPx.toDp() }.takeIf { headerHeightPx > 0 } ?: 116.dp
+  val bottomClearance = maxOf(LocalNavigationBarHeight.current, NavigationBarState.miniPlayerClearance) + 16.dp
 
-      androidx.compose.runtime.CompositionLocalProvider(
-        LocalBrowserTopBarContentPadding provides topPadding,
+  Surface(
+    color = wallpaperAwareBackgroundColor(),
+    modifier = modifier.fillMaxSize(),
+  ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+      // Layer 1: Full-bleed scrollable feed captured into Liquid Glass backdrop
+      Box(
+        modifier =
+          Modifier
+            .fillMaxSize()
+            .captureLiquidGlassBackdrop(feedBackdrop),
       ) {
-        Column(
-          modifier =
-            Modifier
-              .fillMaxSize()
-              .then(topBarSourceModifier)
-              .padding(paddingValues.withoutTop())
-              .padding(top = topPadding),
-        ) {
-          LazyRow(
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            items(YouTubeFeedCategory.entries) { category ->
-              val label =
-                if (category == YouTubeFeedCategory.SUBSCRIPTIONS && subscriptions.isNotEmpty()) {
-                  "${category.title} (${subscriptions.size})"
-                } else {
-                  category.title
-                }
-              FilterChip(
-                selected = uiState.activeSearchLabel.isBlank() && uiState.selectedCategory == category,
-                onClick = {
-                  isSearching = false
-                  viewModel.selectCategory(category)
-                },
-                label = { Text(label) },
-              )
-            }
-          }
-
-          uiState.statusBanner?.let { banner ->
-            Surface(
-              color = MaterialTheme.colorScheme.secondaryContainer,
-              shape = MaterialTheme.shapes.medium,
-              modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        when {
+          uiState.isLoading && uiState.videos.isEmpty() -> {
+            Box(
+              modifier = Modifier.fillMaxSize().padding(top = topClearance, bottom = bottomClearance),
+              contentAlignment = Alignment.Center,
             ) {
-              Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-              ) {
-                Text(
-                  text = banner,
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onSecondaryContainer,
-                  modifier = Modifier.weight(1f),
-                )
-                TextButton(onClick = viewModel::dismissStatusBanner) {
-                  Text(stringResource(R.string.youtube_dismiss))
-                }
-              }
+              CircularProgressIndicator()
             }
           }
-
-          if (uiState.activeSearchLabel.isBlank() && uiState.selectedCategory == YouTubeFeedCategory.SUBSCRIPTIONS) {
-            Row(
-              modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
+          uiState.activeSearchLabel.isBlank() &&
+            uiState.selectedCategory == YouTubeFeedCategory.SUBSCRIPTIONS &&
+            subscriptions.isEmpty() -> {
+            Column(
+              modifier = Modifier.fillMaxSize().padding(top = topClearance + 16.dp, bottom = bottomClearance),
+              horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-              OutlinedButton(
-                onClick = { importLauncher.launch(arrayOf("application/json", "text/*", "*/*")) },
-                modifier = Modifier.weight(1f),
-              ) {
-                Icon(imageVector = Icons.RoundedFilled.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.youtube_import_subs))
+              uiState.statusBanner?.let { banner ->
+                YouTubeStatusBanner(banner = banner, onDismiss = viewModel::dismissStatusBanner)
               }
-              OutlinedButton(
-                onClick = { exportLauncher.launch("horizon_youtube_subscriptions.json") },
-                enabled = subscriptions.isNotEmpty(),
-                modifier = Modifier.weight(1f),
-              ) {
-                Icon(imageVector = Icons.RoundedFilled.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.youtube_export_subs))
-              }
-            }
-
-            if (subscriptions.isNotEmpty()) {
-              LazyRow(
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-              ) {
-                item(key = "all_channels") {
-                  FilterChip(
-                    selected = uiState.selectedSubscriptionChannelId == null,
-                    onClick = { viewModel.selectSubscriptionChannelFilter(null) },
-                    label = { Text("All (${subscriptions.size})") },
-                  )
-                }
-                items(subscriptions, key = { it.channelId }) { sub ->
-                  FilterChip(
-                    selected = uiState.selectedSubscriptionChannelId == sub.channelId,
-                    onClick = { viewModel.selectSubscriptionChannelFilter(sub.channelId) },
-                    label = { Text(sub.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    trailingIcon = {
-                      Icon(
-                        imageVector = Icons.RoundedFilled.Close,
-                        contentDescription = "Unsubscribe",
-                        modifier =
-                          Modifier
-                            .size(14.dp)
-                            .clickable { viewModel.removeSubscription(sub.channelId) },
-                      )
-                    },
-                  )
-                }
-              }
-            }
-          }
-
-          Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Text(
-              text =
-                if (uiState.activeSearchLabel.isNotBlank()) {
-                  "Search: ${uiState.activeSearchLabel}"
-                } else {
-                  "${uiState.selectedCategory.title} • Ad-Free"
-                },
-              style = MaterialTheme.typography.labelLarge,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.weight(1f),
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-              AssistChip(
-                onClick = viewModel::openSettingsSheet,
-                label = {
-                  Text(
-                    text = config.qualityLabel(),
-                    style = MaterialTheme.typography.labelSmall,
-                  )
-                },
-              )
-              AssistChip(
-                onClick = viewModel::openSettingsSheet,
-                label = {
-                  Text(
-                    text = if (config.sponsorBlockEnabled) "SponsorBlock ON" else "SponsorBlock OFF",
-                    style = MaterialTheme.typography.labelSmall,
-                  )
-                },
-              )
-            }
-          }
-
-          when {
-            uiState.isLoading && uiState.videos.isEmpty() -> {
-              Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
-              }
-            }
-            uiState.activeSearchLabel.isBlank() &&
-              uiState.selectedCategory == YouTubeFeedCategory.SUBSCRIPTIONS &&
-              subscriptions.isEmpty() -> {
               Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                 Column(
                   horizontalAlignment = Alignment.CenterHorizontally,
@@ -403,7 +170,7 @@ fun YouTubeTabScreen(
                   Icon(
                     imageVector = Icons.RoundedFilled.Subscriptions,
                     contentDescription = null,
-                    modifier = Modifier.size(48.dp),
+                    modifier = Modifier.size(52.dp),
                     tint = MaterialTheme.colorScheme.primary,
                   )
                   Text(
@@ -416,107 +183,167 @@ fun YouTubeTabScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
-                  Button(onClick = { importLauncher.launch(arrayOf("application/json", "text/*", "*/*")) }) {
-                    Icon(imageVector = Icons.RoundedFilled.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.youtube_import_subs))
-                  }
+                  MeeTubeGlassPillButton(
+                    text = stringResource(R.string.youtube_import_subs),
+                    icon = Icons.RoundedFilled.FileUpload,
+                    highlighted = true,
+                    onClick = { importLauncher.launch(arrayOf("application/json", "text/*", "*/*")) },
+                  )
                 }
               }
             }
-            uiState.errorMessage != null && uiState.videos.isEmpty() -> {
-              Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                Column(
-                  horizontalAlignment = Alignment.CenterHorizontally,
+          }
+          uiState.errorMessage != null && uiState.videos.isEmpty() -> {
+            Box(
+              modifier = Modifier.fillMaxSize().padding(top = topClearance, start = 24.dp, end = 24.dp, bottom = bottomClearance),
+              contentAlignment = Alignment.Center,
+            ) {
+              Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+              ) {
+                Text(
+                  text = uiState.errorMessage.orEmpty(),
+                  style = MaterialTheme.typography.bodyLarge,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Button(onClick = viewModel::refreshCurrent) {
+                  Text(stringResource(R.string.youtube_retry))
+                }
+              }
+            }
+          }
+          else -> {
+            val isSubscriptionsTab =
+              uiState.activeSearchLabel.isBlank() && uiState.selectedCategory == YouTubeFeedCategory.SUBSCRIPTIONS
+
+            when (config.viewMode) {
+              YouTubeViewMode.GRID -> {
+                LazyVerticalGrid(
+                  columns = GridCells.Adaptive(minSize = 210.dp),
+                  modifier = Modifier.fillMaxSize(),
+                  contentPadding =
+                    PaddingValues(
+                      start = 14.dp,
+                      end = 14.dp,
+                      top = topClearance + 6.dp,
+                      bottom = bottomClearance,
+                    ),
+                  horizontalArrangement = Arrangement.spacedBy(12.dp),
                   verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                  Text(
-                    text = uiState.errorMessage.orEmpty(),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  )
-                  Button(onClick = viewModel::refreshCurrent) {
-                    Text(stringResource(R.string.youtube_retry))
+                  item(span = { GridItemSpan(maxLineSpan) }, key = "feed_header") {
+                    FeedHeaderPreamble(
+                      banner = uiState.statusBanner,
+                      isSubscriptionsTab = isSubscriptionsTab,
+                      subscriptions = subscriptions,
+                      selectedSubscriptionChannelId = uiState.selectedSubscriptionChannelId,
+                      activeSearchLabel = uiState.activeSearchLabel,
+                      selectedCategory = uiState.selectedCategory,
+                      config = config,
+                      onDismissBanner = viewModel::dismissStatusBanner,
+                      onSelectChannel = viewModel::selectSubscriptionChannelFilter,
+                      onRemoveChannel = viewModel::removeSubscription,
+                      onImportClick = { importLauncher.launch(arrayOf("application/json", "text/*", "*/*")) },
+                      onExportClick = { exportLauncher.launch("horizon_youtube_subscriptions.json") },
+                      onOpenSettings = viewModel::openSettingsSheet,
+                    )
+                  }
+                  gridItems(uiState.videos, key = { it.videoId }) { video ->
+                    val isSaved = savedVideos.any { it.videoId == video.videoId }
+                    MeeTubeVideoCard(
+                      video = video,
+                      isSaved = isSaved,
+                      compact = true,
+                      onClick = { viewModel.onVideoCardClick(video) },
+                      onMoreClick = { viewModel.openVideoSheet(video) },
+                      onToggleSave = { viewModel.toggleSaved(video) },
+                    )
                   }
                 }
               }
-            }
-            else -> {
-              when (config.viewMode) {
-                YouTubeViewMode.GRID -> {
-                  LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 250.dp),
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomClearance),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                  ) {
-                    gridItems(uiState.videos, key = { it.videoId }) { video ->
-                      val isSaved = savedVideos.any { it.videoId == video.videoId }
-                      val isSubscribed =
-                        video.channelId.isNotBlank() && subscriptions.any { it.channelId == video.channelId }
-                      YouTubeVideoCard(
-                        video = video,
-                        isSaved = isSaved,
-                        isSubscribed = isSubscribed,
-                        compact = true,
-                        onClick = { viewModel.onVideoCardClick(video) },
-                        onMoreClick = { viewModel.openVideoSheet(video) },
-                        onToggleSave = { viewModel.toggleSaved(video) },
-                        onToggleSubscribe = {
-                          viewModel.toggleSubscription(video.channelId, video.channelName)
-                        },
-                      )
-                    }
+
+              YouTubeViewMode.LIST -> {
+                LazyColumn(
+                  modifier = Modifier.fillMaxSize(),
+                  contentPadding =
+                    PaddingValues(
+                      start = 14.dp,
+                      end = 14.dp,
+                      top = topClearance + 6.dp,
+                      bottom = bottomClearance,
+                    ),
+                  verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                  item(key = "feed_header") {
+                    FeedHeaderPreamble(
+                      banner = uiState.statusBanner,
+                      isSubscriptionsTab = isSubscriptionsTab,
+                      subscriptions = subscriptions,
+                      selectedSubscriptionChannelId = uiState.selectedSubscriptionChannelId,
+                      activeSearchLabel = uiState.activeSearchLabel,
+                      selectedCategory = uiState.selectedCategory,
+                      config = config,
+                      onDismissBanner = viewModel::dismissStatusBanner,
+                      onSelectChannel = viewModel::selectSubscriptionChannelFilter,
+                      onRemoveChannel = viewModel::removeSubscription,
+                      onImportClick = { importLauncher.launch(arrayOf("application/json", "text/*", "*/*")) },
+                      onExportClick = { exportLauncher.launch("horizon_youtube_subscriptions.json") },
+                      onOpenSettings = viewModel::openSettingsSheet,
+                    )
+                  }
+                  items(uiState.videos, key = { it.videoId }) { video ->
+                    val isSaved = savedVideos.any { it.videoId == video.videoId }
+                    MeeTubeVideoListRow(
+                      video = video,
+                      isSaved = isSaved,
+                      onClick = { viewModel.onVideoCardClick(video) },
+                      onMoreClick = { viewModel.openVideoSheet(video) },
+                      onToggleSave = { viewModel.toggleSaved(video) },
+                    )
                   }
                 }
-                YouTubeViewMode.LIST -> {
-                  LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomClearance),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                  ) {
-                    items(uiState.videos, key = { it.videoId }) { video ->
-                      val isSaved = savedVideos.any { it.videoId == video.videoId }
-                      val isSubscribed =
-                        video.channelId.isNotBlank() && subscriptions.any { it.channelId == video.channelId }
-                      YouTubeVideoListRow(
-                        video = video,
-                        isSaved = isSaved,
-                        isSubscribed = isSubscribed,
-                        onClick = { viewModel.onVideoCardClick(video) },
-                        onMoreClick = { viewModel.openVideoSheet(video) },
-                        onToggleSave = { viewModel.toggleSaved(video) },
-                        onToggleSubscribe = {
-                          viewModel.toggleSubscription(video.channelId, video.channelName)
-                        },
-                      )
-                    }
+              }
+
+              YouTubeViewMode.CARD -> {
+                LazyColumn(
+                  modifier = Modifier.fillMaxSize(),
+                  contentPadding =
+                    PaddingValues(
+                      start = 14.dp,
+                      end = 14.dp,
+                      top = topClearance + 6.dp,
+                      bottom = bottomClearance,
+                    ),
+                  verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                  item(key = "feed_header") {
+                    FeedHeaderPreamble(
+                      banner = uiState.statusBanner,
+                      isSubscriptionsTab = isSubscriptionsTab,
+                      subscriptions = subscriptions,
+                      selectedSubscriptionChannelId = uiState.selectedSubscriptionChannelId,
+                      activeSearchLabel = uiState.activeSearchLabel,
+                      selectedCategory = uiState.selectedCategory,
+                      config = config,
+                      onDismissBanner = viewModel::dismissStatusBanner,
+                      onSelectChannel = viewModel::selectSubscriptionChannelFilter,
+                      onRemoveChannel = viewModel::removeSubscription,
+                      onImportClick = { importLauncher.launch(arrayOf("application/json", "text/*", "*/*")) },
+                      onExportClick = { exportLauncher.launch("horizon_youtube_subscriptions.json") },
+                      onOpenSettings = viewModel::openSettingsSheet,
+                    )
                   }
-                }
-                YouTubeViewMode.CARD -> {
-                  LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomClearance),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                  ) {
-                    items(uiState.videos, key = { it.videoId }) { video ->
-                      val isSaved = savedVideos.any { it.videoId == video.videoId }
-                      val isSubscribed =
-                        video.channelId.isNotBlank() && subscriptions.any { it.channelId == video.channelId }
-                      YouTubeVideoCard(
-                        video = video,
-                        isSaved = isSaved,
-                        isSubscribed = isSubscribed,
-                        compact = false,
-                        onClick = { viewModel.onVideoCardClick(video) },
-                        onMoreClick = { viewModel.openVideoSheet(video) },
-                        onToggleSave = { viewModel.toggleSaved(video) },
-                        onToggleSubscribe = {
-                          viewModel.toggleSubscription(video.channelId, video.channelName)
-                        },
-                      )
-                    }
+                  items(uiState.videos, key = { it.videoId }) { video ->
+                    val isSaved = savedVideos.any { it.videoId == video.videoId }
+                    MeeTubeVideoCard(
+                      video = video,
+                      isSaved = isSaved,
+                      compact = false,
+                      onClick = { viewModel.onVideoCardClick(video) },
+                      onMoreClick = { viewModel.openVideoSheet(video) },
+                      onToggleSave = { viewModel.toggleSaved(video) },
+                    )
                   }
                 }
               }
@@ -524,119 +351,78 @@ fun YouTubeTabScreen(
           }
         }
       }
+
+      // Layer 2: Floating Liquid Glass Header (refracts scrolled content beneath)
+      MeeTubeFloatingHeader(
+        isSearching = isSearching,
+        searchQuery = uiState.searchQuery,
+        searchFocusRequester = searchFocusRequester,
+        selectedCategory = uiState.selectedCategory,
+        activeSearchLabel = uiState.activeSearchLabel,
+        subscriptionCount = subscriptions.size,
+        viewMode = config.viewMode,
+        backdrop = headerBackdrop,
+        onQueryChange = viewModel::updateSearchQuery,
+        onSearchSubmit = { submitted ->
+          keyboardController?.hide()
+          viewModel.search(submitted)
+        },
+        onEnterSearch = { isSearching = true },
+        onExitSearch = {
+          keyboardController?.hide()
+          isSearching = false
+          viewModel.updateSearchQuery("")
+          if (uiState.activeSearchLabel.isNotBlank()) {
+            viewModel.selectCategory(YouTubeFeedCategory.TRENDING)
+          }
+        },
+        onSelectCategory = { category ->
+          isSearching = false
+          viewModel.selectCategory(category)
+        },
+        onCycleViewMode = {
+          val next =
+            when (config.viewMode) {
+              YouTubeViewMode.CARD -> YouTubeViewMode.GRID
+              YouTubeViewMode.GRID -> YouTubeViewMode.LIST
+              YouTubeViewMode.LIST -> YouTubeViewMode.CARD
+            }
+          viewModel.updateConfig { it.copy(viewMode = next) }
+        },
+        onRefresh = viewModel::refreshCurrent,
+        onOpenSettings = viewModel::openSettingsSheet,
+        modifier =
+          Modifier
+            .align(Alignment.TopCenter)
+            .onSizeChanged { headerHeightPx = it.height },
+      )
     }
   }
 
-  // Video Quality + Subscribe + SponsorBlock Preview Sheet
+  // MeeTube Watch / Quality / Up-Next Sheet
   uiState.selectedVideo?.let { selected ->
-    val isSub = selected.channelId.isNotBlank() && subscriptions.any { it.channelId == selected.channelId }
-    ModalBottomSheet(
-      onDismissRequest = viewModel::closeVideoSheet,
-      sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-    ) {
-      Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-      ) {
-        Text(
-          text = selected.title,
-          style = MaterialTheme.typography.titleMedium,
-          fontWeight = FontWeight.SemiBold,
-          maxLines = 2,
-          overflow = TextOverflow.Ellipsis,
-        )
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Text(
-            text = selected.channelName,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f),
-          )
-          if (selected.channelId.isNotBlank()) {
-            FilterChip(
-              selected = isSub,
-              onClick = { viewModel.toggleSubscription(selected.channelId, selected.channelName) },
-              label = { Text(if (isSub) "Subscribed" else "Subscribe") },
-            )
-          }
-        }
-
-        if (uiState.sponsorSegments.isNotEmpty()) {
-          Text(
-            text = "SponsorBlock: ${uiState.sponsorSegments.size} segment(s) will be skipped",
-            style = MaterialTheme.typography.labelLarge,
-            color = Color(0xFF00C853),
-          )
-        }
-
-        when {
-          uiState.isResolvingStream -> {
-            Row(
-              modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
-              horizontalArrangement = Arrangement.spacedBy(12.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
-              Text(stringResource(R.string.youtube_resolving_stream))
-            }
-          }
-          uiState.resolveError != null -> {
-            Text(
-              text = uiState.resolveError.orEmpty(),
-              style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.error,
-            )
-            Button(
-              onClick = { viewModel.openVideoSheet(selected) },
-              modifier = Modifier.fillMaxWidth(),
-            ) {
-              Text(stringResource(R.string.youtube_retry))
-            }
-          }
-          uiState.resolvedStream != null -> {
-            val stream = uiState.resolvedStream!!
-            val autoOption = remember(stream) { viewModel.resolveAutoQualityOption(stream.qualities) }
-            if (autoOption != null) {
-              Button(
-                onClick = {
-                  viewModel.closeVideoSheet()
-                  viewModel.launchPlayback(stream.video, autoOption)
-                },
-                modifier = Modifier.fillMaxWidth(),
-              ) {
-                Text("Play Auto (${autoOption.label})")
-              }
-            }
-            Text(
-              text = stringResource(R.string.youtube_choose_quality),
-              style = MaterialTheme.typography.labelLarge,
-              color = MaterialTheme.colorScheme.primary,
-            )
-            FlowRow(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-              verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              stream.qualities.forEach { option ->
-                OutlinedButton(
-                  onClick = {
-                    viewModel.closeVideoSheet()
-                    viewModel.launchPlayback(stream.video, option)
-                  },
-                ) {
-                  Text(option.label)
-                }
-              }
-            }
-          }
-        }
-        Spacer(Modifier.height(16.dp))
-      }
-    }
+    val isSaved = savedVideos.any { it.videoId == selected.videoId }
+    val isSubscribed = selected.channelId.isNotBlank() && subscriptions.any { it.channelId == selected.channelId }
+    MeeTubeWatchSheet(
+      selected = selected,
+      isSaved = isSaved,
+      isSubscribed = isSubscribed,
+      isResolvingStream = uiState.isResolvingStream,
+      resolveError = uiState.resolveError,
+      resolvedStream = uiState.resolvedStream,
+      sponsorSegments = uiState.sponsorSegments,
+      config = config,
+      resolveAutoQualityOption = viewModel::resolveAutoQualityOption,
+      onDismiss = viewModel::closeVideoSheet,
+      onRetry = { viewModel.openVideoSheet(selected) },
+      onPlayQuality = { video, option ->
+        viewModel.closeVideoSheet()
+        viewModel.launchPlayback(video, option)
+      },
+      onToggleSave = { viewModel.toggleSaved(selected) },
+      onToggleSubscribe = { viewModel.toggleSubscription(selected.channelId, selected.channelName) },
+      onOpenRelated = { nextVideo -> viewModel.onVideoCardClick(nextVideo) },
+    )
   }
 
   // Isolated In-Tab YouTube, Subscriptions Import/Export & SponsorBlock Options Sheet
@@ -786,198 +572,97 @@ fun YouTubeTabScreen(
 }
 
 @Composable
-private fun YouTubeVideoCard(
-  video: YouTubeVideoItem,
-  isSaved: Boolean,
-  isSubscribed: Boolean,
-  compact: Boolean = false,
-  onClick: () -> Unit,
-  onMoreClick: () -> Unit,
-  onToggleSave: () -> Unit,
-  onToggleSubscribe: () -> Unit,
+private fun FeedHeaderPreamble(
+  banner: String?,
+  isSubscriptionsTab: Boolean,
+  subscriptions: List<app.video.player.data.youtube.YouTubeChannelSubscription>,
+  selectedSubscriptionChannelId: String?,
+  activeSearchLabel: String,
+  selectedCategory: YouTubeFeedCategory,
+  config: app.video.player.data.youtube.YouTubeTabConfig,
+  onDismissBanner: () -> Unit,
+  onSelectChannel: (String?) -> Unit,
+  onRemoveChannel: (String) -> Unit,
+  onImportClick: () -> Unit,
+  onExportClick: () -> Unit,
+  onOpenSettings: () -> Unit,
 ) {
-  Card(
-    shape = RoundedCornerShape(if (compact) 14.dp else 18.dp),
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.82f)),
-    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(if (compact) 14.dp else 18.dp)).clickable(onClick = onClick),
+  Column(
+    modifier = Modifier.fillMaxWidth(),
+    verticalArrangement = Arrangement.spacedBy(6.dp),
   ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-      Box(modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
-        RemoteImage(
-          url = video.thumbnailUrl,
-          contentDescription = video.title,
-          contentScale = ContentScale.Crop,
-          modifier = Modifier.fillMaxSize(),
-        )
-        if (video.durationText.isNotBlank()) {
-          Surface(
-            color = if (video.isLive) Color(0xFFE53935) else Color.Black.copy(alpha = 0.78f),
-            shape = RoundedCornerShape(6.dp),
-            modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp),
-          ) {
-            Text(
-              text = video.durationText,
-              color = Color.White,
-              style = MaterialTheme.typography.labelSmall,
-              fontWeight = FontWeight.SemiBold,
-              modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
-            )
-          }
-        }
-      }
+    if (banner != null) {
+      YouTubeStatusBanner(banner = banner, onDismiss = onDismissBanner)
+    }
 
-      Row(
-        modifier =
-          Modifier
-            .fillMaxWidth()
-            .padding(start = if (compact) 10.dp else 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-          Text(
-            text = video.title,
-            style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-          )
-          val meta =
-            listOf(video.channelName, video.viewCountText, video.uploadedText)
-              .filter { it.isNotBlank() }
-              .joinToString(" • ")
-          Text(
-            text = meta,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-        }
-        if (!compact && video.channelId.isNotBlank()) {
-          IconButton(onClick = onToggleSubscribe) {
-            Icon(
-              imageVector = Icons.RoundedFilled.Subscriptions,
-              contentDescription = if (isSubscribed) "Unsubscribe" else "Subscribe",
-              tint = if (isSubscribed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-        }
-        if (!compact) {
-          IconButton(onClick = onToggleSave) {
-            Icon(
-              imageVector = Icons.RoundedFilled.Bookmark,
-              contentDescription = "Save video",
-              tint = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-        }
-        IconButton(onClick = onMoreClick) {
-          Icon(
-            imageVector = Icons.RoundedFilled.Tune,
-            contentDescription = "Quality & options",
-          )
-        }
+    if (isSubscriptionsTab) {
+      MeeTubeSubscriptionsStrip(
+        subscriptions = subscriptions,
+        selectedChannelId = selectedSubscriptionChannelId,
+        onSelectChannel = onSelectChannel,
+        onRemoveChannel = onRemoveChannel,
+        onImportClick = onImportClick,
+        onExportClick = onExportClick,
+      )
+    }
+
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+        text =
+          if (activeSearchLabel.isNotBlank()) {
+            "Search: $activeSearchLabel"
+          } else {
+            "${selectedCategory.title} • Ad-Free"
+          },
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.weight(1f),
+      )
+      Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        MeeTubeGlassPillButton(
+          text = config.qualityLabel(),
+          onClick = onOpenSettings,
+          modifier = Modifier.height(30.dp),
+        )
+        MeeTubeGlassPillButton(
+          text = if (config.sponsorBlockEnabled) "SB ON" else "SB OFF",
+          onClick = onOpenSettings,
+          modifier = Modifier.height(30.dp),
+        )
       }
     }
   }
 }
 
 @Composable
-private fun YouTubeVideoListRow(
-  video: YouTubeVideoItem,
-  isSaved: Boolean,
-  isSubscribed: Boolean,
-  onClick: () -> Unit,
-  onMoreClick: () -> Unit,
-  onToggleSave: () -> Unit,
-  onToggleSubscribe: () -> Unit,
+private fun YouTubeStatusBanner(
+  banner: String,
+  onDismiss: () -> Unit,
 ) {
-  Card(
-    shape = RoundedCornerShape(14.dp),
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.82f)),
-    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick),
+  Surface(
+    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
+    shape = MaterialTheme.shapes.medium,
+    modifier = Modifier.fillMaxWidth(),
   ) {
     Row(
-      modifier = Modifier.fillMaxWidth().padding(8.dp),
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(10.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-      Box(
-        modifier = Modifier.width(136.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)),
-      ) {
-        RemoteImage(
-          url = video.thumbnailUrl,
-          contentDescription = video.title,
-          contentScale = ContentScale.Crop,
-          modifier = Modifier.fillMaxSize(),
-        )
-        if (video.durationText.isNotBlank()) {
-          Surface(
-            color = if (video.isLive) Color(0xFFE53935) else Color.Black.copy(alpha = 0.78f),
-            shape = RoundedCornerShape(4.dp),
-            modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp),
-          ) {
-            Text(
-              text = video.durationText,
-              color = Color.White,
-              style = MaterialTheme.typography.labelSmall,
-              fontWeight = FontWeight.SemiBold,
-              modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-            )
-          }
-        }
-      }
-
-      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text(
-          text = video.title,
-          style = MaterialTheme.typography.titleSmall,
-          fontWeight = FontWeight.SemiBold,
-          maxLines = 2,
-          overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-          text = video.channelName,
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-        val meta = listOf(video.viewCountText, video.uploadedText).filter { it.isNotBlank() }.joinToString(" • ")
-        if (meta.isNotBlank()) {
-          Text(
-            text = meta,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-        }
-      }
-
-      Row(verticalAlignment = Alignment.CenterVertically) {
-        if (video.channelId.isNotBlank()) {
-          IconButton(onClick = onToggleSubscribe) {
-            Icon(
-              imageVector = Icons.RoundedFilled.Subscriptions,
-              contentDescription = if (isSubscribed) "Unsubscribe" else "Subscribe",
-              tint = if (isSubscribed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-        }
-        IconButton(onClick = onToggleSave) {
-          Icon(
-            imageVector = Icons.RoundedFilled.Bookmark,
-            contentDescription = "Save video",
-            tint = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
-        IconButton(onClick = onMoreClick) {
-          Icon(
-            imageVector = Icons.RoundedFilled.Tune,
-            contentDescription = "Quality & options",
-          )
-        }
+      Text(
+        text = banner,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSecondaryContainer,
+        modifier = Modifier.weight(1f),
+      )
+      TextButton(onClick = onDismiss) {
+        Text(stringResource(R.string.youtube_dismiss))
       }
     }
   }
