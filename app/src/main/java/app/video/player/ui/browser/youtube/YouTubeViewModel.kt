@@ -10,30 +10,33 @@
 package app.video.player.ui.browser.youtube
 
 import android.app.Application
-import android.content.Context
 import android.content.Intent
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.video.player.data.youtube.SponsorBlockRepository
 import app.video.player.data.youtube.SponsorBlockSegmentDto
+import app.video.player.data.youtube.YouTubeAuthHelper
+import app.video.player.data.youtube.YouTubeBotCheckRequiredException
 import app.video.player.data.youtube.YouTubeChannelSubscription
+import app.video.player.data.youtube.YouTubeComment
+import app.video.player.data.youtube.YouTubeDownloadHelper
 import app.video.player.data.youtube.YouTubeFeedCategory
 import app.video.player.data.youtube.YouTubeQualityOption
+import app.video.player.data.youtube.YouTubeQualityPicker
 import app.video.player.data.youtube.YouTubeRepository
 import app.video.player.data.youtube.YouTubeStreamProxy
 import app.video.player.data.youtube.YouTubeStreamResult
 import app.video.player.data.youtube.YouTubeTabConfig
 import app.video.player.data.youtube.YouTubeTabStore
-import app.video.player.data.youtube.YouTubeAuthHelper
-import app.video.player.data.youtube.YouTubeBotCheckRequiredException
 import app.video.player.data.youtube.YouTubeVideoItem
+import app.video.player.data.youtube.YouTubeWatchProgress
+import app.video.player.domain.playbackstate.repository.PlaybackStateRepository
 import app.video.player.ui.player.PlaybackItem
 import app.video.player.ui.player.PlayerActivity
 import app.video.player.ui.player.PreparedPlaybackLaunchStore
 import app.video.player.utils.media.MediaUtils
+import app.video.player.utils.media.PlaybackStateEvents
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -62,12 +65,19 @@ data class YouTubeUiState(
   val hasYouTubeSession: Boolean = false,
   val verifyDialogUrl: String? = null,
   val showSettingsSheet: Boolean = false,
+  val showHistorySheet: Boolean = false,
   val statusBanner: String? = null,
   val channelAvatars: Map<String, String> = emptyMap(),
   val channelContinuationToken: String? = null,
   val isLoadingMore: Boolean = false,
   val selectedDescription: String = "",
   val isLoadingDescription: Boolean = false,
+  val watchProgress: Map<String, YouTubeWatchProgress> = emptyMap(),
+  val comments: List<YouTubeComment> = emptyList(),
+  val commentsContinuationToken: String? = null,
+  val isLoadingComments: Boolean = false,
+  val commentsError: String? = null,
+  val relatedVideos: List<YouTubeVideoItem> = emptyList(),
 )
 
 class YouTubeViewModel(
@@ -77,6 +87,8 @@ class YouTubeViewModel(
   private val sponsorBlockRepository: SponsorBlockRepository by inject()
   private val store: YouTubeTabStore by inject()
   private val streamProxy: YouTubeStreamProxy by inject()
+  private val playbackStateRepository: PlaybackStateRepository by inject()
+  private val downloadHelper: YouTubeDownloadHelper by inject()
 
   val config: StateFlow<YouTubeTabConfig> = store.config
   val history: StateFlow<List<YouTubeVideoItem>> = store.history
@@ -89,6 +101,7 @@ class YouTubeViewModel(
   private var feedJob: Job? = null
   private var loadMoreJob: Job? = null
   private var streamJob: Job? = null
+  private var commentsJob: Job? = null
   private var avatarJob: Job? = null
   private var rawFeedVideos: List<YouTubeVideoItem> = emptyList()
 
@@ -127,6 +140,52 @@ class YouTubeViewModel(
     }
     loadSubscriptionsFeed()
     resolveMissingAvatars(store.subscriptions.value.map { it.channelId })
+    refreshWatchProgress()
+    viewModelScope.launch {
+      PlaybackStateEvents.changes.collect { changedId ->
+        if (changedId.startsWith("youtube:")) {
+          val videoId = changedId.removePrefix("youtube:")
+          val entity =
+            withContext(Dispatchers.IO) {
+              runCatching { playbackStateRepository.getVideoDataByTitle(changedId) }.getOrNull()
+            }
+          _uiState.update { state ->
+            val updated = state.watchProgress.toMutableMap()
+            if (entity != null && (entity.lastPosition > 0 || entity.hasBeenWatched)) {
+              updated[videoId] =
+                YouTubeWatchProgress(
+                  positionSeconds = entity.lastPosition.coerceAtLeast(0),
+                  durationSeconds = (entity.lastPosition + entity.timeRemaining).coerceAtLeast(entity.lastPosition),
+                  isWatched = entity.hasBeenWatched,
+                )
+            } else {
+              updated.remove(videoId)
+            }
+            state.copy(watchProgress = updated)
+          }
+        }
+      }
+    }
+  }
+
+  private fun refreshWatchProgress() {
+    viewModelScope.launch(Dispatchers.IO) {
+      val entities = runCatching { playbackStateRepository.getAllPlaybackStates() }.getOrDefault(emptyList())
+      val mapped =
+        entities
+          .asSequence()
+          .filter { it.mediaTitle.startsWith("youtube:") && (it.lastPosition > 0 || it.hasBeenWatched) }
+          .associate { entity ->
+            val videoId = entity.mediaTitle.removePrefix("youtube:")
+            videoId to
+              YouTubeWatchProgress(
+                positionSeconds = entity.lastPosition.coerceAtLeast(0),
+                durationSeconds = (entity.lastPosition + entity.timeRemaining).coerceAtLeast(entity.lastPosition),
+                isWatched = entity.hasBeenWatched,
+              )
+          }
+      _uiState.update { it.copy(watchProgress = mapped) }
+    }
   }
 
   private fun resolveMissingAvatars(channelIds: List<String>) {
@@ -563,8 +622,14 @@ class YouTubeViewModel(
         requiresBotVerification = false,
         selectedDescription = "",
         isLoadingDescription = true,
+        comments = emptyList(),
+        commentsContinuationToken = null,
+        isLoadingComments = false,
+        commentsError = null,
+        relatedVideos = emptyList(),
       )
     }
+    commentsJob?.cancel()
     streamJob =
       viewModelScope.launch {
         launch {
@@ -575,6 +640,8 @@ class YouTubeViewModel(
             state.copy(
               selectedDescription = desc,
               isLoadingDescription = false,
+              commentsContinuationToken = meta?.commentsContinuationToken ?: state.commentsContinuationToken,
+              relatedVideos = meta?.relatedVideos?.takeIf { it.isNotEmpty() } ?: state.relatedVideos,
             )
           }
         }
@@ -598,6 +665,7 @@ class YouTubeViewModel(
                 requiresBotVerification = false,
                 selectedDescription = state.selectedDescription.ifBlank { resolved.description },
                 isLoadingDescription = false,
+                relatedVideos = state.relatedVideos.ifEmpty { resolved.relatedVideos },
               )
             }
           }.onFailure { err ->
@@ -616,6 +684,7 @@ class YouTubeViewModel(
 
   fun closeVideoSheet() {
     streamJob?.cancel()
+    commentsJob?.cancel()
     _uiState.update {
       it.copy(
         selectedVideo = null,
@@ -626,8 +695,59 @@ class YouTubeViewModel(
         requiresBotVerification = false,
         selectedDescription = "",
         isLoadingDescription = false,
+        comments = emptyList(),
+        commentsContinuationToken = null,
+        isLoadingComments = false,
+        commentsError = null,
       )
     }
+  }
+
+  fun loadComments(reset: Boolean = false) {
+    val activeState = _uiState.value
+    val activeVideoId = activeState.selectedVideo?.videoId ?: return
+    val token = activeState.commentsContinuationToken ?: return
+    if (!reset && activeState.isLoadingComments) return
+    if (reset) commentsJob?.cancel()
+
+    commentsJob =
+      viewModelScope.launch {
+        _uiState.update { state ->
+          if (state.selectedVideo?.videoId != activeVideoId) return@update state
+          state.copy(
+            isLoadingComments = true,
+            commentsError = null,
+            comments = if (reset) emptyList() else state.comments,
+          )
+        }
+        repository.fetchVideoComments(token)
+          .onSuccess { page ->
+            _uiState.update { state ->
+              if (state.selectedVideo?.videoId != activeVideoId) return@update state
+              val existingIds = state.comments.mapTo(HashSet()) { it.id }
+              val merged =
+                if (reset) {
+                  page.comments
+                } else {
+                  state.comments + page.comments.filter { it.id !in existingIds }
+                }
+              state.copy(
+                comments = merged,
+                commentsContinuationToken = page.continuationToken,
+                isLoadingComments = false,
+                commentsError = null,
+              )
+            }
+          }.onFailure { err ->
+            _uiState.update { state ->
+              if (state.selectedVideo?.videoId != activeVideoId) return@update state
+              state.copy(
+                isLoadingComments = false,
+                commentsError = err.message ?: "Failed to load comments",
+              )
+            }
+          }
+      }
   }
 
   fun onVideoCardClick(video: YouTubeVideoItem) {
@@ -702,11 +822,14 @@ class YouTubeViewModel(
     store.recordWatch(video)
 
     val app = getApplication<Application>()
+    val activeState = _uiState.value
+    val activeStream = activeState.resolvedStream?.takeIf { it.video.videoId == video.videoId }
+    val description = activeState.selectedDescription.ifBlank { activeStream?.description.orEmpty() }
     val canonicalYoutubeUrl = "https://www.youtube.com/watch?v=${video.videoId}"
     val resolvedUrls = streamProxy.registerQualityUrls(quality)
     val switchableQualities = availableQualities.filterNot { it.isAudioOnly }
 
-    val item =
+    val primaryItem =
       PlaybackItem(
         stableId = "youtube:${video.videoId}",
         originalUri = canonicalYoutubeUrl,
@@ -720,14 +843,42 @@ class YouTubeViewModel(
         externalAudioUrl = resolvedUrls.externalAudioUrl,
         youtubeQualities = if (quality.isAudioOnly) emptyList() else switchableQualities,
         selectedYoutubeQualityLabel = quality.label,
+        youtubeCaptions = activeStream?.captions.orEmpty(),
+        youtubeDescription = description,
       )
 
     if (quality.isAudioOnly) {
-      MediaUtils.playInMiniPlayer(app, listOf(item), startIndex = 0)
+      MediaUtils.playInMiniPlayer(app, listOf(primaryItem), startIndex = 0)
       return
     }
 
-    val token = PreparedPlaybackLaunchStore.stage(items = listOf(item), currentIndex = 0, isExplicitQueue = true)
+    val relatedQueue =
+      if (store.config.value.autoPlayNext) {
+        activeState.relatedVideos
+          .ifEmpty { activeStream?.relatedVideos.orEmpty() }
+          .asSequence()
+          .filter { it.videoId.isNotBlank() && it.videoId != video.videoId }
+          .distinctBy { it.videoId }
+          .take(10)
+          .map { rel ->
+            val relUrl = "https://www.youtube.com/watch?v=${rel.videoId}"
+            PlaybackItem(
+              stableId = "youtube:${rel.videoId}",
+              originalUri = relUrl,
+              playableUri = relUrl,
+              title = rel.title,
+              artist = rel.channelName,
+              mimeType = "video/*",
+              artworkUri = rel.thumbnailUrl,
+              durationSeconds = rel.durationSeconds.takeIf { it > 0 },
+            )
+          }.toList()
+      } else {
+        emptyList()
+      }
+
+    val queueItems = listOf(primaryItem) + relatedQueue
+    val token = PreparedPlaybackLaunchStore.stage(items = queueItems, currentIndex = 0, isExplicitQueue = true)
     val intent =
       Intent(Intent.ACTION_VIEW, Uri.parse(canonicalYoutubeUrl)).apply {
         setClass(app, PlayerActivity::class.java)
@@ -742,6 +893,27 @@ class YouTubeViewModel(
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
       }
     app.startActivity(intent)
+  }
+
+  fun downloadVideoQuality(
+    video: YouTubeVideoItem,
+    quality: YouTubeQualityOption,
+  ) {
+    val captions =
+      _uiState.value.resolvedStream
+        ?.takeIf { it.video.videoId == video.videoId }
+        ?.captions
+        .orEmpty()
+    downloadHelper.enqueueDownload(video, quality, captions)
+    _uiState.update { it.copy(statusBanner = "Downloading ${video.title} (${quality.label})") }
+  }
+
+  fun openHistorySheet() {
+    _uiState.update { it.copy(showHistorySheet = true) }
+  }
+
+  fun closeHistorySheet() {
+    _uiState.update { it.copy(showHistorySheet = false) }
   }
 
   fun toggleSaved(video: YouTubeVideoItem) {
@@ -774,61 +946,9 @@ class YouTubeViewModel(
   private fun pickPreferredQuality(
     options: List<YouTubeQualityOption>,
     targetHeight: Int,
-  ): YouTubeQualityOption? {
-    if (targetHeight == -1) return pickAutoQuality(options)
-    if (targetHeight == 0) {
-      return options.firstOrNull { it.isAudioOnly } ?: options.firstOrNull()
-    }
-    val videoOptions = options.filterNot { it.isAudioOnly }
-    if (videoOptions.isEmpty()) return options.firstOrNull()
-    return videoOptions
-      .filter { it.height in 1..targetHeight }
-      .maxByOrNull { it.height }
-      ?: videoOptions.minByOrNull { it.height }
-  }
+  ): YouTubeQualityOption? =
+    YouTubeQualityPicker.pickPreferredQuality(getApplication(), options, targetHeight)
 
-  private fun pickAutoQuality(options: List<YouTubeQualityOption>): YouTubeQualityOption? {
-    val videoOptions = options.filterNot { it.isAudioOnly }
-    if (videoOptions.isEmpty()) return options.firstOrNull()
-
-    // Prefer HLS auto-adaptive stream for live broadcasts.
-    options.firstOrNull { it.isHls && it.height >= 2160 }?.let { return it }
-
-    val targetCap = computeAutoHeightCap()
-    return videoOptions
-      .filter { it.height in 1..targetCap }
-      .maxByOrNull { it.height }
-      ?: videoOptions.filter { it.height > 0 }.minByOrNull { it.height }
-      ?: videoOptions.firstOrNull()
-  }
-
-  private fun computeAutoHeightCap(): Int =
-    runCatching {
-      val cm =
-        getApplication<Application>()
-          .getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-          ?: return 720
-      val network = cm.activeNetwork ?: return 720
-      val caps = cm.getNetworkCapabilities(network) ?: return 720
-      val unmetered =
-        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) ||
-          caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-          caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
-      val downKbps = caps.linkDownstreamBandwidthKbps
-
-      if (unmetered) {
-        when {
-          downKbps >= 45_000 -> 2160
-          downKbps >= 25_000 -> 1440
-          downKbps >= 6_000 || downKbps <= 0 -> 1080
-          else -> 720
-        }
-      } else {
-        when {
-          downKbps >= 15_000 -> 720
-          downKbps >= 3_500 -> 480
-          else -> 360
-        }
-      }
-    }.getOrDefault(720)
+  private fun pickAutoQuality(options: List<YouTubeQualityOption>): YouTubeQualityOption? =
+    YouTubeQualityPicker.pickAutoQuality(getApplication(), options)
 }

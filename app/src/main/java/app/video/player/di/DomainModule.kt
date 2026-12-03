@@ -60,5 +60,14 @@ val domainModule =
     single { app.video.player.data.youtube.YouTubeTabStore(androidContext()) }
     single { app.video.player.data.youtube.YouTubeStreamProxy(get()) }
     single { app.video.player.data.youtube.YouTubeRepository(get(), androidContext()) }
+    single {
+      app.video.player.data.youtube.YouTubeDownloadHelper(
+        androidContext(),
+        get(),
+        get(),
+        get<app.video.player.database.HorizonPlayerDatabase>().downloadItemDao(),
+        get(),
+      )
+    }
     single { app.video.player.data.youtube.SponsorBlockRepository(get(), get()) }
   }

@@ -88,6 +88,7 @@ class YouTubeStreamProxy(
         ?: "video/mp4"
     val ext =
       when {
+        cleanMime.contains("vtt") -> "vtt"
         cleanMime.contains("webm") -> "webm"
         cleanMime.startsWith("audio/") -> "m4a"
         else -> "mp4"
@@ -184,6 +185,11 @@ class YouTubeStreamProxy(
         ?: return textResponse(Response.Status.NOT_FOUND, "Stream expired", headOnly)
 
     return try {
+      if (entry.mimeType.startsWith("text/")) {
+        return serveUnboundedFallback(entry, null, headOnly).apply {
+          addHeader("Connection", "close")
+        }
+      }
       val totalLength = resolveContentLength(entry)
       val rangeHeader =
         session.headers["range"]

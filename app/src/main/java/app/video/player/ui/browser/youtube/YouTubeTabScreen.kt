@@ -93,6 +93,7 @@ fun YouTubeTabScreen(
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val config by viewModel.config.collectAsStateWithLifecycle()
+  val watchHistory by viewModel.history.collectAsStateWithLifecycle()
   val savedVideos by viewModel.saved.collectAsStateWithLifecycle()
   val subscriptions by viewModel.subscriptions.collectAsStateWithLifecycle()
 
@@ -288,6 +289,7 @@ fun YouTubeTabScreen(
                       isSaved = isSaved,
                       compact = true,
                       channelAvatarUrl = uiState.channelAvatars[video.channelId],
+                      watchProgress = uiState.watchProgress[video.videoId],
                       onClick = { viewModel.onVideoCardClick(video) },
                       onMoreClick = { viewModel.openVideoSheet(video) },
                       onToggleSave = { viewModel.toggleSaved(video) },
@@ -339,6 +341,7 @@ fun YouTubeTabScreen(
                       video = video,
                       isSaved = isSaved,
                       channelAvatarUrl = uiState.channelAvatars[video.channelId],
+                      watchProgress = uiState.watchProgress[video.videoId],
                       onClick = { viewModel.onVideoCardClick(video) },
                       onMoreClick = { viewModel.openVideoSheet(video) },
                       onToggleSave = { viewModel.toggleSaved(video) },
@@ -391,6 +394,7 @@ fun YouTubeTabScreen(
                       isSaved = isSaved,
                       compact = false,
                       channelAvatarUrl = uiState.channelAvatars[video.channelId],
+                      watchProgress = uiState.watchProgress[video.videoId],
                       onClick = { viewModel.onVideoCardClick(video) },
                       onMoreClick = { viewModel.openVideoSheet(video) },
                       onToggleSave = { viewModel.toggleSaved(video) },
@@ -467,6 +471,11 @@ fun YouTubeTabScreen(
       channelAvatarUrl = uiState.channelAvatars[selected.channelId],
       description = uiState.selectedDescription,
       isLoadingDescription = uiState.isLoadingDescription,
+      watchProgress = uiState.watchProgress[selected.videoId],
+      comments = uiState.comments,
+      commentsContinuationToken = uiState.commentsContinuationToken,
+      isLoadingComments = uiState.isLoadingComments,
+      commentsError = uiState.commentsError,
       isSaved = isSaved,
       isSubscribed = isSubscribed,
       isResolvingStream = uiState.isResolvingStream,
@@ -484,6 +493,8 @@ fun YouTubeTabScreen(
         viewModel.closeVideoSheet()
         viewModel.launchPlayback(video, option, qualities)
       },
+      onDownloadQuality = viewModel::downloadVideoQuality,
+      onLoadComments = { viewModel.loadComments() },
       onToggleSave = { viewModel.toggleSaved(selected) },
       onToggleSubscribe = { viewModel.toggleSubscription(selected.channelId, selected.channelName) },
       onOpenRelated = { nextVideo -> viewModel.onVideoCardClick(nextVideo) },
@@ -598,6 +609,12 @@ fun YouTubeTabScreen(
           checked = config.askQualityOnPlay,
           onCheckedChange = { ask -> viewModel.updateConfig { it.copy(askQualityOnPlay = ask) } },
         )
+        YouTubeToggleRow(
+          title = "Auto-play Up Next queue",
+          subtitle = "Queue related YouTube videos when starting playback",
+          checked = config.autoPlayNext,
+          onCheckedChange = { auto -> viewModel.updateConfig { it.copy(autoPlayNext = auto) } },
+        )
 
         Text(
           text = "Subscriptions (${subscriptions.size})",
@@ -633,16 +650,33 @@ fun YouTubeTabScreen(
           }
         }
 
-        OutlinedButton(
-          onClick = {
-            viewModel.clearHistory()
-            viewModel.closeSettingsSheet()
-          },
+        Row(
           modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          Icon(imageVector = Icons.RoundedFilled.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-          Spacer(Modifier.width(8.dp))
-          Text(stringResource(R.string.youtube_clear_history))
+          OutlinedButton(
+            onClick = {
+              viewModel.closeSettingsSheet()
+              viewModel.openHistorySheet()
+            },
+            modifier = Modifier.weight(1f),
+          ) {
+            Icon(imageVector = Icons.RoundedFilled.History, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("History (${watchHistory.size})")
+          }
+          OutlinedButton(
+            onClick = {
+              viewModel.clearHistory()
+              viewModel.closeSettingsSheet()
+            },
+            enabled = watchHistory.isNotEmpty(),
+            modifier = Modifier.weight(1f),
+          ) {
+            Icon(imageVector = Icons.RoundedFilled.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(stringResource(R.string.youtube_clear_history))
+          }
         }
 
         Text(
@@ -677,6 +711,68 @@ fun YouTubeTabScreen(
           }
         }
         Spacer(Modifier.height(16.dp))
+      }
+    }
+  }
+
+  if (uiState.showHistorySheet) {
+    ModalBottomSheet(
+      onDismissRequest = viewModel::closeHistorySheet,
+      sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+      Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = "Watch History (${watchHistory.size})",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+          )
+          if (watchHistory.isNotEmpty()) {
+            TextButton(onClick = viewModel::clearHistory) {
+              Text("Clear all")
+            }
+          }
+        }
+        if (watchHistory.isEmpty()) {
+          Text(
+            text = "No videos watched yet.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(vertical = 24.dp),
+          )
+        } else {
+          LazyColumn(
+            modifier = Modifier.fillMaxWidth().height(420.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            items(watchHistory, key = { it.videoId }) { video ->
+              val isSaved = savedVideos.any { it.videoId == video.videoId }
+              MeeTubeVideoListRow(
+                video = video,
+                isSaved = isSaved,
+                channelAvatarUrl = uiState.channelAvatars[video.channelId],
+                watchProgress = uiState.watchProgress[video.videoId],
+                onClick = {
+                  viewModel.closeHistorySheet()
+                  viewModel.onVideoCardClick(video)
+                },
+                onMoreClick = {
+                  viewModel.closeHistorySheet()
+                  viewModel.openVideoSheet(video)
+                },
+                onToggleSave = { viewModel.toggleSaved(video) },
+              )
+            }
+          }
+        }
+        Spacer(Modifier.height(12.dp))
       }
     }
   }

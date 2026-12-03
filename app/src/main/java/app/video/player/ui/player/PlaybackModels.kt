@@ -9,6 +9,7 @@
 
 package app.video.player.ui.player
 
+import app.video.player.data.youtube.YouTubeCaptionTrack
 import app.video.player.data.youtube.YouTubeQualityOption
 import app.video.player.utils.media.HttpUtils
 import app.video.player.utils.media.fileExtension
@@ -69,6 +70,8 @@ data class PlaybackItem(
   /** Available video quality options for in-player YouTube quality switching. */
   val youtubeQualities: List<YouTubeQualityOption> = emptyList(),
   val selectedYoutubeQualityLabel: String? = null,
+  val youtubeCaptions: List<YouTubeCaptionTrack> = emptyList(),
+  val youtubeDescription: String = "",
   /** UI identity for this queue entry; copies and moves retain it even for duplicate media. */
   val queueEntryId: Long = nextPlaybackQueueEntryId.getAndIncrement(),
 ) {

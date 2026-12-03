@@ -722,8 +722,112 @@ class YouTubeRepository(
       val root = postInnerTube("next", body, WEB_UA) ?: return@withContext YouTubeNextMetadata()
       val description = extractDescriptionFromNext(root)
       val related = extractVideoRenderers(root).filterNot { it.videoId == videoId }.take(20)
-      YouTubeNextMetadata(description = description, relatedVideos = related)
+      val commentsToken = extractCommentsTokenFromNext(root)
+      YouTubeNextMetadata(
+        description = description,
+        relatedVideos = related,
+        commentsContinuationToken = commentsToken,
+      )
     }
+
+  suspend fun fetchVideoComments(continuationToken: String): Result<YouTubeCommentsPage> =
+    withContext(Dispatchers.IO) {
+      try {
+        val body =
+          """{"context":{"client":{"clientName":"WEB","clientVersion":"2.20241126.01.00","hl":"en","gl":"IN"}},"continuation":"${jsonEscape(continuationToken)}"}"""
+        val root =
+          postInnerTube("next", body, WEB_UA)
+            ?: return@withContext Result.failure(IllegalStateException("Unable to load comments"))
+
+        val out = mutableListOf<YouTubeComment>()
+        val seenIds = mutableSetOf<String>()
+        val mutations =
+          root["frameworkUpdates"]
+            ?.jsonObject
+            ?.get("entityBatchUpdate")
+            ?.jsonObject
+            ?.get("mutations")
+            ?.jsonArray
+            .orEmpty()
+
+        mutations.forEach { entry ->
+          val payload = (entry as? JsonObject)?.get("payload")?.jsonObject ?: return@forEach
+          val cep = payload["commentEntityPayload"]?.jsonObject ?: return@forEach
+          val props = cep["properties"]?.jsonObject ?: return@forEach
+          val id = props["commentId"]?.jsonPrimitive?.contentOrNull ?: cep["key"]?.jsonPrimitive?.contentOrNull ?: return@forEach
+          val text = props["content"]?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+          if (text.isBlank()) return@forEach
+          val authorObj = cep["author"]?.jsonObject
+          val authorName =
+            authorObj?.get("displayName")?.jsonPrimitive?.contentOrNull
+              ?.ifBlank { "Viewer" }
+              ?: "Viewer"
+          val avatarUrl =
+            authorObj?.get("avatarThumbnailUrl")?.jsonPrimitive?.contentOrNull
+              ?.let(::normalizeAvatarUrl)
+              .orEmpty()
+          val published = props["publishedTime"]?.jsonPrimitive?.contentOrNull.orEmpty()
+          val toolbar = cep["toolbar"]?.jsonObject
+          val likes =
+            toolbar?.get("likeCountNotliked")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() && it != "0" }
+              ?: toolbar?.get("likeCountLiked")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() && it != "0" }
+              ?: ""
+          val replies =
+            toolbar?.get("replyCount")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() && it != "0" }
+              ?: ""
+          if (seenIds.add(id)) {
+            out.add(
+              YouTubeComment(
+                id = id,
+                author = authorName,
+                avatarUrl = avatarUrl,
+                text = text,
+                publishedText = published,
+                likeCount = likes,
+                replyCount = replies,
+              ),
+            )
+          }
+        }
+
+        val nextToken = extractContinuationToken(root)
+        Result.success(YouTubeCommentsPage(comments = out, continuationToken = nextToken))
+      } catch (cancel: CancellationException) {
+        throw cancel
+      } catch (e: Exception) {
+        Result.failure(e)
+      }
+    }
+
+  private fun extractCommentsTokenFromNext(root: JsonElement): String? {
+    fun walk(node: JsonElement): String? =
+      when (node) {
+        is JsonObject -> {
+          val sec = node["itemSectionRenderer"]?.jsonObject
+          val secId = sec?.get("sectionIdentifier")?.jsonPrimitive?.contentOrNull.orEmpty()
+          if (sec != null && secId.contains("comment", ignoreCase = true)) {
+            extractContinuationToken(sec)
+          } else {
+            var found: String? = null
+            for (v in node.values) {
+              found = walk(v)
+              if (found != null) break
+            }
+            found
+          }
+        }
+        is JsonArray -> {
+          var found: String? = null
+          for (x in node) {
+            found = walk(x)
+            if (found != null) break
+          }
+          found
+        }
+        else -> null
+      }
+    return walk(root)
+  }
 
   private fun extractDescriptionFromNext(root: JsonElement): String {
     fun walk(node: JsonElement): String? =
@@ -1017,6 +1121,7 @@ class YouTubeRepository(
 
     if (options.isEmpty()) return null
 
+    val captions = extractCaptionsFromPlayer(root)
     return YouTubeStreamResult(
       video =
         YouTubeVideoItem(
@@ -1031,7 +1136,40 @@ class YouTubeRepository(
         ),
       qualities = options.sortedByDescending { it.height },
       description = description,
+      captions = captions,
     )
+  }
+
+  private fun extractCaptionsFromPlayer(root: JsonObject): List<YouTubeCaptionTrack> {
+    val tracks =
+      root["captions"]
+        ?.jsonObject
+        ?.get("playerCaptionsTracklistRenderer")
+        ?.jsonObject
+        ?.get("captionTracks")
+        ?.jsonArray
+        .orEmpty()
+    return tracks.mapNotNull { item ->
+      val obj = item as? JsonObject ?: return@mapNotNull null
+      val rawUrl = obj["baseUrl"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+      val vttUrl =
+        if (rawUrl.contains("fmt=")) {
+          rawUrl
+        } else {
+          "$rawUrl${if (rawUrl.contains('?')) '&' else '?'}fmt=vtt"
+        }
+      val lang = obj["languageCode"]?.jsonPrimitive?.contentOrNull.orEmpty()
+      val label = extractRunText(obj["name"]) ?: lang.ifBlank { "Captions" }
+      val vssId = obj["vssId"]?.jsonPrimitive?.contentOrNull.orEmpty()
+      val kind = obj["kind"]?.jsonPrimitive?.contentOrNull.orEmpty()
+      val isAuto = vssId.startsWith("a.") || kind.equals("asr", ignoreCase = true)
+      YouTubeCaptionTrack(
+        languageCode = lang,
+        label = label,
+        url = vttUrl,
+        isAutoGenerated = isAuto,
+      )
+    }
   }
 
   private suspend fun isStreamPlayableEndToEnd(
@@ -1693,6 +1831,24 @@ class YouTubeRepository(
             }
 
             if (options.isEmpty()) return@use null
+            val invidiousCaptions =
+              obj["captions"]
+                ?.jsonArray
+                .orEmpty()
+                .mapNotNull { capElem ->
+                  val capObj = capElem as? JsonObject ?: return@mapNotNull null
+                  val rawCapUrl = capObj["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                  val absUrl = if (rawCapUrl.startsWith("http")) rawCapUrl else "$base$rawCapUrl"
+                  val label = capObj["label"]?.jsonPrimitive?.contentOrNull ?: "Captions"
+                  val lang = capObj["language_code"]?.jsonPrimitive?.contentOrNull ?: "en"
+                  YouTubeCaptionTrack(
+                    languageCode = lang,
+                    label = label,
+                    url = absUrl,
+                    isAutoGenerated = label.contains("auto", ignoreCase = true),
+                  )
+                }
+
             YouTubeStreamResult(
               video =
                 YouTubeVideoItem(
@@ -1707,6 +1863,7 @@ class YouTubeRepository(
                 ),
               qualities = options.sortedByDescending { it.height },
               description = obj["description"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+              captions = invidiousCaptions,
             )
           }
         }.getOrNull()
@@ -1771,10 +1928,23 @@ class YouTubeRepository(
               options.add(YouTubeQualityOption("Audio Only", 0, bestAudio, mimeType = "audio/mp4", isAudioOnly = true))
             }
             if (options.isEmpty()) return@use null
+            val pipedCaptions =
+              obj["subtitles"]
+                ?.jsonArray
+                .orEmpty()
+                .mapNotNull { subElem ->
+                  val subObj = subElem as? JsonObject ?: return@mapNotNull null
+                  val subUrl = subObj["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                  val lang = subObj["code"]?.jsonPrimitive?.contentOrNull ?: "en"
+                  val label = subObj["name"]?.jsonPrimitive?.contentOrNull ?: lang
+                  val isAuto = subObj["autoGenerated"]?.jsonPrimitive?.booleanOrNull == true
+                  YouTubeCaptionTrack(languageCode = lang, label = label, url = subUrl, isAutoGenerated = isAuto)
+                }
             YouTubeStreamResult(
               video = YouTubeVideoItem(videoId, title, uploader, durationSeconds = duration, durationText = formatDuration(duration), thumbnailUrl = thumb),
               qualities = options.sortedByDescending { it.height },
               description = pipedDesc,
+              captions = pipedCaptions,
             )
           }
         }.getOrNull()
