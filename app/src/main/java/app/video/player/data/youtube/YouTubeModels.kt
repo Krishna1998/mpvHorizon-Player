@@ -163,6 +163,12 @@ class YouTubeTabStore(
   private val _subscriptions = MutableStateFlow(loadList<YouTubeChannelSubscription>(KEY_SUBSCRIPTIONS))
   val subscriptions: StateFlow<List<YouTubeChannelSubscription>> = _subscriptions.asStateFlow()
 
+  fun loadCachedSubscriptionsFeed(): List<YouTubeVideoItem> = loadList(KEY_CACHED_SUB_FEED)
+
+  fun saveCachedSubscriptionsFeed(items: List<YouTubeVideoItem>) {
+    saveList(KEY_CACHED_SUB_FEED, items.take(150))
+  }
+
   fun updateConfig(transform: (YouTubeTabConfig) -> YouTubeTabConfig) {
     val updated = transform(_config.value)
     _config.value = updated
@@ -433,5 +439,6 @@ class YouTubeTabStore(
     private const val KEY_HISTORY = "watch_history_json"
     private const val KEY_SAVED = "saved_videos_json"
     private const val KEY_SUBSCRIPTIONS = "subscriptions_json"
+    private const val KEY_CACHED_SUB_FEED = "cached_sub_feed_json"
   }
 }

@@ -140,13 +140,16 @@ class YouTubeViewModel(
     avatarJob?.cancel()
     avatarJob =
       viewModelScope.launch {
-        val resolved = repository.fetchChannelAvatars(distinct, existingAvatars = _uiState.value.channelAvatars)
-        if (resolved.isNotEmpty()) {
-          store.updateSubscriptionAvatars(resolved)
-          _uiState.update { state ->
-            state.copy(channelAvatars = state.channelAvatars + resolved)
-          }
-        }
+        repository.fetchChannelAvatars(
+          channelIds = distinct,
+          existingAvatars = _uiState.value.channelAvatars,
+          onBatchResolved = { batch ->
+            store.updateSubscriptionAvatars(batch)
+            _uiState.update { state ->
+              state.copy(channelAvatars = state.channelAvatars + batch)
+            }
+          },
+        )
       }
   }
 
@@ -289,14 +292,39 @@ class YouTubeViewModel(
         null
       }
 
-    _uiState.update {
-      it.copy(
-        isLoading = true,
-        errorMessage = null,
-        channelContinuationToken = null,
-        isLoadingMore = false,
-      )
+    val cachedAllSubsFeed =
+      if (singleSub == null) {
+        if (rawFeedVideos.isNotEmpty() && _uiState.value.selectedSubscriptionChannelId == null && _uiState.value.activeSearchLabel.isBlank()) {
+          rawFeedVideos
+        } else {
+          store.loadCachedSubscriptionsFeed()
+        }
+      } else {
+        emptyList()
+      }
+
+    if (singleSub == null && cachedAllSubsFeed.isNotEmpty()) {
+      rawFeedVideos = cachedAllSubsFeed
+      _uiState.update {
+        it.copy(
+          videos = filterShorts(cachedAllSubsFeed),
+          isLoading = false,
+          errorMessage = null,
+          channelContinuationToken = null,
+          isLoadingMore = false,
+        )
+      }
+    } else {
+      _uiState.update {
+        it.copy(
+          isLoading = true,
+          errorMessage = null,
+          channelContinuationToken = null,
+          isLoadingMore = false,
+        )
+      }
     }
+
     feedJob =
       viewModelScope.launch {
         if (singleSub != null) {
@@ -331,6 +359,7 @@ class YouTubeViewModel(
             .fetchSubscriptionsFeed(allSubs)
             .onSuccess { items ->
               rawFeedVideos = items
+              store.saveCachedSubscriptionsFeed(items)
               val filtered = filterShorts(items)
               _uiState.update {
                 it.copy(
@@ -346,11 +375,13 @@ class YouTubeViewModel(
                 )
               }
             }.onFailure { err ->
-              _uiState.update {
-                it.copy(
-                  isLoading = false,
-                  errorMessage = err.message ?: "Unable to load subscriptions feed",
-                )
+              if (rawFeedVideos.isEmpty()) {
+                _uiState.update {
+                  it.copy(
+                    isLoading = false,
+                    errorMessage = err.message ?: "Unable to load subscriptions feed",
+                  )
+                }
               }
             }
         }
