@@ -1074,7 +1074,8 @@ class YouTubeRepository(
 
     // Probe tail byte ranges in parallel: YouTube PoToken-gates adaptive streams past ~10s (HTTP 403)
     // while ANDROID progressive muxed formats (itag=18) allow full-file seeking to the last byte.
-    val (adaptiveAudioOk, adaptiveVideoOk, muxedOk) =
+    // For live streams or HLS-only responses, verify the HLS manifest/variant is actually reachable.
+    val (adaptiveAudioOk, adaptiveVideoOk, muxedOk, hlsOk) =
       coroutineScope {
         val topAdaptiveVideo = adaptiveVideoFormats.firstOrNull()
         val topMuxed = muxedFormats.firstOrNull()
@@ -1106,7 +1107,15 @@ class YouTubeRepository(
               false
             }
           }
-        Triple(audioCheck.await(), videoCheck.await(), muxCheck.await())
+        val hlsCheck =
+          async {
+            if (!hlsUrl.isNullOrBlank()) {
+              isHlsManifestPlayable(hlsUrl, userAgent, useAuthCookies = sendSessionAuth)
+            } else {
+              false
+            }
+          }
+        listOf(audioCheck.await(), videoCheck.await(), muxCheck.await(), hlsCheck.await())
       }
 
     val options = mutableListOf<YouTubeQualityOption>()
@@ -1165,7 +1174,7 @@ class YouTubeRepository(
       }
     }
 
-    if (!hlsUrl.isNullOrBlank()) {
+    if (hlsOk && !hlsUrl.isNullOrBlank()) {
       options.add(
         YouTubeQualityOption(
           label = if (isLive) "Live HLS" else "Auto (HLS)",
@@ -1222,7 +1231,7 @@ class YouTubeRepository(
           channelName = author,
           channelId = channelId,
           durationSeconds = durationSec,
-          durationText = formatDuration(durationSec),
+          durationText = if (isLive) "LIVE" else formatDuration(durationSec),
           thumbnailUrl = thumb,
           isLive = isLive,
         ),
@@ -1317,6 +1326,60 @@ class YouTubeRepository(
       throw cancel
     } catch (e: Exception) {
       Log.w(TAG, "Tail probe failed: ${e.message}")
+      false
+    }
+  }
+
+  private suspend fun isHlsManifestPlayable(
+    url: String,
+    userAgent: String,
+    useAuthCookies: Boolean = false,
+  ): Boolean {
+    return try {
+      val httpClient = if (useAuthCookies) client else cookieFreeClient
+      val req =
+        Request
+          .Builder()
+          .url(url)
+          .header("User-Agent", userAgent)
+          .get()
+          .build()
+      val masterBody =
+        httpClient.newCall(req).awaitResponse().use { resp ->
+          if (!resp.isSuccessful) {
+            Log.w(TAG, "HLS master manifest probe returned HTTP ${resp.code}")
+            return@use null
+          }
+          resp.body.string().takeIf { it.contains("#EXTM3U") }
+        } ?: return false
+
+      val firstVariantUrl =
+        masterBody
+          .lineSequence()
+          .map { it.trim() }
+          .firstOrNull { line ->
+            line.isNotEmpty() && !line.startsWith("#") &&
+              (line.startsWith("http://", ignoreCase = true) || line.startsWith("https://", ignoreCase = true))
+          } ?: return true
+
+      val variantReq =
+        Request
+          .Builder()
+          .url(firstVariantUrl)
+          .header("User-Agent", userAgent)
+          .get()
+          .build()
+      httpClient.newCall(variantReq).awaitResponse().use { resp ->
+        if (!resp.isSuccessful) {
+          Log.w(TAG, "HLS variant probe returned HTTP ${resp.code}")
+          return@use false
+        }
+        resp.body.string().contains("#EXTM3U")
+      }
+    } catch (cancel: CancellationException) {
+      throw cancel
+    } catch (e: Exception) {
+      Log.w(TAG, "HLS probe failed: ${e.message}")
       false
     }
   }

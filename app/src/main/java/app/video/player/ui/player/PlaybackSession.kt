@@ -2616,7 +2616,9 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
       setPropertyString("demuxer-max-bytes", demuxerCache)
       setPropertyString("demuxer-max-back-bytes", demuxerBackCache)
       setPropertyString("tls-verify", "yes")
-      setPropertyString("tls-ca-file", "${context.filesDir.path}/cacert.pem")
+      ensureCaCertificateBundle(context)?.let { caBundle ->
+        setPropertyString("tls-ca-file", caBundle.absolutePath)
+      }
       // Recover boundedly from transient HTTP/TLS disconnects, including non-seekable live inputs.
       // Do not use reconnect_at_eof globally: a legitimate VOD EOF must still finish normally.
       setPropertyString(
@@ -2640,6 +2642,43 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
           "reconnect_streamed=1,reconnect_delay_max=5,reconnect_max_retries=5,reconnect_delay_total_max=20",
       )
     }
+  }
+
+  private fun ensureCaCertificateBundle(context: Context): File? {
+    val bundleFile = File(context.filesDir, "cacert.pem")
+    if (bundleFile.isFile && bundleFile.length() > 4_096L) return bundleFile
+    return runCatching {
+      val tmf =
+        javax.net.ssl.TrustManagerFactory.getInstance(
+          javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm(),
+        )
+      tmf.init(null as java.security.KeyStore?)
+      val x509 = tmf.trustManagers.filterIsInstance<javax.net.ssl.X509TrustManager>().firstOrNull()
+        ?: return@runCatching null
+      val tmpFile = File(context.filesDir, "cacert.pem.tmp")
+      tmpFile.bufferedWriter(Charsets.US_ASCII).use { writer ->
+        for (cert in x509.acceptedIssuers) {
+          val encoded = android.util.Base64.encodeToString(cert.encoded, android.util.Base64.NO_WRAP)
+          writer.appendLine("-----BEGIN CERTIFICATE-----")
+          var i = 0
+          while (i < encoded.length) {
+            val end = minOf(i + 64, encoded.length)
+            writer.appendLine(encoded.substring(i, end))
+            i = end
+          }
+          writer.appendLine("-----END CERTIFICATE-----")
+        }
+      }
+      if (tmpFile.length() > 0L) {
+        tmpFile.renameTo(bundleFile)
+        bundleFile
+      } else {
+        tmpFile.delete()
+        null
+      }
+    }.onFailure { error ->
+      Log.w(TAG, "Failed to export Android CA certificates for libmpv TLS", error)
+    }.getOrNull()
   }
 
   private fun String.requiresStreamingOptions(): Boolean {
