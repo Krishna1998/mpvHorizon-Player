@@ -137,16 +137,17 @@ class AppearancePreferences(
   val playerButtonsBackgroundOpacity = preferenceStore.getFloat("player_buttons_background_opacity", 0.55f)
   val showProfileTab = preferenceStore.getBoolean("show_profile_tab", false)
   val showNetworkTab = preferenceStore.getBoolean("show_network_tab", true)
+  val showYouTubeTab = preferenceStore.getBoolean("show_youtube_tab", true)
   val profileName = preferenceStore.getString("profile_name", "")
   val profileImagePath = preferenceStore.getString("profile_image_path", "")
   val showJellyfinTab = preferenceStore.getBoolean("show_jellyfin_tab", false)
   /** Persistent visual order of bottom navigation tabs. Home remains the root destination. */
   val bottomNavigationOrder = preferenceStore.getObject(
     key = "bottom_navigation_tab_order",
-    defaultValue = listOf("HOME", "MOVIES", "MUSIC", "NETWORK"),
+    defaultValue = listOf("HOME", "MOVIES", "MUSIC", "NETWORK", "YOUTUBE"),
     serializer = { order -> order.joinToString(",") },
     deserializer = { stored ->
-      val defaults = listOf("HOME", "MOVIES", "MUSIC", "NETWORK")
+      val defaults = listOf("HOME", "MOVIES", "MUSIC", "NETWORK", "YOUTUBE")
       val parsed = stored.split(",").map(String::trim).filter { it in defaults }.distinct()
       listOf("HOME") + parsed.filterNot { it == "HOME" } + defaults.drop(1).filterNot { it in parsed }
     },

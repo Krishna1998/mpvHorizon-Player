@@ -253,6 +253,7 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
     val localMusicTabs by musicLibraryViewModel.visibleTabs.collectAsStateWithLifecycle()
     val showProfileTab by appearancePreferences.showProfileTab.collectAsState()
     val showNetworkTab by appearancePreferences.showNetworkTab.collectAsState()
+    val showYouTubeTab by appearancePreferences.showYouTubeTab.collectAsState()
     val liquidGlassEnabled by appearancePreferences.liquidGlassEnabled.collectAsState()
     val progressiveNavigationBlur by appearancePreferences.progressiveNavigationBlur.collectAsState()
     val appBackgroundBackdrop = LocalAppBackgroundBackdrop.current
@@ -279,10 +280,11 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
     val enabledBottomNavTabs by appearancePreferences.enabledBottomNavTabs.collectAsState()
     val bottomNavBarStyle by appearancePreferences.bottomNavigationBarStyle.collectAsState()
     val visibleTabs =
-      remember(showProfileTab, showNetworkTab, bottomNavigationOrder, enabledBottomNavTabs) {
+      remember(showProfileTab, showNetworkTab, showYouTubeTab, bottomNavigationOrder, enabledBottomNavTabs) {
         mainNavigationTabs(
           showProfile = showProfileTab,
           showNetwork = showNetworkTab,
+          showYouTube = showYouTubeTab,
           order = bottomNavigationOrder,
           enabledTabs = enabledBottomNavTabs,
         )
@@ -1592,6 +1594,7 @@ private const val TV_TAB_FOCUS_RETRY_MS = 100L
 internal fun mainNavigationTabs(
   showProfile: Boolean,
   showNetwork: Boolean = true,
+  showYouTube: Boolean = true,
   order: List<String> = emptyList(),
   enabledTabs: Set<String> = setOf("HOME", "MOVIES", "MUSIC", "NETWORK"),
 ): List<MainScreen.MainTab> {
@@ -1600,7 +1603,7 @@ internal fun mainNavigationTabs(
     if ("MOVIES" in enabledTabs || "VIDEOS" in enabledTabs) add(MainScreen.MainTab.MOVIES)
     if ("MUSIC" in enabledTabs) add(MainScreen.MainTab.MUSIC)
     if (showNetwork && "NETWORK" in enabledTabs) add(MainScreen.MainTab.NETWORK)
-    add(MainScreen.MainTab.YOUTUBE)
+    if (showYouTube) add(MainScreen.MainTab.YOUTUBE)
     if (showProfile) add(MainScreen.MainTab.PROFILE)
   }
   val byName = available.associateBy { it.name }

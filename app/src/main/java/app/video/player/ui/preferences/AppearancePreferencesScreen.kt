@@ -1588,19 +1588,26 @@ object AppearancePreferencesScreen : Screen {
           item {
             val savedOrder by preferences.bottomNavigationOrder.collectAsState()
             val enabledTabs by preferences.enabledBottomNavTabs.collectAsState()
-            val names = listOf("HOME", "MOVIES", "MUSIC", "NETWORK")
+            val showYouTubeTab by preferences.showYouTubeTab.collectAsState()
+            val names = listOf("HOME", "MOVIES", "MUSIC", "NETWORK", "YOUTUBE")
             val ordered =
               listOf("HOME") +
                 (savedOrder.filter { it in names } + names)
                   .distinct()
                   .filterNot { it == "HOME" }
             val tabItems = ordered.map { id ->
-              val isEnabled = id == "HOME" || id in enabledTabs
+              val isEnabled =
+                when (id) {
+                  "HOME" -> true
+                  "YOUTUBE" -> showYouTubeTab
+                  else -> id in enabledTabs
+                }
               when (id) {
                 "HOME" -> ReorderableTabItem(id, stringResource(R.string.pref_nav_home_title), stringResource(R.string.pref_nav_home_summary), true, required = true)
                 "MOVIES" -> ReorderableTabItem(id, stringResource(R.string.ui_movies), stringResource(R.string.ui_movies), isEnabled, required = false, titleRes = R.string.ui_movies)
                 "VIDEOS" -> ReorderableTabItem(id, stringResource(R.string.ui_videos), stringResource(R.string.ui_videos), isEnabled, required = false, titleRes = R.string.ui_videos)
                 "MUSIC" -> ReorderableTabItem(id, stringResource(R.string.ui_music), stringResource(R.string.ui_music), isEnabled, required = false, titleRes = R.string.ui_music)
+                "YOUTUBE" -> ReorderableTabItem(id, stringResource(R.string.ui_youtube), "Ad-free YouTube subscriptions, watch history & SponsorBlock", isEnabled, required = false, titleRes = R.string.ui_youtube)
                 else -> ReorderableTabItem(id, stringResource(R.string.pref_nav_network_title), stringResource(R.string.pref_nav_network_summary), isEnabled, required = false, titleRes = R.string.pref_nav_network_title)
               }
             }
@@ -1608,9 +1615,13 @@ object AppearancePreferencesScreen : Screen {
               ReorderableTabPreferences(
                 tabs = tabItems,
                 onEnabledChange = { id, enabled ->
-                  if (id != "HOME") {
-                    val next = if (enabled) enabledTabs + id else enabledTabs - id
-                    preferences.enabledBottomNavTabs.set(next + "HOME")
+                  when (id) {
+                    "HOME" -> Unit
+                    "YOUTUBE" -> preferences.showYouTubeTab.set(enabled)
+                    else -> {
+                      val next = if (enabled) enabledTabs + id else enabledTabs - id
+                      preferences.enabledBottomNavTabs.set(next + "HOME")
+                    }
                   }
                 },
                 onMove = { id, destination ->
