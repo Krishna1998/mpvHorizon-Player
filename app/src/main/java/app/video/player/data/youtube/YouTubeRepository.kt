@@ -316,6 +316,70 @@ class YouTubeRepository(
       }
     }
 
+  /**
+   * Fetches subscribed channels from the user's signed-in YouTube WebView session via InnerTube
+   * (`FEchannels` with continuation pages, falling back to `guide` when needed).
+   */
+  suspend fun fetchAccountSubscriptions(): Result<List<YouTubeChannelSubscription>> =
+    withContext(Dispatchers.IO) {
+      if (!YouTubeAuthHelper.hasAuthenticatedSession()) {
+        return@withContext Result.failure(IllegalStateException("Not signed into YouTube"))
+      }
+      try {
+        val collected = linkedMapOf<String, YouTubeChannelSubscription>()
+        val clientJson = """{"clientName":"WEB","clientVersion":"2.20250312.04.00","hl":"en","gl":"IN"}"""
+        var continuation: String? = null
+        var page = 0
+        do {
+          val body =
+            if (continuation == null) {
+              """{"context":{"client":$clientJson},"browseId":"FEchannels"}"""
+            } else {
+              """{"context":{"client":$clientJson},"continuation":"${jsonEscape(continuation)}"}"""
+            }
+          val root =
+            postInnerTube(
+              endpoint = "browse",
+              jsonBody = body,
+              userAgent = WEB_UA,
+              useAuthCookies = true,
+            ) ?: break
+          extractChannelSubscriptions(root).forEach { sub ->
+            collected.putIfAbsent(sub.channelId, sub)
+          }
+          val nextToken = extractContinuationToken(root)
+          continuation = if (nextToken != null && nextToken != continuation) nextToken else null
+          page++
+        } while (continuation != null && page < 20)
+
+        if (collected.isEmpty()) {
+          val guideRoot =
+            postInnerTube(
+              endpoint = "guide",
+              jsonBody = """{"context":{"client":$clientJson}}""",
+              userAgent = WEB_UA,
+              useAuthCookies = true,
+            )
+          if (guideRoot != null) {
+            extractChannelSubscriptions(guideRoot).forEach { sub ->
+              collected.putIfAbsent(sub.channelId, sub)
+            }
+          }
+        }
+
+        val list = collected.values.sortedBy { it.name.lowercase() }
+        if (list.isEmpty()) {
+          Result.failure(IllegalStateException("Could not load subscriptions from YouTube Account"))
+        } else {
+          Result.success(list)
+        }
+      } catch (cancel: CancellationException) {
+        throw cancel
+      } catch (e: Exception) {
+        Result.failure(e)
+      }
+    }
+
   suspend fun fetchChannelVideosPage(
     channel: YouTubeChannelSubscription,
     continuationToken: String? = null,
@@ -1348,6 +1412,82 @@ class YouTubeRepository(
 
     walk(root, insideShortsContainer = false)
     return out
+  }
+
+  private fun extractChannelSubscriptions(root: JsonElement): List<YouTubeChannelSubscription> {
+    val out = linkedMapOf<String, YouTubeChannelSubscription>()
+    val channelKeys =
+      setOf(
+        "channelRenderer",
+        "gridChannelRenderer",
+        "compactChannelRenderer",
+        "channelListItemRenderer",
+        "guideEntryRenderer",
+      )
+
+    fun parseChannelObject(obj: JsonObject): YouTubeChannelSubscription? {
+      val cid =
+        (
+          obj["channelId"]?.jsonPrimitive?.contentOrNull
+            ?: obj["navigationEndpoint"]
+              ?.jsonObject
+              ?.get("browseEndpoint")
+              ?.jsonObject
+              ?.get("browseId")
+              ?.jsonPrimitive
+              ?.contentOrNull
+        )?.trim().orEmpty()
+      if (!cid.startsWith("UC") || cid.length < 20) return null
+
+      val name =
+        extractRunText(obj["title"])
+          ?: extractRunText(obj["formattedTitle"])
+          ?: extractRunText(obj["displayName"])
+          ?: cid
+      val avatar =
+        (
+          obj["thumbnail"]?.jsonObject?.get("thumbnails")
+            ?: obj["avatar"]?.jsonObject?.get("thumbnails")
+        )
+          ?.jsonArray
+          ?.lastOrNull()
+          ?.jsonObject
+          ?.get("url")
+          ?.jsonPrimitive
+          ?.contentOrNull
+          ?.let(::normalizeAvatarUrl)
+          .orEmpty()
+      if (avatar.isNotBlank()) {
+        channelAvatarCache[cid] = avatar
+      }
+      return YouTubeChannelSubscription(
+        channelId = cid,
+        name = name,
+        url = "https://www.youtube.com/channel/$cid",
+        avatarUrl = avatar,
+      )
+    }
+
+    fun walk(node: JsonElement) {
+      when (node) {
+        is JsonObject -> {
+          for ((key, value) in node) {
+            if (key in channelKeys && value is JsonObject) {
+              parseChannelObject(value)?.let { sub ->
+                out.putIfAbsent(sub.channelId, sub)
+              }
+            } else {
+              walk(value)
+            }
+          }
+        }
+        is JsonArray -> node.forEach(::walk)
+        else -> Unit
+      }
+    }
+
+    walk(root)
+    return out.values.toList()
   }
 
   private fun extractContinuationToken(root: JsonElement): String? {

@@ -847,8 +847,21 @@ fun YouTubeTabScreen(
                 viewModel.closeSettingsSheet()
               },
             ) {
-              Text("Sign out")
+              Text("Sign out", maxLines = 1)
             }
+          }
+        }
+        if (uiState.hasYouTubeSession) {
+          OutlinedButton(
+            onClick = {
+              viewModel.syncAccountSubscriptions(silent = false, forceFeedReload = true)
+              viewModel.closeSettingsSheet()
+            },
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Icon(imageVector = Icons.RoundedFilled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Sync Subscriptions from YouTube Account", maxLines = 1, overflow = TextOverflow.Ellipsis)
           }
         }
         Spacer(Modifier.height(16.dp))

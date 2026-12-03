@@ -102,6 +102,7 @@ class YouTubeViewModel(
   private var streamJob: Job? = null
   private var commentsJob: Job? = null
   private var avatarJob: Job? = null
+  private var accountSyncJob: Job? = null
   private var rawFeedVideos: List<YouTubeVideoItem> = emptyList()
 
   init {
@@ -139,6 +140,9 @@ class YouTubeViewModel(
     }
     loadSubscriptionsFeed()
     resolveMissingAvatars(store.subscriptions.value.map { it.channelId })
+    if (YouTubeAuthHelper.hasAuthenticatedSession()) {
+      syncAccountSubscriptions(silent = true)
+    }
     refreshWatchProgress()
     viewModelScope.launch {
       PlaybackStateEvents.changes.collect { changedId ->
@@ -282,7 +286,11 @@ class YouTubeViewModel(
     if (state.activeSearchLabel.isNotBlank()) {
       search(state.activeSearchLabel)
     } else if (state.selectedCategory == YouTubeFeedCategory.SUBSCRIPTIONS) {
-      loadSubscriptionsFeed(state.selectedSubscriptionChannelId)
+      if (state.selectedSubscriptionChannelId == null && YouTubeAuthHelper.hasAuthenticatedSession()) {
+        syncAccountSubscriptions(silent = true, forceFeedReload = true)
+      } else {
+        loadSubscriptionsFeed(state.selectedSubscriptionChannelId)
+      }
     } else {
       selectCategory(state.selectedCategory)
     }
@@ -599,6 +607,62 @@ class YouTubeViewModel(
     _uiState.update { it.copy(verifyDialogUrl = targetUrl) }
   }
 
+  fun syncAccountSubscriptions(
+    silent: Boolean = false,
+    forceFeedReload: Boolean = false,
+  ) {
+    if (!YouTubeAuthHelper.hasAuthenticatedSession()) {
+      if (!silent) {
+        _uiState.update { it.copy(statusBanner = "Sign in to your YouTube Account first to sync subscriptions") }
+      }
+      return
+    }
+    accountSyncJob?.cancel()
+    accountSyncJob =
+      viewModelScope.launch {
+        if (!silent) {
+          _uiState.update { it.copy(statusBanner = "Syncing subscriptions from YouTube Account...") }
+        }
+        repository
+          .fetchAccountSubscriptions()
+          .onSuccess { synced ->
+            val added = store.mergeImportedSubscriptions(synced)
+            val syncedAvatars =
+              synced
+                .filter { it.avatarUrl.isNotBlank() }
+                .associate { it.channelId to it.avatarUrl }
+            _uiState.update { state ->
+              state.copy(
+                hasYouTubeSession = true,
+                channelAvatars = state.channelAvatars + syncedAvatars,
+                statusBanner =
+                  if (silent) {
+                    state.statusBanner
+                  } else if (added > 0) {
+                    "Synced $added new channel(s) (${synced.size} total in YouTube Account)"
+                  } else {
+                    "Subscriptions up to date (${synced.size} channels in YouTube Account)"
+                  },
+              )
+            }
+            if ((added > 0 || forceFeedReload) && _uiState.value.selectedCategory == YouTubeFeedCategory.SUBSCRIPTIONS) {
+              loadSubscriptionsFeed()
+            } else if (forceFeedReload) {
+              refreshCurrent()
+            }
+            resolveMissingAvatars(store.subscriptions.value.map { it.channelId })
+          }.onFailure { err ->
+            if (!silent) {
+              _uiState.update {
+                it.copy(statusBanner = "Subscription sync failed: ${err.message ?: "Unable to fetch channels"}")
+              }
+            } else if (forceFeedReload && _uiState.value.selectedCategory == YouTubeFeedCategory.SUBSCRIPTIONS) {
+              loadSubscriptionsFeed(_uiState.value.selectedSubscriptionChannelId)
+            }
+          }
+      }
+  }
+
   fun finishVerificationDialog(retryCurrentVideo: Boolean) {
     YouTubeAuthHelper.flushCookies()
     repository.invalidateSessionCaches()
@@ -609,6 +673,9 @@ class YouTubeViewModel(
         verifyDialogUrl = null,
         hasYouTubeSession = hasSession,
       )
+    }
+    if (hasSession) {
+      syncAccountSubscriptions(silent = retryCurrentVideo && selected != null)
     }
     if (retryCurrentVideo && selected != null) {
       openVideoSheet(selected)

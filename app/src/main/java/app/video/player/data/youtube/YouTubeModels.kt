@@ -388,9 +388,18 @@ class YouTubeTabStore(
       val byId = current.associateBy { it.channelId }.toMutableMap()
       imported.forEach { entry ->
         val cid = entry.channelId.trim()
-        if (cid.isNotBlank() && !byId.containsKey(cid)) {
-          byId[cid] = entry.copy(channelId = cid, name = entry.name.ifBlank { cid })
-          addedCount++
+        if (cid.isNotBlank()) {
+          val existing = byId[cid]
+          if (existing == null) {
+            byId[cid] = entry.copy(channelId = cid, name = entry.name.ifBlank { cid })
+            addedCount++
+          } else {
+            val resolvedAvatar = existing.avatarUrl.ifBlank { entry.avatarUrl }
+            val resolvedName = if (existing.name == cid && entry.name.isNotBlank()) entry.name else existing.name
+            if (resolvedAvatar != existing.avatarUrl || resolvedName != existing.name) {
+              byId[cid] = existing.copy(name = resolvedName, avatarUrl = resolvedAvatar)
+            }
+          }
         }
       }
       val next = byId.values.sortedBy { it.name.lowercase() }
