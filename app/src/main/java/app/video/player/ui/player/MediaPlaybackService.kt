@@ -269,7 +269,7 @@ class MediaPlaybackService :
     }
   }
 
-  private val binder = MediaPlaybackBinder()
+  private val binder = MediaPlaybackBinder(this)
   private lateinit var mediaSession: MediaSessionCompat
   private val playerPreferences: PlayerPreferences by inject()
   private val advancedPreferences: AdvancedPreferences by inject()
@@ -419,8 +419,16 @@ class MediaPlaybackService :
       }
     }
 
-  inner class MediaPlaybackBinder : Binder() {
-    fun getService() = this@MediaPlaybackService
+  class MediaPlaybackBinder(
+    service: MediaPlaybackService,
+  ) : Binder() {
+    private val serviceRef = WeakReference(service)
+
+    fun getService(): MediaPlaybackService? = serviceRef.get()
+
+    internal fun clear() {
+      serviceRef.clear()
+    }
   }
 
   fun isForegroundReady(): Boolean = foregroundReady
@@ -2243,6 +2251,7 @@ class MediaPlaybackService :
       Log.e(TAG, "Error in onDestroy", e)
     } finally {
       isServiceRunning = false
+      binder.clear()
       if (activeInstance === this) activeInstance = null
       stopDetachedPlaybackIfNeeded()
       handingBackToActivity = false

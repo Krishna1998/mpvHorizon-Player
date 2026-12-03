@@ -7522,7 +7522,7 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
           serviceBound = false
           return
         }
-        mediaPlaybackService = binder.getService()
+        mediaPlaybackService = binder.getService() ?: return
         serviceBound = true
         Log.d(TAG, "Service connected")
         syncBackgroundPlaybackService(updateThumbnail = true)
