@@ -606,6 +606,102 @@ fun MusicLibraryContent(
               isSingleSelection = activeSelectionManager.isSingleSelection,
               onInfoClick = if (selectedTab == MusicTab.SONGS || selectedTab == MusicTab.FAVORITES) showSongSelectionInfo else null,
               titleTrailing = null,
+              subCategoryContent = if (!activeSelectionManager.isInSelectionMode && visibleTabs.size > 1) {
+                {
+                  LazyRow(
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .padding(start = 8.dp, end = 8.dp, top = 2.dp, bottom = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    items(visibleTabs.size, key = { visibleTabs[it].name }) { index ->
+                      val tab = visibleTabs[index]
+                      val isSelected = pagerState.currentPage == index
+                      val count = when (tab) {
+                        MusicTab.SONGS -> songs.size
+                        MusicTab.ALBUMS -> albums.size
+                        MusicTab.ARTISTS -> artists.size
+                        MusicTab.PLAYLISTS -> playlists.size
+                        MusicTab.FAVORITES -> favoriteSongs.size
+                        MusicTab.FOLDERS -> null
+                      }
+                      val tabIcon = when (tab) {
+                        MusicTab.SONGS -> Icons.RoundedFilled.Audiotrack
+                        MusicTab.ALBUMS -> Icons.RoundedFilled.VideoLibrary
+                        MusicTab.ARTISTS -> Icons.RoundedFilled.Person
+                        MusicTab.PLAYLISTS -> Icons.RoundedFilled.QueueMusic
+                        MusicTab.FOLDERS -> Icons.RoundedFilled.Folder
+                        MusicTab.FAVORITES -> Icons.RoundedFilled.Favorite
+                      }
+                      val pillShape = RoundedCornerShape(14.dp)
+                      val pillContainerColor by androidx.compose.animation.animateColorAsState(
+                        targetValue = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.82f),
+                        animationSpec = app.video.player.ui.theme.AppMotion.Effect.Color,
+                        label = "music_tab_pill_bg",
+                      )
+                      val pillContentColor by androidx.compose.animation.animateColorAsState(
+                        targetValue = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        animationSpec = app.video.player.ui.theme.AppMotion.Effect.Color,
+                        label = "music_tab_pill_fg",
+                      )
+                      Surface(
+                        modifier = Modifier
+                          .clip(pillShape)
+                          .clickable {
+                            if (selectedTab != tab) navigationHaptics.selection(true)
+                            musicViewModel.setTab(tab)
+                          },
+                        shape = pillShape,
+                        color = pillContainerColor,
+                        border = if (!isSelected) {
+                          BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                        } else null,
+                        shadowElevation = if (isSelected) 3.dp else 0.dp,
+                      ) {
+                        Row(
+                          modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                          verticalAlignment = Alignment.CenterVertically,
+                          horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                          Icon(
+                            imageVector = tabIcon,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = pillContentColor,
+                          )
+                          Text(
+                            text = stringResource(tab.titleRes),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = pillContentColor,
+                            maxLines = 1,
+                            softWrap = false,
+                          )
+                          if (count != null && count > 0) {
+                            Surface(
+                              shape = CircleShape,
+                              color = if (isSelected) {
+                                MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.22f)
+                              } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                              },
+                            ) {
+                              Text(
+                                text = count.toString(),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = pillContentColor,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                              )
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              } else null,
             )
           }
         }
@@ -795,8 +891,6 @@ fun MusicLibraryContent(
   ) { innerPadding ->
     val topBarPadding = innerPadding.calculateTopPadding()
     val bodyPadding = innerPadding.withoutTop()
-    val density = LocalDensity.current
-    var tabPillsHeight by remember { mutableStateOf(48.dp) }
 
     Box(
       modifier = Modifier
@@ -809,7 +903,7 @@ fun MusicLibraryContent(
           .padding(bodyPadding),
       ) {
         CompositionLocalProvider(
-          LocalBrowserTopBarContentPadding provides (topBarPadding + tabPillsHeight),
+          LocalBrowserTopBarContentPadding provides topBarPadding,
         ) {
           PullRefreshBox(
             isRefreshing = isRefreshing,
@@ -964,105 +1058,6 @@ fun MusicLibraryContent(
             }
           }
         }
-        }
-
-        // Floating translucent Music sub-tab pills right below BrowserTopBar so lists scroll behind both.
-        LazyRow(
-          modifier = Modifier
-            .align(Alignment.TopStart)
-            .fillMaxWidth()
-            .padding(top = topBarPadding)
-            .onSizeChanged { size ->
-              tabPillsHeight = with(density) { size.height.toDp() }
-            }
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          items(visibleTabs.size, key = { visibleTabs[it].name }) { index ->
-            val tab = visibleTabs[index]
-            val isSelected = pagerState.currentPage == index
-            val count = when (tab) {
-              MusicTab.SONGS -> songs.size
-              MusicTab.ALBUMS -> albums.size
-              MusicTab.ARTISTS -> artists.size
-              MusicTab.PLAYLISTS -> playlists.size
-              MusicTab.FAVORITES -> favoriteSongs.size
-              MusicTab.FOLDERS -> null
-            }
-            val tabIcon = when (tab) {
-              MusicTab.SONGS -> Icons.RoundedFilled.Audiotrack
-              MusicTab.ALBUMS -> Icons.RoundedFilled.VideoLibrary
-              MusicTab.ARTISTS -> Icons.RoundedFilled.Person
-              MusicTab.PLAYLISTS -> Icons.RoundedFilled.QueueMusic
-              MusicTab.FOLDERS -> Icons.RoundedFilled.Folder
-              MusicTab.FAVORITES -> Icons.RoundedFilled.Favorite
-            }
-            val pillShape = RoundedCornerShape(14.dp)
-            val pillContainerColor by androidx.compose.animation.animateColorAsState(
-              targetValue = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.82f),
-              animationSpec = app.video.player.ui.theme.AppMotion.Effect.Color,
-              label = "music_tab_pill_bg",
-            )
-            val pillContentColor by androidx.compose.animation.animateColorAsState(
-              targetValue = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-              animationSpec = app.video.player.ui.theme.AppMotion.Effect.Color,
-              label = "music_tab_pill_fg",
-            )
-            Surface(
-              modifier = Modifier
-                .clip(pillShape)
-                .clickable {
-                  if (selectedTab != tab) navigationHaptics.selection(true)
-                  musicViewModel.setTab(tab)
-                },
-              shape = pillShape,
-              color = pillContainerColor,
-              border = if (!isSelected) {
-                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-              } else null,
-              shadowElevation = if (isSelected) 3.dp else 0.dp,
-            ) {
-              Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-              ) {
-                Icon(
-                  imageVector = tabIcon,
-                  contentDescription = null,
-                  modifier = Modifier.size(16.dp),
-                  tint = pillContentColor,
-                )
-                Text(
-                  text = stringResource(tab.titleRes),
-                  style = MaterialTheme.typography.labelLarge,
-                  fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                  color = pillContentColor,
-                  maxLines = 1,
-                  softWrap = false,
-                )
-                if (count != null && count > 0) {
-                  Surface(
-                    shape = CircleShape,
-                    color = if (isSelected) {
-                      MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.22f)
-                    } else {
-                      MaterialTheme.colorScheme.surfaceVariant
-                    },
-                  ) {
-                    Text(
-                      text = count.toString(),
-                      style = MaterialTheme.typography.labelSmall,
-                      fontWeight = FontWeight.Bold,
-                      color = pillContentColor,
-                      modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-                    )
-                  }
-                }
-              }
-            }
-          }
         }
       }
 

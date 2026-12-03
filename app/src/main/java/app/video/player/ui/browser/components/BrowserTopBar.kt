@@ -24,12 +24,14 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -226,6 +228,7 @@ fun BrowserTopBar(
   forceHeadlineSmall: Boolean = false,
   showBetaBadge: Boolean = false,
   customTitle: (@Composable () -> Unit)? = null,
+  subCategoryContent: (@Composable () -> Unit)? = null,
 ) {
   val reducedMotion = AppMotion.shouldReduceMotion()
   val haptics = rememberAppHaptics()
@@ -300,6 +303,7 @@ fun BrowserTopBar(
         forceHeadlineSmall = forceHeadlineSmall,
         showBetaBadge = showBetaBadge,
         customTitle = customTitle,
+        subCategoryContent = subCategoryContent,
       )
     }
   }
@@ -525,6 +529,7 @@ private fun NormalTopBar(
   forceHeadlineSmall: Boolean = false,
   showBetaBadge: Boolean = false,
   customTitle: (@Composable () -> Unit)? = null,
+  subCategoryContent: (@Composable () -> Unit)? = null,
 ) {
   val preferences = koinInject<AppearancePreferences>()
   val isMainTabPage = app.video.player.ui.browser.LocalIsMainTabPage.current
@@ -594,7 +599,8 @@ private fun NormalTopBar(
 
   val glassActive = liquidGlassActive()
 
-  TopAppBar(
+  val topBarContent: @Composable (Modifier) -> Unit = { barModifier ->
+    TopAppBar(
     colors =
       colors ?: TopAppBarDefaults.topAppBarColors(
         containerColor = Color.Transparent,
@@ -786,8 +792,20 @@ private fun NormalTopBar(
         }
       }
     },
-    modifier = modifier.fullDockedTopBarSurface(),
+    modifier = barModifier,
   )
+  }
+
+  if (subCategoryContent != null) {
+    Column(
+      modifier = modifier.fillMaxWidth().fullDockedTopBarSurface(),
+    ) {
+      topBarContent(Modifier)
+      subCategoryContent()
+    }
+  } else {
+    topBarContent(modifier.fullDockedTopBarSurface())
+  }
 }
 
 /**

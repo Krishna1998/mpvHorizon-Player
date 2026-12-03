@@ -108,12 +108,10 @@ fun YouTubeTabScreen(
   val subscriptions by viewModel.subscriptions.collectAsStateWithLifecycle()
 
   var isSearching by rememberSaveable { mutableStateOf(false) }
-  var chipsHeightPx by remember { mutableIntStateOf(0) }
   val gridState = rememberLazyGridState()
   val listState = rememberLazyListState()
   val searchFocusRequester = remember { FocusRequester() }
   val keyboardController = LocalSoftwareKeyboardController.current
-  val density = LocalDensity.current
 
   LaunchedEffect(uiState.selectedCategory, uiState.selectedSubscriptionChannelId, uiState.activeSearchLabel) {
     runCatching { gridState.scrollToItem(0) }
@@ -182,7 +180,6 @@ fun YouTubeTabScreen(
     viewModel.updateConfig { it.copy(viewMode = next) }
   }
 
-  val chipsClearance = with(density) { chipsHeightPx.toDp() }.takeIf { chipsHeightPx > 0 } ?: 52.dp
   val bottomClearance = maxOf(LocalNavigationBarHeight.current, NavigationBarState.miniPlayerClearance) + 16.dp
 
   ProvideBrowserTopBarBackdrop { topBarSourceModifier ->
@@ -248,12 +245,63 @@ fun YouTubeTabScreen(
               )
             },
             onSettingsClick = viewModel::openSettingsSheet,
+            subCategoryContent = {
+              val chipColors =
+                FilterChipDefaults.filterChipColors(
+                  containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
+                  selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                  selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+              Row(
+                modifier =
+                  Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                YouTubeFeedCategory.entries.forEach { category ->
+                  val selected = uiState.activeSearchLabel.isBlank() && uiState.selectedCategory == category
+                  val label =
+                    when (category) {
+                      YouTubeFeedCategory.SUBSCRIPTIONS ->
+                        if (subscriptions.isNotEmpty()) "${category.title} (${subscriptions.size})" else category.title
+                      YouTubeFeedCategory.SAVED ->
+                        if (savedVideos.isNotEmpty()) "${category.title} (${savedVideos.size})" else category.title
+                      YouTubeFeedCategory.HISTORY ->
+                        if (watchHistory.isNotEmpty()) "${category.title} (${watchHistory.size})" else category.title
+                    }
+                  val icon =
+                    when (category) {
+                      YouTubeFeedCategory.SUBSCRIPTIONS -> Icons.RoundedFilled.Subscriptions
+                      YouTubeFeedCategory.SAVED -> Icons.RoundedFilled.Bookmark
+                      YouTubeFeedCategory.HISTORY -> Icons.RoundedFilled.History
+                    }
+                  FilterChip(
+                    selected = selected,
+                    onClick = {
+                      isSearching = false
+                      viewModel.selectCategory(category)
+                    },
+                    label = { Text(label) },
+                    leadingIcon = {
+                      Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                      )
+                    },
+                    colors = chipColors,
+                  )
+                }
+              }
+            },
           )
         }
       },
     ) { padding ->
-      val baseTopPadding = padding.calculateTopPadding()
-      val contentTopClearance = baseTopPadding + chipsClearance
+      val contentTopClearance = padding.calculateTopPadding()
       val bodyPadding = padding.withoutTop()
 
       Box(modifier = Modifier.fillMaxSize().padding(bodyPadding).then(topBarSourceModifier)) {
@@ -551,61 +599,6 @@ fun YouTubeTabScreen(
                 }
               }
             }
-          }
-        }
-
-        // HorizonPlayer native sub-tab FilterChips (Subscriptions, Saved, History) right below BrowserTopBar
-        val chipColors =
-          FilterChipDefaults.filterChipColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.82f),
-            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-          )
-        Row(
-          modifier =
-            Modifier
-              .align(Alignment.TopStart)
-              .fillMaxWidth()
-              .padding(top = baseTopPadding)
-              .horizontalScroll(rememberScrollState())
-              .onSizeChanged { size -> chipsHeightPx = size.height }
-              .padding(horizontal = 16.dp, vertical = 2.dp),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          YouTubeFeedCategory.entries.forEach { category ->
-            val selected = uiState.activeSearchLabel.isBlank() && uiState.selectedCategory == category
-            val label =
-              when (category) {
-                YouTubeFeedCategory.SUBSCRIPTIONS ->
-                  if (subscriptions.isNotEmpty()) "${category.title} (${subscriptions.size})" else category.title
-                YouTubeFeedCategory.SAVED ->
-                  if (savedVideos.isNotEmpty()) "${category.title} (${savedVideos.size})" else category.title
-                YouTubeFeedCategory.HISTORY ->
-                  if (watchHistory.isNotEmpty()) "${category.title} (${watchHistory.size})" else category.title
-              }
-            val icon =
-              when (category) {
-                YouTubeFeedCategory.SUBSCRIPTIONS -> Icons.RoundedFilled.Subscriptions
-                YouTubeFeedCategory.SAVED -> Icons.RoundedFilled.Bookmark
-                YouTubeFeedCategory.HISTORY -> Icons.RoundedFilled.History
-              }
-            FilterChip(
-              selected = selected,
-              onClick = {
-                isSearching = false
-                viewModel.selectCategory(category)
-              },
-              label = { Text(label) },
-              leadingIcon = {
-                Icon(
-                  imageVector = icon,
-                  contentDescription = null,
-                  modifier = Modifier.size(16.dp),
-                )
-              },
-              colors = chipColors,
-            )
           }
         }
       }

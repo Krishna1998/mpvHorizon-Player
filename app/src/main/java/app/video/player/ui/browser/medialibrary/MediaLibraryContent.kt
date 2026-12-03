@@ -390,6 +390,17 @@ fun MediaLibraryContent(
   val pagerState = rememberPagerState(initialPage = initialPageIndex) {
     mediaLibraryTabs.size
   }
+  val moviesPagerState = rememberPagerState(initialPage = moviesSubTab) { 3 }
+  LaunchedEffect(moviesPagerState.currentPage) {
+    moviesSubTab = moviesPagerState.currentPage
+  }
+  val videoPagerState = rememberPagerState(initialPage = videoSubTab) { 2 }
+  LaunchedEffect(videoPagerState.currentPage) {
+    videoSubTab = videoPagerState.currentPage
+  }
+  val nonAudioVideosWithInfo = remember(sortedVideosWithInfo) {
+    sortedVideosWithInfo.filter { !it.video.isAudio }
+  }
   val navigateTab = rememberTabNavigation(pagerState)
 
   var lastHandledAllMediaRequest by rememberSaveable { mutableStateOf(NavigationBarState.allMediaTabRequestId) }
@@ -876,6 +887,110 @@ fun MediaLibraryContent(
               moveToSecureConfirmOpen.value = true
             }
           },
+          subCategoryContent = if (!selectionManager.isInSelectionMode && (currentTab == MediaLibraryTabItem.Movies || currentTab == MediaLibraryTabItem.Video)) {
+            {
+              val chipColors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
+                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+              )
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .horizontalScroll(rememberScrollState())
+                  .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                if (currentTab == MediaLibraryTabItem.Movies) {
+                  androidx.compose.material3.FilterChip(
+                    selected = moviesPagerState.currentPage == 0,
+                    onClick = {
+                      moviesSubTab = 0
+                      coroutineScope.launch { moviesPagerState.animateScrollToPage(0) }
+                    },
+                    label = { Text(stringResource(app.video.player.R.string.ui_movies)) },
+                    leadingIcon = {
+                      app.video.player.ui.icons.Icon(
+                        imageVector = app.video.player.ui.icons.Icons.RoundedFilled.Movie,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                      )
+                    },
+                    colors = chipColors,
+                  )
+                  androidx.compose.material3.FilterChip(
+                    selected = moviesPagerState.currentPage == 1,
+                    onClick = {
+                      moviesSubTab = 1
+                      coroutineScope.launch { moviesPagerState.animateScrollToPage(1) }
+                    },
+                    label = { Text("Folders") },
+                    leadingIcon = {
+                      app.video.player.ui.icons.Icon(
+                        imageVector = app.video.player.ui.icons.Icons.RoundedFilled.Folder,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                      )
+                    },
+                    colors = chipColors,
+                  )
+                  androidx.compose.material3.FilterChip(
+                    selected = moviesPagerState.currentPage == 2,
+                    onClick = {
+                      moviesSubTab = 2
+                      coroutineScope.launch { moviesPagerState.animateScrollToPage(2) }
+                    },
+                    label = { Text("All Videos (${nonAudioVideosWithInfo.size})") },
+                    leadingIcon = {
+                      app.video.player.ui.icons.Icon(
+                        imageVector = app.video.player.ui.icons.Icons.RoundedFilled.VideoLibrary,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                      )
+                    },
+                    colors = chipColors,
+                  )
+                } else {
+                  val nonMovieCount = remember(sortedVideosWithInfo, movieMetadataRevision, libraryShowMoviesTab) {
+                    sortedVideosWithInfo.count { !it.video.isAudio && (!libraryShowMoviesTab || !isActualMovie(it.video)) }
+                  }
+                  androidx.compose.material3.FilterChip(
+                    selected = videoPagerState.currentPage == 0,
+                    onClick = {
+                      videoSubTab = 0
+                      coroutineScope.launch { videoPagerState.animateScrollToPage(0) }
+                    },
+                    label = { Text("Folders") },
+                    leadingIcon = {
+                      app.video.player.ui.icons.Icon(
+                        imageVector = app.video.player.ui.icons.Icons.RoundedFilled.Folder,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                      )
+                    },
+                    colors = chipColors,
+                  )
+                  androidx.compose.material3.FilterChip(
+                    selected = videoPagerState.currentPage == 1,
+                    onClick = {
+                      videoSubTab = 1
+                      coroutineScope.launch { videoPagerState.animateScrollToPage(1) }
+                    },
+                    label = { Text("All Videos ($nonMovieCount)") },
+                    leadingIcon = {
+                      app.video.player.ui.icons.Icon(
+                        imageVector = app.video.player.ui.icons.Icons.RoundedFilled.VideoLibrary,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                      )
+                    },
+                    colors = chipColors,
+                  )
+                }
+              }
+            }
+          } else null,
         )
       }
     },
@@ -1255,259 +1370,111 @@ fun MediaLibraryContent(
                   )
                 }
               } else if (pageType == MediaLibraryTabItem.Movies && !isSearching) {
-                val moviesPagerState = rememberPagerState(initialPage = moviesSubTab) { 3 }
-                LaunchedEffect(moviesPagerState.currentPage) {
-                  moviesSubTab = moviesPagerState.currentPage
-                }
-                val baseTopPadding = LocalBrowserTopBarContentPadding.current
-                val density = LocalDensity.current
-                var moviesChipsHeight by remember { mutableStateOf(52.dp) }
-                val allNonAudioVideosWithInfo = remember(sortedVideosWithInfo) {
-                  sortedVideosWithInfo.filter { !it.video.isAudio }
-                }
-                Box(modifier = Modifier.fillMaxSize()) {
-                  androidx.compose.runtime.CompositionLocalProvider(
-                    LocalBrowserTopBarContentPadding provides (baseTopPadding + moviesChipsHeight),
-                  ) {
-                    androidx.compose.foundation.pager.HorizontalPager(
-                      state = moviesPagerState,
-                      modifier = Modifier.fillMaxSize(),
-                    ) { subPage ->
-                      when (subPage) {
-                        0 -> {
-                          MoviesTabContent(
-                            videosWithInfo = pageVideosWithInfo,
-                            isRefreshing = isRefreshing,
-                            onRefresh = { viewModel.refresh() },
-                            onOpenMovieDetails = { video ->
-                              backstack.navigateTo(MovieDetailsScreen(video.path))
-                            },
-                            onPlayMedia = { video ->
-                              playFromMediaLibrary(video)
-                            },
-                            selectionManager = selectionManager,
-                            mediaLayoutMode = mediaLayoutMode,
-                            modifier = Modifier.fillMaxSize(),
-                          )
-                        }
-                        1 -> {
-                          app.video.player.ui.browser.folderlist.FolderListScreen.MediaStoreFolderListContent(
-                            audioOnly = false,
-                            videoOnly = true,
-                            embedded = true,
-                            searchQuery = searchQuery,
-                            folderCountsOverride = nonMovieFolderCounts,
-                          )
-                        }
-                        else -> {
-                          VideoListContent(
-                            folderId = "media_library_all_videos",
-                            videosWithInfo = allNonAudioVideosWithInfo,
-                            isLoading = isLoading && videos.isEmpty(),
-                            isRefreshing = isRefreshing,
-                            recentlyPlayedFilePath = recentlyPlayedFilePath,
-                            videosWereDeletedOrMoved = videosWereDeletedOrMoved,
-                            autoScrollToLastPlayed = autoScrollToLastPlayed,
-                            onRefresh = { viewModel.refresh() },
-                            selectionManager = selectionManager,
-                            onVideoClick = { video ->
-                              if (selectionManager.isInSelectionMode) {
-                                selectionManager.toggleFromUser(video)
-                              } else if (openMovieDetailsOnTap && isActualMovie(video)) {
-                                backstack.navigateTo(MovieDetailsScreen(video.path))
-                              } else {
-                                playFromMediaLibrary(video)
-                              }
-                            },
-                            onVideoLongClick = { video -> selectionManager.handleLongClick(video) },
-                            isFabVisible = isFabVisible,
-                            modifier = Modifier.fillMaxSize(),
-                            showFloatingBottomBar = showFloatingBottomBar,
-                            mediaLayoutMode = mediaLayoutMode,
-                            musicCoverArtSize = musicCoverArtSize,
-                            isFabExpanded = isFabExpanded.value,
-                            onFabExpandedChange = { isFabExpanded.value = it },
-                            headerContent = null,
-                          )
-                        }
-                      }
+                androidx.compose.foundation.pager.HorizontalPager(
+                  state = moviesPagerState,
+                  modifier = Modifier.fillMaxSize(),
+                ) { subPage ->
+                  when (subPage) {
+                    0 -> {
+                      MoviesTabContent(
+                        videosWithInfo = pageVideosWithInfo,
+                        isRefreshing = isRefreshing,
+                        onRefresh = { viewModel.refresh() },
+                        onOpenMovieDetails = { video ->
+                          backstack.navigateTo(MovieDetailsScreen(video.path))
+                        },
+                        onPlayMedia = { video ->
+                          playFromMediaLibrary(video)
+                        },
+                        selectionManager = selectionManager,
+                        mediaLayoutMode = mediaLayoutMode,
+                        modifier = Modifier.fillMaxSize(),
+                      )
                     }
-                  }
-
-                  val chipColors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.82f),
-                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                  )
-                  Row(
-                    modifier = Modifier
-                      .align(Alignment.TopStart)
-                      .fillMaxWidth()
-                      .padding(top = baseTopPadding)
-                      .horizontalScroll(rememberScrollState())
-                      .onSizeChanged { size ->
-                        moviesChipsHeight = with(density) { size.height.toDp() }
-                      }
-                      .padding(horizontal = 16.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                  ) {
-                    androidx.compose.material3.FilterChip(
-                      selected = moviesPagerState.currentPage == 0,
-                      onClick = {
-                        moviesSubTab = 0
-                        coroutineScope.launch { moviesPagerState.animateScrollToPage(0) }
-                      },
-                      label = { Text(stringResource(app.video.player.R.string.ui_movies)) },
-                      leadingIcon = {
-                        app.video.player.ui.icons.Icon(
-                          imageVector = app.video.player.ui.icons.Icons.RoundedFilled.Movie,
-                          contentDescription = null,
-                          modifier = Modifier.size(16.dp),
-                        )
-                      },
-                      colors = chipColors,
-                    )
-                    androidx.compose.material3.FilterChip(
-                      selected = moviesPagerState.currentPage == 1,
-                      onClick = {
-                        moviesSubTab = 1
-                        coroutineScope.launch { moviesPagerState.animateScrollToPage(1) }
-                      },
-                      label = { Text("Folders") },
-                      leadingIcon = {
-                        app.video.player.ui.icons.Icon(
-                          imageVector = app.video.player.ui.icons.Icons.RoundedFilled.Folder,
-                          contentDescription = null,
-                          modifier = Modifier.size(16.dp),
-                        )
-                      },
-                      colors = chipColors,
-                    )
-                    androidx.compose.material3.FilterChip(
-                      selected = moviesPagerState.currentPage == 2,
-                      onClick = {
-                        moviesSubTab = 2
-                        coroutineScope.launch { moviesPagerState.animateScrollToPage(2) }
-                      },
-                      label = { Text("All Videos (${allNonAudioVideosWithInfo.size})") },
-                      leadingIcon = {
-                        app.video.player.ui.icons.Icon(
-                          imageVector = app.video.player.ui.icons.Icons.RoundedFilled.VideoLibrary,
-                          contentDescription = null,
-                          modifier = Modifier.size(16.dp),
-                        )
-                      },
-                      colors = chipColors,
-                    )
+                    1 -> {
+                      app.video.player.ui.browser.folderlist.FolderListScreen.MediaStoreFolderListContent(
+                        audioOnly = false,
+                        videoOnly = true,
+                        embedded = true,
+                        searchQuery = searchQuery,
+                        folderCountsOverride = nonMovieFolderCounts,
+                      )
+                    }
+                    else -> {
+                      VideoListContent(
+                        folderId = "media_library_all_videos",
+                        videosWithInfo = nonAudioVideosWithInfo,
+                        isLoading = isLoading && videos.isEmpty(),
+                        isRefreshing = isRefreshing,
+                        recentlyPlayedFilePath = recentlyPlayedFilePath,
+                        videosWereDeletedOrMoved = videosWereDeletedOrMoved,
+                        autoScrollToLastPlayed = autoScrollToLastPlayed,
+                        onRefresh = { viewModel.refresh() },
+                        selectionManager = selectionManager,
+                        onVideoClick = { video ->
+                          if (selectionManager.isInSelectionMode) {
+                            selectionManager.toggleFromUser(video)
+                          } else if (openMovieDetailsOnTap && isActualMovie(video)) {
+                            backstack.navigateTo(MovieDetailsScreen(video.path))
+                          } else {
+                            playFromMediaLibrary(video)
+                          }
+                        },
+                        onVideoLongClick = { video -> selectionManager.handleLongClick(video) },
+                        isFabVisible = isFabVisible,
+                        modifier = Modifier.fillMaxSize(),
+                        showFloatingBottomBar = showFloatingBottomBar,
+                        mediaLayoutMode = mediaLayoutMode,
+                        musicCoverArtSize = musicCoverArtSize,
+                        isFabExpanded = isFabExpanded.value,
+                        onFabExpandedChange = { isFabExpanded.value = it },
+                        headerContent = null,
+                      )
+                    }
                   }
                 }
               } else if (pageType == MediaLibraryTabItem.Video && !isSearching) {
-                val videoPagerState = rememberPagerState(initialPage = videoSubTab) { 2 }
-                LaunchedEffect(videoPagerState.currentPage) {
-                  videoSubTab = videoPagerState.currentPage
-                }
-                val baseTopPadding = LocalBrowserTopBarContentPadding.current
-                val density = LocalDensity.current
-                var videoChipsHeight by remember { mutableStateOf(52.dp) }
-                Box(modifier = Modifier.fillMaxSize()) {
-                  androidx.compose.runtime.CompositionLocalProvider(
-                    LocalBrowserTopBarContentPadding provides (baseTopPadding + videoChipsHeight),
-                  ) {
-                    androidx.compose.foundation.pager.HorizontalPager(
-                      state = videoPagerState,
-                      modifier = Modifier.fillMaxSize(),
-                    ) { subPage ->
-                      if (subPage == 0) {
-                        app.video.player.ui.browser.folderlist.FolderListScreen.MediaStoreFolderListContent(
-                          audioOnly = false,
-                          videoOnly = true,
-                          embedded = true,
-                          searchQuery = searchQuery,
-                          folderCountsOverride = nonMovieFolderCounts,
-                        )
-                      } else {
-                        VideoListContent(
-                          folderId = "media_library_video",
-                          videosWithInfo = pageVideosWithInfo,
-                          isLoading = isLoading && videos.isEmpty(),
-                          isRefreshing = isRefreshing,
-                          recentlyPlayedFilePath = recentlyPlayedFilePath,
-                          videosWereDeletedOrMoved = videosWereDeletedOrMoved,
-                          autoScrollToLastPlayed = autoScrollToLastPlayed,
-                          onRefresh = { viewModel.refresh() },
-                          selectionManager = selectionManager,
-                          onVideoClick = { video ->
-                            if (selectionManager.isInSelectionMode) {
-                              selectionManager.toggleFromUser(video)
-                            } else if (openMovieDetailsOnTap && isActualMovie(video)) {
-                              backstack.navigateTo(MovieDetailsScreen(video.path))
-                            } else {
-                              playFromMediaLibrary(video)
-                            }
-                          },
-                          onVideoLongClick = { video -> selectionManager.handleLongClick(video) },
-                          isFabVisible = isFabVisible,
-                          modifier = Modifier.fillMaxSize(),
-                          showFloatingBottomBar = showFloatingBottomBar,
-                          mediaLayoutMode = mediaLayoutMode,
-                          musicCoverArtSize = musicCoverArtSize,
-                          isFabExpanded = isFabExpanded.value,
-                          onFabExpandedChange = { isFabExpanded.value = it },
-                          headerContent = null,
-                        )
-                      }
-                    }
-                  }
-
-                  val chipColors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.82f),
-                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                  )
-                  Row(
-                    modifier = Modifier
-                      .align(Alignment.TopStart)
-                      .fillMaxWidth()
-                      .padding(top = baseTopPadding)
-                      .onSizeChanged { size ->
-                        videoChipsHeight = with(density) { size.height.toDp() }
-                      }
-                      .padding(horizontal = 16.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                  ) {
-                    androidx.compose.material3.FilterChip(
-                      selected = videoPagerState.currentPage == 0,
-                      onClick = {
-                        videoSubTab = 0
-                        coroutineScope.launch { videoPagerState.animateScrollToPage(0) }
-                      },
-                      label = { Text("Folders") },
-                      leadingIcon = {
-                        app.video.player.ui.icons.Icon(
-                          imageVector = app.video.player.ui.icons.Icons.RoundedFilled.Folder,
-                          contentDescription = null,
-                          modifier = Modifier.size(16.dp),
-                        )
-                      },
-                      colors = chipColors,
+                androidx.compose.foundation.pager.HorizontalPager(
+                  state = videoPagerState,
+                  modifier = Modifier.fillMaxSize(),
+                ) { subPage ->
+                  if (subPage == 0) {
+                    app.video.player.ui.browser.folderlist.FolderListScreen.MediaStoreFolderListContent(
+                      audioOnly = false,
+                      videoOnly = true,
+                      embedded = true,
+                      searchQuery = searchQuery,
+                      folderCountsOverride = nonMovieFolderCounts,
                     )
-                    androidx.compose.material3.FilterChip(
-                      selected = videoPagerState.currentPage == 1,
-                      onClick = {
-                        videoSubTab = 1
-                        coroutineScope.launch { videoPagerState.animateScrollToPage(1) }
+                  } else {
+                    VideoListContent(
+                      folderId = "media_library_video",
+                      videosWithInfo = pageVideosWithInfo,
+                      isLoading = isLoading && videos.isEmpty(),
+                      isRefreshing = isRefreshing,
+                      recentlyPlayedFilePath = recentlyPlayedFilePath,
+                      videosWereDeletedOrMoved = videosWereDeletedOrMoved,
+                      autoScrollToLastPlayed = autoScrollToLastPlayed,
+                      onRefresh = { viewModel.refresh() },
+                      selectionManager = selectionManager,
+                      onVideoClick = { video ->
+                        if (selectionManager.isInSelectionMode) {
+                          selectionManager.toggleFromUser(video)
+                        } else if (openMovieDetailsOnTap && isActualMovie(video)) {
+                          backstack.navigateTo(MovieDetailsScreen(video.path))
+                        } else {
+                          playFromMediaLibrary(video)
+                        }
                       },
-                      label = { Text("All Videos (${pageVideosWithInfo.size})") },
-                      leadingIcon = {
-                        app.video.player.ui.icons.Icon(
-                          imageVector = app.video.player.ui.icons.Icons.RoundedFilled.VideoLibrary,
-                          contentDescription = null,
-                          modifier = Modifier.size(16.dp),
-                        )
-                      },
-                      colors = chipColors,
+                      onVideoLongClick = { video -> selectionManager.handleLongClick(video) },
+                      isFabVisible = isFabVisible,
+                      modifier = Modifier.fillMaxSize(),
+                      showFloatingBottomBar = showFloatingBottomBar,
+                      mediaLayoutMode = mediaLayoutMode,
+                      musicCoverArtSize = musicCoverArtSize,
+                      isFabExpanded = isFabExpanded.value,
+                      onFabExpandedChange = { isFabExpanded.value = it },
+                      headerContent = null,
                     )
                   }
                 }
