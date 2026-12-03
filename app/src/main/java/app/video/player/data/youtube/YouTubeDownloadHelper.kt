@@ -9,24 +9,30 @@
 
 package app.video.player.data.youtube
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.ContentValues
 import android.content.Context
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.media.MediaScannerConnection
+import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.provider.MediaStore
 import android.util.Log
+import androidx.core.app.NotificationCompat
 import app.video.player.database.dao.DownloadItemDao
 import app.video.player.database.entities.DownloadItemEntity
 import app.video.player.domain.download.AppDownloadManager
 import app.video.player.domain.download.AppDownloadStatus
 import app.video.player.domain.download.DownloadLocations
-import app.video.player.domain.download.DownloadMetadata
 import app.video.player.domain.download.DownloadSources
 import app.video.player.network.awaitResponse
 import app.video.player.ui.components.AppToast as Toast
-import app.video.player.utils.media.PlaybackSubtitleTrack
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -34,22 +40,24 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Downloads YouTube streams into HorizonPlayer's Downloads library:
- * - Single-stream formats (Audio Only / muxed 360p) delegate directly to [AppDownloadManager].
- * - Separate adaptive video + audio formats download both tracks in 2 MiB chunks and remux them
- *   natively with Android's [MediaMuxer], updating [DownloadItemDao] progress live.
+ * Downloads YouTube streams directly into public shared device storage (`Download/HorizonPlayer/YouTube`
+ * or the user's configured custom Downloads location), using bounded 2 MiB CDN range chunks for every
+ * format so YouTube's googlevideo CDN never rejects requests with HTTP 403.
  */
 class YouTubeDownloadHelper(
   private val context: Context,
-  private val appDownloadManager: AppDownloadManager,
+  @Suppress("UNUSED_PARAMETER") private val appDownloadManager: AppDownloadManager,
   private val downloadLocations: DownloadLocations,
   private val downloadDao: DownloadItemDao,
   okHttpClient: OkHttpClient,
@@ -57,6 +65,8 @@ class YouTubeDownloadHelper(
   companion object {
     private const val TAG = "YouTubeDownloadHelper"
     private const val CHUNK_BYTES = 2L * 1024L * 1024L
+    private const val PUBLIC_SUBDIR = "HorizonPlayer/YouTube"
+    private const val CHANNEL_ID = "direct_downloads"
   }
 
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -72,170 +82,252 @@ class YouTubeDownloadHelper(
       showToast("HLS streams cannot be downloaded directly; pick MP4 or Audio quality")
       return
     }
-    val dir = downloadLocations.linksDir()
-    if (!dir.exists()) dir.mkdirs()
+    val publicDir = resolvePublicOutputDir()
     val safeBaseName = sanitizeFileName("${video.title}_${quality.label}").ifBlank { "youtube_${video.videoId}" }
-    val headers =
-      quality.userAgent
-        ?.takeIf { it.isNotBlank() }
-        ?.let { mapOf("User-Agent" to it) }
-        .orEmpty()
-    val subtitles =
-      captions.take(3).map { cap ->
-        PlaybackSubtitleTrack(
-          url = cap.url,
-          label = cap.label,
-          languageCode = cap.languageCode,
-        )
+    val isSingleStream = quality.audioUrl.isNullOrBlank()
+    val isWebmPair =
+      !isSingleStream &&
+        quality.mimeType?.contains("webm", ignoreCase = true) == true &&
+        quality.audioMimeType?.contains("webm", ignoreCase = true) == true
+    val ext =
+      when {
+        quality.isAudioOnly && quality.mimeType?.contains("webm", ignoreCase = true) == true -> "webm"
+        quality.isAudioOnly -> "m4a"
+        !isSingleStream -> if (isWebmPair) "webm" else "mp4"
+        quality.mimeType?.contains("webm", ignoreCase = true) == true -> "webm"
+        else -> "mp4"
       }
+    val targetFile = uniqueTargetFile(publicDir, safeBaseName, ext)
     val canonicalUrl = "https://www.youtube.com/watch?v=${video.videoId}"
 
-    if (quality.audioUrl.isNullOrBlank()) {
-      val ext =
-        when {
-          quality.isAudioOnly && quality.mimeType?.contains("webm") == true -> "webm"
-          quality.isAudioOnly -> "m4a"
-          quality.mimeType?.contains("webm") == true -> "webm"
-          else -> "mp4"
-        }
-      appDownloadManager.enqueueVideo(
-        url = quality.videoUrl,
-        directory = dir,
-        fileName = "$safeBaseName.$ext",
-        meta =
-          DownloadMetadata(
-            source = DownloadSources.LINK,
-            title = video.title,
-            posterUrl = video.thumbnailUrl,
-            sourceUrl = canonicalUrl,
-            isAudio = quality.isAudioOnly,
-          ),
-        headers = headers,
-        subtitles = if (quality.isAudioOnly) emptyList() else subtitles,
-      )
-      showToast("Queued download (${quality.label})")
-      return
-    }
-
-    val isWebmPair =
-      quality.mimeType?.contains("webm", ignoreCase = true) == true &&
-        quality.audioMimeType?.contains("webm", ignoreCase = true) == true
-    val ext = if (isWebmPair) "webm" else "mp4"
-    val targetFile = uniqueTargetFile(dir, safeBaseName, ext)
-
     scope.launch {
+      val dbMutex = Mutex()
       val rowId =
         downloadDao.insert(
           DownloadItemEntity(
             url = canonicalUrl,
-            dirPath = dir.absolutePath,
+            dirPath = publicDir.absolutePath,
             fileName = targetFile.name,
             status = AppDownloadStatus.RUNNING.name,
             source = DownloadSources.LINK,
             title = video.title,
             posterUrl = video.thumbnailUrl,
             sourceUrl = canonicalUrl,
+            isAudio = quality.isAudioOnly,
             timeQueued = System.currentTimeMillis(),
           ),
         )
-      showToast("Downloading ${quality.label}...")
-      val tmpVideo = File(context.cacheDir, "yt_dl_v_${video.videoId}_${System.nanoTime()}.part")
-      val tmpAudio = File(context.cacheDir, "yt_dl_a_${video.videoId}_${System.nanoTime()}.part")
+      showToast("Downloading ${quality.label} to Download/$PUBLIC_SUBDIR...")
+
+      val stamp = System.nanoTime()
+      val tmpVideo = File(context.cacheDir, "yt_dl_v_${video.videoId}_$stamp.part")
+      val tmpAudio = File(context.cacheDir, "yt_dl_a_${video.videoId}_$stamp.part")
+      val tmpMuxed = File(context.cacheDir, "yt_dl_m_${video.videoId}_$stamp.$ext")
       try {
         val videoLen = AtomicLong(quality.videoContentLength.coerceAtLeast(0L))
-        val audioLen = AtomicLong(quality.audioContentLength.coerceAtLeast(0L))
+        val audioLen = AtomicLong(if (isSingleStream) 0L else quality.audioContentLength.coerceAtLeast(0L))
         val downloadedBytes = AtomicLong(0L)
         var lastReportedPct = -1
+
+        suspend fun updateRow(transform: (DownloadItemEntity) -> DownloadItemEntity) {
+          dbMutex.withLock {
+            downloadDao.findById(rowId)?.let { cur ->
+              downloadDao.update(transform(cur))
+            }
+          }
+        }
+
+        val notifId = 0x6200 + (rowId and 0x0FFF).toInt()
+        updateProgressNotification(notifId, video.title, 0, ongoing = true)
 
         fun reportProgress() {
           val total = videoLen.get() + audioLen.get()
           val done = downloadedBytes.get()
-          val pct = if (total > 0L) ((done * 95L) / total).toInt().coerceIn(0, 95) else 0
+          val cap = if (isSingleStream) 99 else 95
+          val pct = if (total > 0L) ((done * cap.toLong()) / total).toInt().coerceIn(0, cap) else 0
           if (pct != lastReportedPct) {
             lastReportedPct = pct
+            updateProgressNotification(notifId, video.title, pct, ongoing = true)
             scope.launch {
-              downloadDao.findById(rowId)?.let { cur ->
-                downloadDao.update(
-                  cur.copy(
-                    totalBytes = total,
-                    progress = pct,
-                  ),
-                )
+              updateRow { cur ->
+                if (cur.status == AppDownloadStatus.SUCCESS.name || cur.status == AppDownloadStatus.FAILED.name) {
+                  cur
+                } else {
+                  cur.copy(totalBytes = total, progress = pct)
+                }
               }
             }
           }
         }
 
-        coroutineScope {
-          val vJob =
-            async {
-              downloadChunkedToFile(
-                url = quality.videoUrl,
-                dest = tmpVideo,
-                userAgent = quality.userAgent,
-                knownLength = quality.videoContentLength,
-                onTotalResolved = { videoLen.set(it) },
-                onBytesWritten = { delta ->
-                  downloadedBytes.addAndGet(delta)
-                  reportProgress()
-                },
-              )
-            }
-          val aJob =
-            async {
-              downloadChunkedToFile(
-                url = quality.audioUrl!!,
-                dest = tmpAudio,
-                userAgent = quality.userAgent,
-                knownLength = quality.audioContentLength,
-                onTotalResolved = { audioLen.set(it) },
-                onBytesWritten = { delta ->
-                  downloadedBytes.addAndGet(delta)
-                  reportProgress()
-                },
-              )
-            }
-          vJob.await()
-          aJob.await()
+        if (isSingleStream) {
+          downloadChunkedToFile(
+            url = quality.videoUrl,
+            dest = tmpMuxed,
+            userAgent = quality.userAgent,
+            knownLength = quality.videoContentLength,
+            onTotalResolved = { videoLen.set(it) },
+            onBytesWritten = { delta ->
+              downloadedBytes.addAndGet(delta)
+              reportProgress()
+            },
+          )
+        } else {
+          coroutineScope {
+            val vJob =
+              async {
+                downloadChunkedToFile(
+                  url = quality.videoUrl,
+                  dest = tmpVideo,
+                  userAgent = quality.userAgent,
+                  knownLength = quality.videoContentLength,
+                  onTotalResolved = { videoLen.set(it) },
+                  onBytesWritten = { delta ->
+                    downloadedBytes.addAndGet(delta)
+                    reportProgress()
+                  },
+                )
+              }
+            val aJob =
+              async {
+                downloadChunkedToFile(
+                  url = quality.audioUrl!!,
+                  dest = tmpAudio,
+                  userAgent = quality.userAgent,
+                  knownLength = quality.audioContentLength,
+                  onTotalResolved = { audioLen.set(it) },
+                  onBytesWritten = { delta ->
+                    downloadedBytes.addAndGet(delta)
+                    reportProgress()
+                  },
+                )
+              }
+            vJob.await()
+            aJob.await()
+          }
+
+          val outputFormat =
+            if (isWebmPair) MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM else MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
+          muxVideoAndAudio(tmpVideo, tmpAudio, tmpMuxed, outputFormat)
         }
 
-        val outputFormat =
-          if (isWebmPair) MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM else MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
-        muxVideoAndAudio(tmpVideo, tmpAudio, targetFile, outputFormat)
-        captions.firstOrNull()?.let { firstSub ->
-          writeSidecarSubtitle(firstSub, targetFile, quality.userAgent)
+        val mimeType =
+          when (ext) {
+            "webm" -> if (quality.isAudioOnly) "audio/webm" else "video/webm"
+            "m4a" -> "audio/mp4"
+            else -> "video/mp4"
+          }
+        val finalSize = tmpMuxed.length()
+        val savedLocation = publishToPublicStorage(tmpMuxed, targetFile, mimeType)
+
+        if (!quality.isAudioOnly) {
+          captions.firstOrNull()?.let { firstSub ->
+            if (savedLocation.startsWith("/")) {
+              writeSidecarSubtitle(firstSub, File(savedLocation), quality.userAgent)
+            }
+          }
         }
 
-        val finalSize = targetFile.length()
-        downloadDao.findById(rowId)?.let { cur ->
-          downloadDao.update(
-            cur.copy(
-              status = AppDownloadStatus.SUCCESS.name,
-              progress = 100,
-              totalBytes = finalSize,
-            ),
+        updateRow { cur ->
+          cur.copy(
+            status = AppDownloadStatus.SUCCESS.name,
+            progress = 100,
+            totalBytes = finalSize,
+            dirPath = if (savedLocation.startsWith("/")) File(savedLocation).parent ?: publicDir.absolutePath else publicDir.absolutePath,
+            fileName = targetFile.name,
+            failureReason = null,
           )
         }
-        showToast("Saved ${targetFile.name} to Downloads")
+        updateProgressNotification(notifId, video.title, 100, ongoing = false, summary = "Saved to Download/$PUBLIC_SUBDIR")
+        showToast("Saved ${targetFile.name} to Download/$PUBLIC_SUBDIR")
       } catch (cancel: CancellationException) {
         throw cancel
       } catch (e: Exception) {
-        Log.e(TAG, "Muxed YouTube download failed", e)
+        Log.e(TAG, "YouTube download failed", e)
         runCatching { targetFile.delete() }
-        downloadDao.findById(rowId)?.let { cur ->
-          downloadDao.update(
-            cur.copy(
-              status = AppDownloadStatus.FAILED.name,
-              failureReason = e.message ?: "Download failed",
-            ),
-          )
+        dbMutex.withLock {
+          downloadDao.findById(rowId)?.let { cur ->
+            downloadDao.update(
+              cur.copy(
+                status = AppDownloadStatus.FAILED.name,
+                failureReason = e.message ?: "Download failed",
+              ),
+            )
+          }
         }
+        val notifId = 0x6200 + (rowId and 0x0FFF).toInt()
+        updateProgressNotification(notifId, video.title, 0, ongoing = false, summary = e.message ?: "Download failed")
         showToast("Download failed: ${e.message ?: "Error"}")
       } finally {
         runCatching { tmpVideo.delete() }
         runCatching { tmpAudio.delete() }
+        runCatching { tmpMuxed.delete() }
       }
     }
+  }
+
+  private fun resolvePublicOutputDir(): File {
+    val configured =
+      if (downloadLocations.isUsingCustomLocation()) {
+        File(downloadLocations.root(), "YouTube")
+      } else {
+        null
+      }
+    val publicDownloads =
+      File(
+        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+        PUBLIC_SUBDIR,
+      )
+    val dir = configured ?: publicDownloads
+    if (!dir.exists()) dir.mkdirs()
+    return dir
+  }
+
+  private fun publishToPublicStorage(
+    stagedFile: File,
+    targetFile: File,
+    mimeType: String,
+  ): String {
+    val parent = targetFile.parentFile
+    if (parent != null && (parent.exists() || parent.mkdirs()) && parent.canWrite()) {
+      FileInputStream(stagedFile).use { input ->
+        FileOutputStream(targetFile).use { out ->
+          input.copyTo(out)
+        }
+      }
+      MediaScannerConnection.scanFile(context, arrayOf(targetFile.absolutePath), arrayOf(mimeType), null)
+      return targetFile.absolutePath
+    }
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      val values =
+        ContentValues().apply {
+          put(MediaStore.Downloads.DISPLAY_NAME, targetFile.name)
+          put(MediaStore.Downloads.MIME_TYPE, mimeType)
+          put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/$PUBLIC_SUBDIR")
+          put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+      val resolver = context.contentResolver
+      val uri =
+        resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+          ?: error("Could not create file in Download/$PUBLIC_SUBDIR")
+      try {
+        resolver.openOutputStream(uri)?.use { out ->
+          FileInputStream(stagedFile).use { input ->
+            input.copyTo(out)
+          }
+        } ?: error("Failed to open MediaStore output stream")
+        values.clear()
+        values.put(MediaStore.Downloads.IS_PENDING, 0)
+        resolver.update(uri, values, null, null)
+        return uri.toString()
+      } catch (e: Exception) {
+        runCatching { resolver.delete(uri, null, null) }
+        throw e
+      }
+    }
+
+    error("Storage permission needed to save to Download/$PUBLIC_SUBDIR")
   }
 
   private suspend fun downloadChunkedToFile(
@@ -262,11 +354,11 @@ class YouTubeDownloadHelper(
           }
           if (totalLen <= 0L) {
             val crTotal =
-              resp.header("Content-Range")
+              (resp.header("Content-Range")
                 ?.substringAfterLast('/', "")
                 ?.trim()
                 ?.toLongOrNull()
-                ?: resp.header("Content-Length")?.toLongOrNull()
+                ?: if (resp.code == 200) resp.header("Content-Length")?.toLongOrNull() else null)
                 ?: -1L
             if (crTotal > 0L) {
               totalLen = crTotal
@@ -404,6 +496,36 @@ class YouTubeDownloadHelper(
   private fun showToast(message: String) {
     mainHandler.post {
       Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+    }
+  }
+
+  private fun updateProgressNotification(
+    notifId: Int,
+    title: String,
+    progress: Int,
+    ongoing: Boolean,
+    summary: String? = null,
+  ) {
+    runCatching {
+      val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && manager.getNotificationChannel(CHANNEL_ID) == null) {
+        manager.createNotificationChannel(
+          NotificationChannel(CHANNEL_ID, "Downloads", NotificationManager.IMPORTANCE_LOW),
+        )
+      }
+      val builder =
+        NotificationCompat
+          .Builder(context, CHANNEL_ID)
+          .setSmallIcon(if (ongoing) android.R.drawable.stat_sys_download else android.R.drawable.stat_sys_download_done)
+          .setContentTitle(title)
+          .setContentText(summary ?: if (progress > 0) "Downloading $progress%" else "Preparing download...")
+          .setOnlyAlertOnce(true)
+          .setOngoing(ongoing)
+          .setAutoCancel(!ongoing)
+      if (ongoing) {
+        builder.setProgress(100, progress, progress <= 0)
+      }
+      manager.notify(notifId, builder.build())
     }
   }
 }

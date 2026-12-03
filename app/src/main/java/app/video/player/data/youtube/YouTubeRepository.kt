@@ -964,7 +964,15 @@ class YouTubeRepository(
             if (mime.contains("mp4a")) 1 else 0
           }.thenByDescending { it["bitrate"]?.jsonPrimitive?.intOrNull ?: 0 },
         )
-    val bestAudioFmt = audioFormats.firstOrNull()
+    val bestMp4AudioFmt =
+      audioFormats.firstOrNull {
+        it["mimeType"]?.jsonPrimitive?.contentOrNull?.contains("mp4", ignoreCase = true) == true
+      } ?: audioFormats.firstOrNull()
+    val bestWebmAudioFmt =
+      audioFormats.firstOrNull {
+        it["mimeType"]?.jsonPrimitive?.contentOrNull?.contains("webm", ignoreCase = true) == true
+      } ?: audioFormats.firstOrNull()
+    val bestAudioFmt = bestMp4AudioFmt ?: audioFormats.firstOrNull()
     val bestAudioUrl = bestAudioFmt?.get("url")?.jsonPrimitive?.contentOrNull
     val bestAudioMime = bestAudioFmt?.get("mimeType")?.jsonPrimitive?.contentOrNull ?: "audio/mp4"
     val bestAudioLength = bestAudioFmt?.get("contentLength")?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: -1L
@@ -1058,17 +1066,27 @@ class YouTubeRepository(
         val fps = fmt["fps"]?.jsonPrimitive?.intOrNull ?: 30
         val label = if (fps > 30) "${h}p$fps" else "${h}p"
         val videoLen = fmt["contentLength"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: -1L
+        val videoMime = fmt["mimeType"]?.jsonPrimitive?.contentOrNull
+        val matchedAudioFmt =
+          if (videoMime?.contains("webm", ignoreCase = true) == true) {
+            bestWebmAudioFmt ?: bestAudioFmt
+          } else {
+            bestMp4AudioFmt ?: bestAudioFmt
+          }
+        val matchedAudioUrl = matchedAudioFmt?.get("url")?.jsonPrimitive?.contentOrNull ?: bestAudioUrl
+        val matchedAudioMime = matchedAudioFmt?.get("mimeType")?.jsonPrimitive?.contentOrNull ?: bestAudioMime
+        val matchedAudioLen = matchedAudioFmt?.get("contentLength")?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: bestAudioLength
         options.add(
           YouTubeQualityOption(
             label = label,
             height = h,
             videoUrl = fmt["url"]!!.jsonPrimitive.content,
-            audioUrl = bestAudioUrl,
-            mimeType = fmt["mimeType"]?.jsonPrimitive?.contentOrNull,
-            audioMimeType = bestAudioMime,
+            audioUrl = matchedAudioUrl,
+            mimeType = videoMime,
+            audioMimeType = matchedAudioMime,
             userAgent = userAgent,
             videoContentLength = videoLen,
-            audioContentLength = bestAudioLength,
+            audioContentLength = matchedAudioLen,
           ),
         )
       }

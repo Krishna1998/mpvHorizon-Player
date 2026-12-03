@@ -771,15 +771,24 @@ internal fun MeeTubeWatchSheet(
       // Liquid Glass Action Pills Row
       val downloadableQualities =
         remember(resolvedStream) {
-          val all = resolvedStream?.qualities.orEmpty().filterNot { it.isHls }
-          val bestHd = all.filterNot { it.isAudioOnly }.maxByOrNull { it.height }
-          val p360 = all.firstOrNull { !it.isAudioOnly && it.height == 360 }
-          val audioOnly = all.firstOrNull { it.isAudioOnly }
-          listOfNotNull(
-            bestHd?.let { "Best HD (${it.label})" to it },
-            p360?.takeIf { it != bestHd }?.let { "360p MP4" to it },
-            audioOnly?.let { "Audio Only" to it },
-          )
+          resolvedStream
+            ?.qualities
+            .orEmpty()
+            .filterNot { it.isHls }
+            .map { opt ->
+              val totalBytes =
+                listOf(opt.videoContentLength, opt.audioContentLength)
+                  .filter { it > 0L }
+                  .sum()
+              val sizeSuffix =
+                if (totalBytes > 0L) {
+                  val mb = totalBytes / (1024.0 * 1024.0)
+                  if (mb >= 1.0) " (${mb.toInt()} MB)" else " (<1 MB)"
+                } else {
+                  ""
+                }
+              "${opt.label}$sizeSuffix" to opt
+            }
         }
       Row(
         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
