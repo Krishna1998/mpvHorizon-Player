@@ -45,6 +45,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
@@ -90,6 +91,9 @@ class YouTubeRepository(
 
     private val VISITOR_DATA_REGEX = Regex(""""visitorData":"([^"]+)"""")
     private val CHANNEL_ID_REGEX = Regex(""""(?:externalId|channelId)":"(UC[A-Za-z0-9_-]{18,28})"""")
+    private val OG_IMAGE_REGEX = Regex("""<meta\s+(?:property|name)="og:image"\s+content="([^"]+)"""")
+    private val CHANNEL_AVATAR_REGEX = Regex(""""avatar":\{"thumbnails":\[\{"url":"([^"]+)"""")
+    private val YT_AVATAR_SIZE_REGEX = Regex("""=s\d+-""")
 
     private val AD_RENDERER_KEYS =
       setOf(
@@ -136,6 +140,83 @@ class YouTubeRepository(
   @Volatile private var cachedVisitorFetchedAtMs: Long = 0L
   @Volatile private var cachedInvidiousMirrors: List<String> = emptyList()
   @Volatile private var cachedInvidiousFetchedAtMs: Long = 0L
+  private val channelAvatarCache = ConcurrentHashMap<String, String>()
+
+  private fun normalizeAvatarUrl(rawUrl: String): String {
+    val clean = rawUrl.trim()
+    val fixedScheme = if (clean.startsWith("//")) "https:$clean" else clean
+    return if (fixedScheme.contains("yt3.googleusercontent.com")) {
+      YT_AVATAR_SIZE_REGEX.replaceFirst(fixedScheme, "=s240-")
+    } else {
+      fixedScheme
+    }
+  }
+
+  private fun extractChannelAvatarFromHtml(html: String): String? {
+    val raw =
+      OG_IMAGE_REGEX.find(html)?.groupValues?.getOrNull(1)
+        ?: CHANNEL_AVATAR_REGEX.find(html)?.groupValues?.getOrNull(1)
+        ?: return null
+    val normalized = normalizeAvatarUrl(raw)
+    return normalized.takeIf { it.startsWith("http") && !it.contains("youtube_social_icon") }
+  }
+
+  suspend fun fetchChannelAvatars(
+    channelIds: List<String>,
+    existingAvatars: Map<String, String> = emptyMap(),
+  ): Map<String, String> =
+    withContext(Dispatchers.IO) {
+      val needed =
+        channelIds
+          .asSequence()
+          .map { it.trim() }
+          .filter { it.startsWith("UC") }
+          .distinct()
+          .filter { cid ->
+            existingAvatars[cid].isNullOrBlank() && channelAvatarCache[cid].isNullOrBlank()
+          }.toList()
+
+      val prefilled =
+        channelIds
+          .asSequence()
+          .mapNotNull { cid ->
+            val cached = existingAvatars[cid]?.takeIf { it.isNotBlank() } ?: channelAvatarCache[cid]
+            if (cached != null) cid to cached else null
+          }.toMap(mutableMapOf())
+
+      if (needed.isEmpty()) return@withContext prefilled
+
+      val sem = Semaphore(6)
+      coroutineScope {
+        needed
+          .map { cid ->
+            async {
+              sem.withPermit {
+                runCatching {
+                  val req =
+                    Request
+                      .Builder()
+                      .url("https://www.youtube.com/channel/$cid")
+                      .header("User-Agent", WEB_UA)
+                      .header("Accept-Language", "en-US,en;q=0.9")
+                      .get()
+                      .build()
+                  cookieFreeClient.newCall(req).awaitResponse().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    val html = resp.body.string()
+                    val avatar = extractChannelAvatarFromHtml(html) ?: return@use null
+                    channelAvatarCache[cid] = avatar
+                    cid to avatar
+                  }
+                }.getOrNull()
+              }
+            }
+          }.awaitAll()
+          .filterNotNull()
+          .forEach { (cid, avatar) -> prefilled[cid] = avatar }
+      }
+      prefilled
+    }
 
   fun invalidateSessionCaches() {
     cachedVisitorData = null
@@ -220,7 +301,9 @@ class YouTubeRepository(
                     if (!resp.isSuccessful) return@use null
                     val html = resp.body.string()
                     val cid = CHANNEL_ID_REGEX.find(html)?.groupValues?.getOrNull(1) ?: return@use null
-                    YouTubeChannelSubscription(channelId = cid, name = handle)
+                    val avatar = extractChannelAvatarFromHtml(html).orEmpty()
+                    if (avatar.isNotBlank()) channelAvatarCache[cid] = avatar
+                    YouTubeChannelSubscription(channelId = cid, name = handle, avatarUrl = avatar)
                   }
                 }.getOrNull()
               }
@@ -979,6 +1062,25 @@ class YouTubeRepository(
         hasReelEndpoint ||
         hasShortsOverlay ||
         title.contains("#short", ignoreCase = true)
+    val channelAvatar =
+      obj["channelThumbnailSupportedRenderers"]
+        ?.jsonObject
+        ?.get("channelThumbnailWithLinkRenderer")
+        ?.jsonObject
+        ?.get("thumbnail")
+        ?.jsonObject
+        ?.get("thumbnails")
+        ?.jsonArray
+        ?.lastOrNull()
+        ?.jsonObject
+        ?.get("url")
+        ?.jsonPrimitive
+        ?.contentOrNull
+        ?.let(::normalizeAvatarUrl)
+        .orEmpty()
+    if (channelId.isNotBlank() && channelAvatar.isNotBlank()) {
+      channelAvatarCache[channelId] = channelAvatar
+    }
 
     return YouTubeVideoItem(
       videoId = videoId,
@@ -990,6 +1092,7 @@ class YouTubeRepository(
       viewCountText = viewText,
       uploadedText = publishedText,
       thumbnailUrl = if (thumb.startsWith("//")) "https:$thumb" else thumb,
+      channelAvatarUrl = channelAvatar.ifBlank { channelAvatarCache[channelId].orEmpty() },
       isLive = isLive,
       isShort = isShort,
     )

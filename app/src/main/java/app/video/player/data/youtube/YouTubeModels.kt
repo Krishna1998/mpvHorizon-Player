@@ -35,6 +35,7 @@ data class YouTubeVideoItem(
   val viewCountText: String = "",
   val uploadedText: String = "",
   val thumbnailUrl: String = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
+  val channelAvatarUrl: String = "",
   val isLive: Boolean = false,
   val isShort: Boolean = false,
   val publishedEpochMs: Long = 0L,
@@ -45,6 +46,7 @@ data class YouTubeChannelSubscription(
   val channelId: String,
   val name: String,
   val url: String = "https://www.youtube.com/channel/$channelId",
+  val avatarUrl: String = "",
 )
 
 @Serializable
@@ -209,6 +211,7 @@ class YouTubeTabStore(
   fun toggleSubscription(
     channelId: String,
     channelName: String,
+    avatarUrl: String = "",
   ): Boolean {
     val cleanId = channelId.trim()
     if (cleanId.isBlank()) return false
@@ -221,13 +224,32 @@ class YouTubeTabStore(
           current.filterNot { it.channelId == cleanId }
         } else {
           subscribed = true
-          (listOf(YouTubeChannelSubscription(cleanId, channelName.ifBlank { cleanId })) + current)
+          (listOf(YouTubeChannelSubscription(cleanId, channelName.ifBlank { cleanId }, avatarUrl = avatarUrl)) + current)
             .sortedBy { it.name.lowercase() }
         }
       saveList(KEY_SUBSCRIPTIONS, next)
       next
     }
     return subscribed
+  }
+
+  fun updateSubscriptionAvatars(avatars: Map<String, String>) {
+    if (avatars.isEmpty()) return
+    _subscriptions.update { current ->
+      var changed = false
+      val next =
+        current.map { sub ->
+          val resolved = avatars[sub.channelId]
+          if (!resolved.isNullOrBlank() && resolved != sub.avatarUrl) {
+            changed = true
+            sub.copy(avatarUrl = resolved)
+          } else {
+            sub
+          }
+        }
+      if (changed) saveList(KEY_SUBSCRIPTIONS, next)
+      if (changed) next else current
+    }
   }
 
   fun mergeImportedSubscriptions(imported: List<YouTubeChannelSubscription>): Int {

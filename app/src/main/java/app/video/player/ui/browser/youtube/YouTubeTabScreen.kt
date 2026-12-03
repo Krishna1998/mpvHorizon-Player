@@ -247,6 +247,7 @@ fun YouTubeTabScreen(
                       banner = uiState.statusBanner,
                       isSubscriptionsTab = isSubscriptionsTab,
                       subscriptions = subscriptions,
+                      channelAvatars = uiState.channelAvatars,
                       selectedSubscriptionChannelId = uiState.selectedSubscriptionChannelId,
                       activeSearchLabel = uiState.activeSearchLabel,
                       selectedCategory = uiState.selectedCategory,
@@ -289,6 +290,7 @@ fun YouTubeTabScreen(
                       banner = uiState.statusBanner,
                       isSubscriptionsTab = isSubscriptionsTab,
                       subscriptions = subscriptions,
+                      channelAvatars = uiState.channelAvatars,
                       selectedSubscriptionChannelId = uiState.selectedSubscriptionChannelId,
                       activeSearchLabel = uiState.activeSearchLabel,
                       selectedCategory = uiState.selectedCategory,
@@ -304,6 +306,7 @@ fun YouTubeTabScreen(
                     MeeTubeVideoListRow(
                       video = video,
                       isSaved = isSaved,
+                      channelAvatarUrl = uiState.channelAvatars[video.channelId],
                       onClick = { viewModel.onVideoCardClick(video) },
                       onMoreClick = { viewModel.openVideoSheet(video) },
                       onToggleSave = { viewModel.toggleSaved(video) },
@@ -330,6 +333,7 @@ fun YouTubeTabScreen(
                       banner = uiState.statusBanner,
                       isSubscriptionsTab = isSubscriptionsTab,
                       subscriptions = subscriptions,
+                      channelAvatars = uiState.channelAvatars,
                       selectedSubscriptionChannelId = uiState.selectedSubscriptionChannelId,
                       activeSearchLabel = uiState.activeSearchLabel,
                       selectedCategory = uiState.selectedCategory,
@@ -346,6 +350,7 @@ fun YouTubeTabScreen(
                       video = video,
                       isSaved = isSaved,
                       compact = false,
+                      channelAvatarUrl = uiState.channelAvatars[video.channelId],
                       onClick = { viewModel.onVideoCardClick(video) },
                       onMoreClick = { viewModel.openVideoSheet(video) },
                       onToggleSave = { viewModel.toggleSaved(video) },
@@ -411,6 +416,7 @@ fun YouTubeTabScreen(
     val isSubscribed = selected.channelId.isNotBlank() && subscriptions.any { it.channelId == selected.channelId }
     MeeTubeWatchSheet(
       selected = selected,
+      channelAvatarUrl = uiState.channelAvatars[selected.channelId],
       isSaved = isSaved,
       isSubscribed = isSubscribed,
       isResolvingStream = uiState.isResolvingStream,
@@ -631,6 +637,7 @@ private fun FeedHeaderPreamble(
   banner: String?,
   isSubscriptionsTab: Boolean,
   subscriptions: List<app.video.player.data.youtube.YouTubeChannelSubscription>,
+  channelAvatars: Map<String, String>,
   selectedSubscriptionChannelId: String?,
   activeSearchLabel: String,
   selectedCategory: YouTubeFeedCategory,
@@ -651,6 +658,7 @@ private fun FeedHeaderPreamble(
     if (isSubscriptionsTab) {
       MeeTubeSubscriptionsStrip(
         subscriptions = subscriptions,
+        channelAvatars = channelAvatars,
         selectedChannelId = selectedSubscriptionChannelId,
         onSelectChannel = onSelectChannel,
         onRemoveChannel = onRemoveChannel,

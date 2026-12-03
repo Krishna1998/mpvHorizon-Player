@@ -409,6 +409,7 @@ internal fun MeeTubeGlassCircleButton(
 @Composable
 internal fun MeeTubeSubscriptionsStrip(
   subscriptions: List<YouTubeChannelSubscription>,
+  channelAvatars: Map<String, String>,
   selectedChannelId: String?,
   onSelectChannel: (String?) -> Unit,
   onRemoveChannel: (String) -> Unit,
@@ -486,6 +487,7 @@ internal fun MeeTubeSubscriptionsStrip(
               MeeTubeChannelAvatar(
                 name = sub.name,
                 channelId = sub.channelId,
+                avatarUrl = channelAvatars[sub.channelId] ?: sub.avatarUrl,
                 size = 48.dp,
                 highlighted = selected,
               )
@@ -532,6 +534,7 @@ internal fun MeeTubeSubscriptionsStrip(
 internal fun MeeTubeChannelAvatar(
   name: String,
   channelId: String,
+  avatarUrl: String? = null,
   size: Dp = 38.dp,
   highlighted: Boolean = false,
 ) {
@@ -562,6 +565,15 @@ internal fun MeeTubeChannelAvatar(
       fontWeight = FontWeight.Bold,
       fontSize = (size.value * 0.42f).sp,
     )
+    if (!avatarUrl.isNullOrBlank()) {
+      RemoteImage(
+        url = avatarUrl,
+        contentDescription = name,
+        contentScale = ContentScale.Crop,
+        maxDimensionPx = 256,
+        modifier = Modifier.fillMaxSize().clip(CircleShape),
+      )
+    }
   }
 }
 
@@ -570,6 +582,7 @@ internal fun MeeTubeVideoCard(
   video: YouTubeVideoItem,
   isSaved: Boolean,
   compact: Boolean,
+  channelAvatarUrl: String? = null,
   onClick: () -> Unit,
   onMoreClick: () -> Unit,
   onToggleSave: () -> Unit,
@@ -643,6 +656,7 @@ internal fun MeeTubeVideoCard(
         MeeTubeChannelAvatar(
           name = video.channelName,
           channelId = video.channelId,
+          avatarUrl = channelAvatarUrl ?: video.channelAvatarUrl,
           size = 38.dp,
         )
       }
@@ -685,6 +699,7 @@ internal fun MeeTubeVideoCard(
 internal fun MeeTubeVideoListRow(
   video: YouTubeVideoItem,
   isSaved: Boolean,
+  channelAvatarUrl: String? = null,
   onClick: () -> Unit,
   onMoreClick: () -> Unit,
   onToggleSave: () -> Unit,
@@ -732,7 +747,12 @@ internal fun MeeTubeVideoListRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
       ) {
-        MeeTubeChannelAvatar(name = video.channelName, channelId = video.channelId, size = 20.dp)
+        MeeTubeChannelAvatar(
+          name = video.channelName,
+          channelId = video.channelId,
+          avatarUrl = channelAvatarUrl ?: video.channelAvatarUrl,
+          size = 20.dp,
+        )
         Text(
           text = video.channelName,
           style = MaterialTheme.typography.bodySmall,
@@ -861,6 +881,7 @@ internal fun MeeTubeGlassPillButton(
 @Composable
 internal fun MeeTubeWatchSheet(
   selected: YouTubeVideoItem,
+  channelAvatarUrl: String? = null,
   isSaved: Boolean,
   isSubscribed: Boolean,
   isResolvingStream: Boolean,
@@ -937,7 +958,12 @@ internal fun MeeTubeWatchSheet(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
       ) {
-        MeeTubeChannelAvatar(name = selected.channelName, channelId = selected.channelId, size = 38.dp)
+        MeeTubeChannelAvatar(
+          name = selected.channelName,
+          channelId = selected.channelId,
+          avatarUrl = channelAvatarUrl ?: selected.channelAvatarUrl,
+          size = 38.dp,
+        )
         Text(
           text = selected.channelName,
           style = MaterialTheme.typography.titleSmall,

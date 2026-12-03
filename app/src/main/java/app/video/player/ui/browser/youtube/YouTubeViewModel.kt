@@ -63,6 +63,7 @@ data class YouTubeUiState(
   val verifyDialogUrl: String? = null,
   val showSettingsSheet: Boolean = false,
   val statusBanner: String? = null,
+  val channelAvatars: Map<String, String> = emptyMap(),
 )
 
 class YouTubeViewModel(
@@ -83,10 +84,20 @@ class YouTubeViewModel(
 
   private var feedJob: Job? = null
   private var streamJob: Job? = null
+  private var avatarJob: Job? = null
   private var rawFeedVideos: List<YouTubeVideoItem> = emptyList()
 
   init {
-    _uiState.update { it.copy(hasYouTubeSession = YouTubeAuthHelper.hasAuthenticatedSession()) }
+    val persistedAvatars =
+      store.subscriptions.value
+        .filter { it.avatarUrl.isNotBlank() }
+        .associate { it.channelId to it.avatarUrl }
+    _uiState.update {
+      it.copy(
+        hasYouTubeSession = YouTubeAuthHelper.hasAuthenticatedSession(),
+        channelAvatars = persistedAvatars,
+      )
+    }
     viewModelScope.launch {
       var lastShowShorts = store.config.value.showShorts
       store.config.collect { cfg ->
@@ -110,6 +121,30 @@ class YouTubeViewModel(
       }
     }
     loadSubscriptionsFeed()
+    resolveMissingAvatars(store.subscriptions.value.map { it.channelId })
+  }
+
+  private fun resolveMissingAvatars(channelIds: List<String>) {
+    val current = _uiState.value.channelAvatars
+    val distinct =
+      channelIds
+        .asSequence()
+        .map { it.trim() }
+        .filter { it.startsWith("UC") && current[it].isNullOrBlank() }
+        .distinct()
+        .toList()
+    if (distinct.isEmpty()) return
+    avatarJob?.cancel()
+    avatarJob =
+      viewModelScope.launch {
+        val resolved = repository.fetchChannelAvatars(distinct, existingAvatars = _uiState.value.channelAvatars)
+        if (resolved.isNotEmpty()) {
+          store.updateSubscriptionAvatars(resolved)
+          _uiState.update { state ->
+            state.copy(channelAvatars = state.channelAvatars + resolved)
+          }
+        }
+      }
   }
 
   private fun isVideoShort(video: YouTubeVideoItem): Boolean =
@@ -186,10 +221,15 @@ class YouTubeViewModel(
           .onSuccess { items ->
             rawFeedVideos = items
             val filtered = filterShorts(items)
+            val discoveredAvatars =
+              items
+                .filter { it.channelId.isNotBlank() && it.channelAvatarUrl.isNotBlank() }
+                .associate { it.channelId to it.channelAvatarUrl }
             _uiState.update {
               it.copy(
                 videos = filtered,
                 isLoading = false,
+                channelAvatars = it.channelAvatars + discoveredAvatars,
                 errorMessage =
                   when {
                     items.isEmpty() -> "No results found for \"$q\""
@@ -198,6 +238,7 @@ class YouTubeViewModel(
                   },
               )
             }
+            resolveMissingAvatars(items.map { it.channelId })
           }.onFailure { err ->
             _uiState.update {
               it.copy(
@@ -262,12 +303,14 @@ class YouTubeViewModel(
       _uiState.update { it.copy(statusBanner = "Channel ID not available for this video") }
       return
     }
-    val subscribed = store.toggleSubscription(channelId, channelName)
+    val avatar = _uiState.value.channelAvatars[channelId].orEmpty()
+    val subscribed = store.toggleSubscription(channelId, channelName, avatarUrl = avatar)
     _uiState.update {
       it.copy(
         statusBanner = if (subscribed) "Subscribed to $channelName" else "Unsubscribed from $channelName",
       )
     }
+    if (subscribed) resolveMissingAvatars(listOf(channelId))
     if (_uiState.value.selectedCategory == YouTubeFeedCategory.SUBSCRIPTIONS) {
       loadSubscriptionsFeed()
     }
@@ -316,6 +359,7 @@ class YouTubeViewModel(
           if (_uiState.value.selectedCategory == YouTubeFeedCategory.SUBSCRIPTIONS) {
             loadSubscriptionsFeed()
           }
+          resolveMissingAvatars(store.subscriptions.value.map { it.channelId })
         }.onFailure { err ->
           _uiState.update { it.copy(statusBanner = "Import failed: ${err.message}") }
         }
