@@ -132,7 +132,7 @@ fun YouTubeTabScreen(
     isSearching = false
     viewModel.updateSearchQuery("")
     if (uiState.activeSearchLabel.isNotBlank()) {
-      viewModel.selectCategory(YouTubeFeedCategory.TRENDING)
+      viewModel.selectCategory(YouTubeFeedCategory.SUBSCRIPTIONS)
     }
   }
 
@@ -254,8 +254,6 @@ fun YouTubeTabScreen(
                       onDismissBanner = viewModel::dismissStatusBanner,
                       onSelectChannel = viewModel::selectSubscriptionChannelFilter,
                       onRemoveChannel = viewModel::removeSubscription,
-                      onImportClick = { importLauncher.launch(arrayOf("application/json", "text/*", "*/*")) },
-                      onExportClick = { exportLauncher.launch("horizon_youtube_subscriptions.json") },
                       onOpenSettings = viewModel::openSettingsSheet,
                     )
                   }
@@ -298,8 +296,6 @@ fun YouTubeTabScreen(
                       onDismissBanner = viewModel::dismissStatusBanner,
                       onSelectChannel = viewModel::selectSubscriptionChannelFilter,
                       onRemoveChannel = viewModel::removeSubscription,
-                      onImportClick = { importLauncher.launch(arrayOf("application/json", "text/*", "*/*")) },
-                      onExportClick = { exportLauncher.launch("horizon_youtube_subscriptions.json") },
                       onOpenSettings = viewModel::openSettingsSheet,
                     )
                   }
@@ -341,8 +337,6 @@ fun YouTubeTabScreen(
                       onDismissBanner = viewModel::dismissStatusBanner,
                       onSelectChannel = viewModel::selectSubscriptionChannelFilter,
                       onRemoveChannel = viewModel::removeSubscription,
-                      onImportClick = { importLauncher.launch(arrayOf("application/json", "text/*", "*/*")) },
-                      onExportClick = { exportLauncher.launch("horizon_youtube_subscriptions.json") },
                       onOpenSettings = viewModel::openSettingsSheet,
                     )
                   }
@@ -385,7 +379,7 @@ fun YouTubeTabScreen(
           isSearching = false
           viewModel.updateSearchQuery("")
           if (uiState.activeSearchLabel.isNotBlank()) {
-            viewModel.selectCategory(YouTubeFeedCategory.TRENDING)
+            viewModel.selectCategory(YouTubeFeedCategory.SUBSCRIPTIONS)
           }
         },
         onSelectCategory = { category ->
@@ -494,6 +488,12 @@ fun YouTubeTabScreen(
           checked = config.skipIntroOutro && config.skipNonMusic,
           enabled = config.sponsorBlockEnabled,
           onCheckedChange = { v -> viewModel.updateConfig { it.copy(skipIntroOutro = v, skipNonMusic = v) } },
+        )
+        YouTubeToggleRow(
+          title = "Show YouTube Shorts",
+          subtitle = "Include vertical #shorts in Subscriptions, Search & Saved",
+          checked = config.showShorts,
+          onCheckedChange = { show -> viewModel.updateConfig { it.copy(showShorts = show) } },
         )
 
         Text(
@@ -638,8 +638,6 @@ private fun FeedHeaderPreamble(
   onDismissBanner: () -> Unit,
   onSelectChannel: (String?) -> Unit,
   onRemoveChannel: (String) -> Unit,
-  onImportClick: () -> Unit,
-  onExportClick: () -> Unit,
   onOpenSettings: () -> Unit,
 ) {
   Column(
@@ -656,8 +654,6 @@ private fun FeedHeaderPreamble(
         selectedChannelId = selectedSubscriptionChannelId,
         onSelectChannel = onSelectChannel,
         onRemoveChannel = onRemoveChannel,
-        onImportClick = onImportClick,
-        onExportClick = onExportClick,
       )
     }
 

@@ -55,17 +55,11 @@ class YouTubeBotCheckRequiredException(
 
 enum class YouTubeFeedCategory(
   val title: String,
-  val searchFallbackQuery: String,
+  val searchFallbackQuery: String = "",
   val browseParams: String? = null,
 ) {
-  TRENDING("Trending", "trending today", null),
-  SUBSCRIPTIONS("Subscriptions", "", null),
-  MUSIC("Music", "new music videos official", "4gINGgttdXNpY19jaGFydA%3D%3D"),
-  GAMING("Gaming", "gaming highlights walkthrough", "4gIcGhpnYW1pbmdfY29ycHVzX21vc3RfcG9wdWxhcg%3D%3D"),
-  TECH("Tech", "tech review smartphones", null),
-  MOVIES("Trailers", "official movie trailers", "4gIKGgh0cmFpbGVycw%3D%3D"),
-  HISTORY("History", "", null),
-  SAVED("Saved", "", null),
+  SUBSCRIPTIONS("Subscriptions"),
+  SAVED("Saved"),
 }
 
 /**
@@ -153,11 +147,11 @@ class YouTubeRepository(
     withContext(Dispatchers.IO) {
       try {
         val items =
-          if (category == YouTubeFeedCategory.TECH) {
-            searchInnerTube(category.searchFallbackQuery)
-          } else {
+          if (category.searchFallbackQuery.isNotBlank()) {
             browseTrendingInnerTube(category.browseParams)
               .ifEmpty { searchInnerTube(category.searchFallbackQuery) }
+          } else {
+            emptyList()
           }
         if (items.isNotEmpty()) {
           Result.success(items)
@@ -270,6 +264,7 @@ class YouTubeRepository(
     var published = ""
     var views = ""
     var thumb = ""
+    var linkHref = ""
 
     var eventType = parser.eventType
     while (eventType != XmlPullParser.END_DOCUMENT) {
@@ -285,8 +280,15 @@ class YouTubeRepository(
             published = ""
             views = ""
             thumb = ""
+            linkHref = ""
           } else if (inEntry) {
             when (currentTag) {
+              "link" -> {
+                val rel = parser.getAttributeValue(null, "rel").orEmpty()
+                if (rel.isBlank() || rel == "alternate") {
+                  linkHref = parser.getAttributeValue(null, "href").orEmpty()
+                }
+              }
               "media:thumbnail" -> {
                 thumb = parser.getAttributeValue(null, "url").orEmpty()
               }
@@ -317,6 +319,9 @@ class YouTubeRepository(
             val cleanTitle = title.trim()
             if (vid.isNotBlank() && cleanTitle.isNotBlank()) {
               val epochMs = parseIsoEpochMs(published.trim())
+              val isShort =
+                linkHref.contains("/shorts/", ignoreCase = true) ||
+                  cleanTitle.contains("#short", ignoreCase = true)
               items.add(
                 YouTubeVideoItem(
                   videoId = vid,
@@ -326,6 +331,7 @@ class YouTubeRepository(
                   viewCountText = views,
                   uploadedText = formatRelativeDate(epochMs),
                   thumbnailUrl = thumb.ifBlank { "https://i.ytimg.com/vi/$vid/hqdefault.jpg" },
+                  isShort = isShort,
                   publishedEpochMs = epochMs,
                 ),
               )
@@ -343,7 +349,7 @@ class YouTubeRepository(
     withContext(Dispatchers.IO) {
       try {
         val trimmed = query.trim()
-        if (trimmed.isBlank()) return@withContext fetchFeed(YouTubeFeedCategory.TRENDING)
+        if (trimmed.isBlank()) return@withContext Result.success(emptyList())
 
         val directId =
           runCatching { HttpUtils.extractYouTubeVideoId(Uri.parse(trimmed)) }.getOrNull()
@@ -878,33 +884,44 @@ class YouTubeRepository(
     val out = mutableListOf<YouTubeVideoItem>()
     val seenIds = mutableSetOf<String>()
 
-    fun walk(node: JsonElement) {
+    fun walk(
+      node: JsonElement,
+      insideShortsContainer: Boolean,
+    ) {
       when (node) {
         is JsonObject -> {
           for ((key, value) in node) {
             if (key in AD_RENDERER_KEYS) continue
+            val isShortsKey =
+              insideShortsKey(key) || insideShortsContainer
             if (
               (key == "videoRenderer" || key == "compactVideoRenderer" || key == "gridVideoRenderer") &&
               value is JsonObject
             ) {
-              parseVideoRenderer(value)?.let { item ->
+              parseVideoRenderer(value, forceShort = isShortsKey)?.let { item ->
                 if (seenIds.add(item.videoId)) out.add(item)
               }
             } else {
-              walk(value)
+              walk(value, isShortsKey)
             }
           }
         }
-        is JsonArray -> node.forEach(::walk)
+        is JsonArray -> node.forEach { walk(it, insideShortsContainer) }
         else -> Unit
       }
     }
 
-    walk(root)
+    walk(root, insideShortsContainer = false)
     return out
   }
 
-  private fun parseVideoRenderer(obj: JsonObject): YouTubeVideoItem? {
+  private fun insideShortsKey(key: String): Boolean =
+    key == "reelShelfRenderer" || key == "reelItemRenderer" || key == "shortsLockupViewModel"
+
+  private fun parseVideoRenderer(
+    obj: JsonObject,
+    forceShort: Boolean = false,
+  ): YouTubeVideoItem? {
     val videoId = obj["videoId"]?.jsonPrimitive?.contentOrNull ?: return null
     val title = extractRunText(obj["title"]) ?: return null
     val channel =
@@ -942,6 +959,26 @@ class YouTubeRepository(
           extractRunText(obj["badges"])?.contains("LIVE", ignoreCase = true) == true ||
             viewText.contains("watching", ignoreCase = true)
         )
+    val hasReelEndpoint =
+      obj["navigationEndpoint"]?.jsonObject?.containsKey("reelWatchEndpoint") == true
+    val hasShortsOverlay =
+      obj["thumbnailOverlays"]
+        ?.jsonArray
+        .orEmpty()
+        .any { overlay ->
+          (overlay as? JsonObject)
+            ?.get("thumbnailOverlayTimeStatusRenderer")
+            ?.jsonObject
+            ?.get("style")
+            ?.jsonPrimitive
+            ?.contentOrNull
+            ?.equals("SHORTS", ignoreCase = true) == true
+        }
+    val isShort =
+      forceShort ||
+        hasReelEndpoint ||
+        hasShortsOverlay ||
+        title.contains("#short", ignoreCase = true)
 
     return YouTubeVideoItem(
       videoId = videoId,
@@ -954,6 +991,7 @@ class YouTubeRepository(
       uploadedText = publishedText,
       thumbnailUrl = if (thumb.startsWith("//")) "https:$thumb" else thumb,
       isLive = isLive,
+      isShort = isShort,
     )
   }
 

@@ -412,38 +412,13 @@ internal fun MeeTubeSubscriptionsStrip(
   selectedChannelId: String?,
   onSelectChannel: (String?) -> Unit,
   onRemoveChannel: (String) -> Unit,
-  onImportClick: () -> Unit,
-  onExportClick: () -> Unit,
 ) {
-  Column(
+  if (subscriptions.isEmpty()) return
+  LazyRow(
     modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-    verticalArrangement = Arrangement.spacedBy(10.dp),
+    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
+    horizontalArrangement = Arrangement.spacedBy(14.dp),
   ) {
-    Row(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      MeeTubeGlassPillButton(
-        text = stringResource(R.string.youtube_import_subs),
-        icon = Icons.RoundedFilled.FileUpload,
-        onClick = onImportClick,
-        modifier = Modifier.weight(1f),
-      )
-      MeeTubeGlassPillButton(
-        text = stringResource(R.string.youtube_export_subs),
-        icon = Icons.RoundedFilled.FileDownload,
-        enabled = subscriptions.isNotEmpty(),
-        onClick = onExportClick,
-        modifier = Modifier.weight(1f),
-      )
-    }
-
-    if (subscriptions.isNotEmpty()) {
-      LazyRow(
-        modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-      ) {
         item(key = "all_subs") {
           val selected = selectedChannelId == null
           Column(
@@ -551,8 +526,6 @@ internal fun MeeTubeSubscriptionsStrip(
           }
         }
       }
-    }
-  }
 }
 
 @Composable

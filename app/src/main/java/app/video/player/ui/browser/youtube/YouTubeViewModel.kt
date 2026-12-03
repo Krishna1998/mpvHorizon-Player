@@ -46,7 +46,7 @@ import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 
 data class YouTubeUiState(
-  val selectedCategory: YouTubeFeedCategory = YouTubeFeedCategory.TRENDING,
+  val selectedCategory: YouTubeFeedCategory = YouTubeFeedCategory.SUBSCRIPTIONS,
   val searchQuery: String = "",
   val activeSearchLabel: String = "",
   val selectedSubscriptionChannelId: String? = null,
@@ -83,11 +83,42 @@ class YouTubeViewModel(
 
   private var feedJob: Job? = null
   private var streamJob: Job? = null
+  private var rawFeedVideos: List<YouTubeVideoItem> = emptyList()
 
   init {
     _uiState.update { it.copy(hasYouTubeSession = YouTubeAuthHelper.hasAuthenticatedSession()) }
-    loadCategory(YouTubeFeedCategory.TRENDING)
+    viewModelScope.launch {
+      var lastShowShorts = store.config.value.showShorts
+      store.config.collect { cfg ->
+        if (cfg.showShorts != lastShowShorts) {
+          lastShowShorts = cfg.showShorts
+          val filtered = filterShorts(rawFeedVideos, cfg.showShorts)
+          _uiState.update { state ->
+            state.copy(
+              videos = filtered,
+              errorMessage =
+                if (rawFeedVideos.isNotEmpty() && filtered.isEmpty() && !cfg.showShorts) {
+                  "No full-length videos found (Shorts are hidden in YouTube Options)"
+                } else if (filtered.isNotEmpty()) {
+                  null
+                } else {
+                  state.errorMessage
+                },
+            )
+          }
+        }
+      }
+    }
+    loadSubscriptionsFeed()
   }
+
+  private fun isVideoShort(video: YouTubeVideoItem): Boolean =
+    video.isShort || video.title.contains("#short", ignoreCase = true)
+
+  private fun filterShorts(
+    items: List<YouTubeVideoItem>,
+    showShorts: Boolean = store.config.value.showShorts,
+  ): List<YouTubeVideoItem> = if (showShorts) items else items.filterNot(::isVideoShort)
 
   fun selectCategory(category: YouTubeFeedCategory) {
     _uiState.update {
@@ -100,15 +131,23 @@ class YouTubeViewModel(
     }
     when (category) {
       YouTubeFeedCategory.SUBSCRIPTIONS -> loadSubscriptionsFeed()
-      YouTubeFeedCategory.HISTORY -> {
-        feedJob?.cancel()
-        _uiState.update { it.copy(videos = store.history.value, isLoading = false, errorMessage = null) }
-      }
       YouTubeFeedCategory.SAVED -> {
         feedJob?.cancel()
-        _uiState.update { it.copy(videos = store.saved.value, isLoading = false, errorMessage = null) }
+        rawFeedVideos = store.saved.value
+        val filtered = filterShorts(rawFeedVideos)
+        _uiState.update {
+          it.copy(
+            videos = filtered,
+            isLoading = false,
+            errorMessage =
+              if (rawFeedVideos.isNotEmpty() && filtered.isEmpty()) {
+                "Only Shorts are saved (Shorts are hidden in YouTube Options)"
+              } else {
+                null
+              },
+          )
+        }
       }
-      else -> loadCategory(category)
     }
   }
 
@@ -135,7 +174,7 @@ class YouTubeViewModel(
   fun search(queryOverride: String? = null) {
     val q = (queryOverride ?: _uiState.value.searchQuery).trim()
     if (q.isBlank()) {
-      selectCategory(YouTubeFeedCategory.TRENDING)
+      selectCategory(YouTubeFeedCategory.SUBSCRIPTIONS)
       return
     }
     feedJob?.cancel()
@@ -145,11 +184,18 @@ class YouTubeViewModel(
         repository
           .search(q)
           .onSuccess { items ->
+            rawFeedVideos = items
+            val filtered = filterShorts(items)
             _uiState.update {
               it.copy(
-                videos = items,
+                videos = filtered,
                 isLoading = false,
-                errorMessage = if (items.isEmpty()) "No results found for \"$q\"" else null,
+                errorMessage =
+                  when {
+                    items.isEmpty() -> "No results found for \"$q\""
+                    filtered.isEmpty() -> "No full-length results for \"$q\" (Shorts are hidden in YouTube Options)"
+                    else -> null
+                  },
               )
             }
           }.onFailure { err ->
@@ -163,36 +209,11 @@ class YouTubeViewModel(
       }
   }
 
-  private fun loadCategory(category: YouTubeFeedCategory) {
-    feedJob?.cancel()
-    _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-    feedJob =
-      viewModelScope.launch {
-        repository
-          .fetchFeed(category)
-          .onSuccess { items ->
-            _uiState.update {
-              it.copy(
-                videos = items,
-                isLoading = false,
-                errorMessage = if (items.isEmpty()) "No videos available right now" else null,
-              )
-            }
-          }.onFailure { err ->
-            _uiState.update {
-              it.copy(
-                isLoading = false,
-                errorMessage = err.message ?: "Unable to load YouTube feed",
-              )
-            }
-          }
-      }
-  }
-
   private fun loadSubscriptionsFeed(channelIdOverride: String? = _uiState.value.selectedSubscriptionChannelId) {
     feedJob?.cancel()
     val allSubs = store.subscriptions.value
     if (allSubs.isEmpty()) {
+      rawFeedVideos = emptyList()
       _uiState.update { it.copy(videos = emptyList(), isLoading = false, errorMessage = null) }
       return
     }
@@ -208,11 +229,18 @@ class YouTubeViewModel(
         repository
           .fetchSubscriptionsFeed(targetSubs)
           .onSuccess { items ->
+            rawFeedVideos = items
+            val filtered = filterShorts(items)
             _uiState.update {
               it.copy(
-                videos = items,
+                videos = filtered,
                 isLoading = false,
-                errorMessage = if (items.isEmpty()) "No recent uploads found for subscribed channels" else null,
+                errorMessage =
+                  when {
+                    items.isEmpty() -> "No recent uploads found for subscribed channels"
+                    filtered.isEmpty() -> "No full-length videos found (Shorts are hidden in YouTube Options)"
+                    else -> null
+                  },
               )
             }
           }.onFailure { err ->
@@ -488,9 +516,6 @@ class YouTubeViewModel(
         .orEmpty(),
   ) {
     store.recordWatch(video)
-    if (_uiState.value.selectedCategory == YouTubeFeedCategory.HISTORY) {
-      _uiState.update { it.copy(videos = store.history.value) }
-    }
 
     val app = getApplication<Application>()
     val canonicalYoutubeUrl = "https://www.youtube.com/watch?v=${video.videoId}"
@@ -538,7 +563,8 @@ class YouTubeViewModel(
   fun toggleSaved(video: YouTubeVideoItem) {
     store.toggleSaved(video)
     if (_uiState.value.selectedCategory == YouTubeFeedCategory.SAVED) {
-      _uiState.update { it.copy(videos = store.saved.value) }
+      rawFeedVideos = store.saved.value
+      _uiState.update { it.copy(videos = filterShorts(rawFeedVideos)) }
     }
   }
 
@@ -556,9 +582,6 @@ class YouTubeViewModel(
 
   fun clearHistory() {
     store.clearHistory()
-    if (_uiState.value.selectedCategory == YouTubeFeedCategory.HISTORY) {
-      _uiState.update { it.copy(videos = emptyList()) }
-    }
   }
 
   fun resolveAutoQualityOption(options: List<YouTubeQualityOption>): YouTubeQualityOption? =
