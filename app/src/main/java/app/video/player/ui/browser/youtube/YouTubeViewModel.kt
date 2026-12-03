@@ -65,7 +65,6 @@ data class YouTubeUiState(
   val hasYouTubeSession: Boolean = false,
   val verifyDialogUrl: String? = null,
   val showSettingsSheet: Boolean = false,
-  val showHistorySheet: Boolean = false,
   val statusBanner: String? = null,
   val channelAvatars: Map<String, String> = emptyMap(),
   val channelContinuationToken: String? = null,
@@ -247,6 +246,23 @@ class YouTubeViewModel(
             errorMessage =
               if (rawFeedVideos.isNotEmpty() && filtered.isEmpty()) {
                 "Only Shorts are saved (Shorts are hidden in YouTube Options)"
+              } else {
+                null
+              },
+          )
+        }
+      }
+      YouTubeFeedCategory.HISTORY -> {
+        feedJob?.cancel()
+        rawFeedVideos = store.history.value
+        val filtered = filterShorts(rawFeedVideos)
+        _uiState.update {
+          it.copy(
+            videos = filtered,
+            isLoading = false,
+            errorMessage =
+              if (rawFeedVideos.isNotEmpty() && filtered.isEmpty()) {
+                "Only Shorts are in History (Shorts are hidden in YouTube Options)"
               } else {
                 null
               },
@@ -820,6 +836,10 @@ class YouTubeViewModel(
         .orEmpty(),
   ) {
     store.recordWatch(video)
+    if (_uiState.value.selectedCategory == YouTubeFeedCategory.HISTORY) {
+      rawFeedVideos = store.history.value
+      _uiState.update { it.copy(videos = filterShorts(rawFeedVideos)) }
+    }
 
     val app = getApplication<Application>()
     val activeState = _uiState.value
@@ -908,14 +928,6 @@ class YouTubeViewModel(
     _uiState.update { it.copy(statusBanner = "Downloading ${video.title} (${quality.label})") }
   }
 
-  fun openHistorySheet() {
-    _uiState.update { it.copy(showHistorySheet = true) }
-  }
-
-  fun closeHistorySheet() {
-    _uiState.update { it.copy(showHistorySheet = false) }
-  }
-
   fun toggleSaved(video: YouTubeVideoItem) {
     store.toggleSaved(video)
     if (_uiState.value.selectedCategory == YouTubeFeedCategory.SAVED) {
@@ -938,6 +950,10 @@ class YouTubeViewModel(
 
   fun clearHistory() {
     store.clearHistory()
+    if (_uiState.value.selectedCategory == YouTubeFeedCategory.HISTORY) {
+      rawFeedVideos = emptyList()
+      _uiState.update { it.copy(videos = emptyList(), errorMessage = null) }
+    }
   }
 
   fun resolveAutoQualityOption(options: List<YouTubeQualityOption>): YouTubeQualityOption? =

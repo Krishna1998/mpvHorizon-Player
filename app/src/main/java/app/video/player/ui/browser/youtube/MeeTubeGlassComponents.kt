@@ -103,314 +103,15 @@ import com.kyant.backdrop.Backdrop
 import com.kyant.shapes.Capsule
 import kotlin.math.absoluteValue
 
-private val YouTubeCrimson = Color(0xFFFF2D2D)
-private val SponsorGreen = Color(0xFF00E676)
-
 private val AvatarGradients =
   listOf(
-    listOf(Color(0xFFFF4B4B), Color(0xFFB71C1C)),
+    listOf(Color(0xFF4F8BFF), Color(0xFF1A46A0)),
     listOf(Color(0xFF3F8CFF), Color(0xFF1A46A0)),
     listOf(Color(0xFF9C42F4), Color(0xFF512DA8)),
     listOf(Color(0xFF00BFA5), Color(0xFF00695C)),
     listOf(Color(0xFFFF8F00), Color(0xFFE65100)),
     listOf(Color(0xFFE91E63), Color(0xFF880E4F)),
   )
-
-@Composable
-internal fun MeeTubeFloatingHeader(
-  isSearching: Boolean,
-  searchQuery: String,
-  searchFocusRequester: FocusRequester,
-  selectedCategory: YouTubeFeedCategory,
-  activeSearchLabel: String,
-  subscriptionCount: Int,
-  viewMode: YouTubeViewMode,
-  backdrop: Backdrop?,
-  onQueryChange: (String) -> Unit,
-  onSearchSubmit: (String) -> Unit,
-  onEnterSearch: () -> Unit,
-  onExitSearch: () -> Unit,
-  onSelectCategory: (YouTubeFeedCategory) -> Unit,
-  onCycleViewMode: () -> Unit,
-  onRefresh: () -> Unit,
-  onOpenSettings: () -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  val isDark = isSystemInDarkTheme()
-  val glassBaseColor = MaterialTheme.colorScheme.surfaceContainerHigh
-  val viewModeIcon =
-    when (viewMode) {
-      YouTubeViewMode.CARD -> Icons.RoundedFilled.ViewAgenda
-      YouTubeViewMode.GRID -> Icons.RoundedFilled.ViewModule
-      YouTubeViewMode.LIST -> Icons.RoundedFilled.ViewList
-    }
-
-  Column(
-    modifier =
-      modifier
-        .fillMaxWidth()
-        .statusBarsPadding()
-        .padding(top = 8.dp, bottom = 4.dp),
-    verticalArrangement = Arrangement.spacedBy(8.dp),
-  ) {
-    if (isSearching) {
-      Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        MeeTubeGlassCircleButton(
-          icon = Icons.RoundedFilled.ArrowBack,
-          contentDescription = stringResource(R.string.generic_cancel),
-          backdrop = backdrop,
-          containerColor = glassBaseColor,
-          onClick = onExitSearch,
-        )
-
-        val capsuleShape = Capsule()
-        Row(
-          modifier =
-            Modifier
-              .weight(1f)
-              .height(44.dp)
-              .clip(capsuleShape)
-              .playerGlassSurface(
-                backdrop = backdrop,
-                shape = capsuleShape,
-                containerColor = glassBaseColor,
-                enabled = true,
-              ).padding(horizontal = 14.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          Icon(
-            imageVector = Icons.RoundedFilled.Search,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(18.dp),
-          )
-          Box(
-            modifier = Modifier.weight(1f),
-            contentAlignment = Alignment.CenterStart,
-          ) {
-            if (searchQuery.isEmpty()) {
-              Text(
-                text = stringResource(R.string.youtube_search_hint),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
-            BasicTextField(
-              value = searchQuery,
-              onValueChange = onQueryChange,
-              singleLine = true,
-              textStyle =
-                MaterialTheme.typography.bodyMedium.copy(
-                  color = MaterialTheme.colorScheme.onSurface,
-                ),
-              cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-              keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-              keyboardActions = KeyboardActions(onSearch = { onSearchSubmit(searchQuery) }),
-              modifier = Modifier.fillMaxWidth().focusRequester(searchFocusRequester),
-            )
-          }
-          if (searchQuery.isNotEmpty()) {
-            Icon(
-              imageVector = Icons.RoundedFilled.Close,
-              contentDescription = "Clear",
-              tint = MaterialTheme.colorScheme.onSurfaceVariant,
-              modifier = Modifier.size(18.dp).clickable { onQueryChange("") },
-            )
-          }
-        }
-
-        MeeTubeGlassCircleButton(
-          icon = viewModeIcon,
-          contentDescription = "Layout: ${viewMode.title}",
-          backdrop = backdrop,
-          containerColor = glassBaseColor,
-          onClick = onCycleViewMode,
-        )
-      }
-    } else {
-      Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-      ) {
-        val brandCapsule = Capsule()
-        Row(
-          modifier =
-            Modifier
-              .height(44.dp)
-              .clip(brandCapsule)
-              .playerGlassSurface(
-                backdrop = backdrop,
-                shape = brandCapsule,
-                containerColor = glassBaseColor,
-                enabled = true,
-              ).padding(start = 6.dp, end = 14.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          Box(
-            modifier =
-              Modifier
-                .size(32.dp)
-                .clip(CircleShape)
-                .background(YouTubeCrimson),
-            contentAlignment = Alignment.Center,
-          ) {
-            Icon(
-              imageVector = Icons.RoundedFilled.PlayArrow,
-              contentDescription = null,
-              tint = Color.White,
-              modifier = Modifier.size(20.dp),
-            )
-          }
-          Text(
-            text = stringResource(R.string.ui_youtube),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface,
-          )
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          MeeTubeGlassCircleButton(
-            icon = Icons.RoundedFilled.Search,
-            contentDescription = stringResource(R.string.youtube_search_hint),
-            backdrop = backdrop,
-            containerColor = glassBaseColor,
-            onClick = onEnterSearch,
-          )
-          MeeTubeGlassCircleButton(
-            icon = viewModeIcon,
-            contentDescription = "Layout: ${viewMode.title}",
-            backdrop = backdrop,
-            containerColor = glassBaseColor,
-            onClick = onCycleViewMode,
-          )
-          MeeTubeGlassCircleButton(
-            icon = Icons.RoundedFilled.Refresh,
-            contentDescription = stringResource(R.string.youtube_refresh),
-            backdrop = backdrop,
-            containerColor = glassBaseColor,
-            onClick = onRefresh,
-          )
-          MeeTubeGlassCircleButton(
-            icon = Icons.RoundedFilled.Tune,
-            contentDescription = stringResource(R.string.youtube_options_title),
-            backdrop = backdrop,
-            containerColor = glassBaseColor,
-            onClick = onOpenSettings,
-          )
-        }
-      }
-    }
-
-    // Floating Liquid Glass Category Strip (MeeTube pill style)
-    val categoryCapsule = Capsule()
-    Box(
-      modifier =
-        Modifier
-          .fillMaxWidth()
-          .padding(horizontal = 14.dp)
-          .clip(categoryCapsule)
-          .playerGlassSurface(
-            backdrop = backdrop,
-            shape = categoryCapsule,
-            containerColor = glassBaseColor,
-            enabled = true,
-          ),
-    ) {
-      LazyRow(
-        modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 5.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-      ) {
-        items(YouTubeFeedCategory.entries) { category ->
-          val selected = activeSearchLabel.isBlank() && selectedCategory == category
-          val label =
-            if (category == YouTubeFeedCategory.SUBSCRIPTIONS && subscriptionCount > 0) {
-              "${category.title} ($subscriptionCount)"
-            } else {
-              category.title
-            }
-          val pillBg by animateColorAsState(
-            targetValue =
-              when {
-                selected && isDark -> Color.White
-                selected -> MaterialTheme.colorScheme.primary
-                else -> Color.Transparent
-              },
-            label = "categoryPillBg",
-          )
-          val pillFg by animateColorAsState(
-            targetValue =
-              when {
-                selected && isDark -> Color(0xFF0F0F12)
-                selected -> MaterialTheme.colorScheme.onPrimary
-                else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.86f)
-              },
-            label = "categoryPillFg",
-          )
-          Box(
-            modifier =
-              Modifier
-                .clip(Capsule())
-                .background(pillBg)
-                .clickable { onSelectCategory(category) }
-                .padding(horizontal = 14.dp, vertical = 7.dp),
-            contentAlignment = Alignment.Center,
-          ) {
-            Text(
-              text = label,
-              style = MaterialTheme.typography.labelLarge,
-              fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-              color = pillFg,
-              maxLines = 1,
-            )
-          }
-        }
-      }
-    }
-  }
-}
-
-@Composable
-internal fun MeeTubeGlassCircleButton(
-  icon: AppIcon,
-  contentDescription: String?,
-  backdrop: Backdrop?,
-  containerColor: Color,
-  onClick: () -> Unit,
-  size: Dp = 42.dp,
-  tint: Color = MaterialTheme.colorScheme.onSurface,
-) {
-  Box(
-    modifier =
-      Modifier
-        .size(size)
-        .clip(CircleShape)
-        .playerGlassSurface(
-          backdrop = backdrop,
-          shape = CircleShape,
-          containerColor = containerColor,
-          enabled = true,
-        ).clickable(onClick = onClick),
-    contentAlignment = Alignment.Center,
-  ) {
-    Icon(
-      imageVector = icon,
-      contentDescription = contentDescription,
-      tint = tint,
-      modifier = Modifier.size(20.dp),
-    )
-  }
-}
 
 @Composable
 internal fun MeeTubeSubscriptionsStrip(
@@ -444,7 +145,7 @@ internal fun MeeTubeSubscriptionsStrip(
                   .clip(CircleShape)
                   .background(
                     if (selected) {
-                      YouTubeCrimson.copy(alpha = 0.22f)
+                      MaterialTheme.colorScheme.primaryContainer
                     } else {
                       MaterialTheme.colorScheme.surfaceContainerHigh
                     },
@@ -452,9 +153,9 @@ internal fun MeeTubeSubscriptionsStrip(
                     width = if (selected) 2.dp else 1.dp,
                     color =
                       if (selected) {
-                        YouTubeCrimson
+                        MaterialTheme.colorScheme.primary
                       } else {
-                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f)
+                        MaterialTheme.colorScheme.outlineVariant
                       },
                     shape = CircleShape,
                   ),
@@ -463,7 +164,7 @@ internal fun MeeTubeSubscriptionsStrip(
               Icon(
                 imageVector = Icons.RoundedFilled.Subscriptions,
                 contentDescription = "All",
-                tint = if (selected) YouTubeCrimson else MaterialTheme.colorScheme.onSurface,
+                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.size(22.dp),
               )
             }
@@ -637,7 +338,7 @@ internal fun MeeTubeVideoCard(
         Icon(
           imageVector = Icons.RoundedFilled.Bookmark,
           contentDescription = "Save",
-          tint = if (isSaved) YouTubeCrimson else Color.White.copy(alpha = 0.9f),
+          tint = if (isSaved) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.9f),
           modifier = Modifier.size(16.dp),
         )
       }
@@ -795,7 +496,7 @@ internal fun MeeTubeVideoListRow(
         Icon(
           imageVector = Icons.RoundedFilled.Bookmark,
           contentDescription = "Save",
-          tint = if (isSaved) YouTubeCrimson else MaterialTheme.colorScheme.onSurfaceVariant,
+          tint = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
           modifier = Modifier.size(18.dp),
         )
       }
@@ -830,14 +531,14 @@ private fun MeeTubeThumbnailProgressBar(
     modifier =
       modifier
         .height(3.dp)
-        .background(Color.White.copy(alpha = 0.25f)),
+        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.2f)),
   ) {
     Box(
       modifier =
         Modifier
           .fillMaxWidth(fraction)
           .height(3.dp)
-          .background(YouTubeCrimson),
+          .background(MaterialTheme.colorScheme.primary),
     )
   }
 }
@@ -864,7 +565,7 @@ internal fun MeeTubeDurationBadge(
     modifier =
       modifier
         .clip(RoundedCornerShape(8.dp))
-        .background(if (isLive) YouTubeCrimson else Color.Black.copy(alpha = 0.72f))
+        .background(if (isLive) MaterialTheme.colorScheme.error else Color.Black.copy(alpha = 0.72f))
         .border(0.5.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(8.dp))
         .padding(horizontal = 7.dp, vertical = 3.dp),
     verticalAlignment = Alignment.CenterVertically,
@@ -892,17 +593,18 @@ internal fun MeeTubeGlassPillButton(
   modifier: Modifier = Modifier,
   enabled: Boolean = true,
   highlighted: Boolean = false,
-  accentColor: Color = Color.White,
+  accentColor: Color? = null,
 ) {
   val bg =
     when {
-      highlighted -> accentColor.copy(alpha = 0.92f)
-      else -> MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f)
+      highlighted && accentColor != null -> accentColor
+      highlighted -> MaterialTheme.colorScheme.primaryContainer
+      else -> MaterialTheme.colorScheme.surfaceContainerHigh
     }
   val fg =
     when {
-      highlighted && accentColor == Color.White -> Color(0xFF0F0F12)
-      highlighted -> Color.White
+      highlighted && accentColor != null -> MaterialTheme.colorScheme.onPrimary
+      highlighted -> MaterialTheme.colorScheme.onPrimaryContainer
       !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
       else -> MaterialTheme.colorScheme.onSurface
     }
@@ -1085,7 +787,6 @@ internal fun MeeTubeWatchSheet(
           text = if (isSaved) "Saved" else "Save",
           icon = Icons.RoundedFilled.Bookmark,
           highlighted = isSaved,
-          accentColor = YouTubeCrimson,
           onClick = onToggleSave,
         )
         if (downloadableQualities.isNotEmpty()) {
@@ -1093,7 +794,6 @@ internal fun MeeTubeWatchSheet(
             text = "Download",
             icon = Icons.RoundedFilled.Download,
             highlighted = showDownloadPicker,
-            accentColor = MaterialTheme.colorScheme.primary,
             onClick = { showDownloadPicker = !showDownloadPicker },
           )
         }
@@ -1101,16 +801,16 @@ internal fun MeeTubeWatchSheet(
           shape = Capsule(),
           color =
             if (sponsorSegments.isNotEmpty()) {
-              SponsorGreen.copy(alpha = 0.16f)
+              MaterialTheme.colorScheme.tertiaryContainer
             } else {
-              MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f)
+              MaterialTheme.colorScheme.surfaceContainerHigh
             },
           modifier =
             Modifier
               .height(38.dp)
               .border(
                 0.75.dp,
-                if (sponsorSegments.isNotEmpty()) SponsorGreen.copy(alpha = 0.45f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f),
+                if (sponsorSegments.isNotEmpty()) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant,
                 Capsule(),
               ),
         ) {
@@ -1122,7 +822,7 @@ internal fun MeeTubeWatchSheet(
             Icon(
               imageVector = Icons.RoundedFilled.Bolt,
               contentDescription = null,
-              tint = if (sponsorSegments.isNotEmpty()) SponsorGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+              tint = if (sponsorSegments.isNotEmpty()) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
               modifier = Modifier.size(16.dp),
             )
             Text(
@@ -1134,7 +834,7 @@ internal fun MeeTubeWatchSheet(
                 },
               style = MaterialTheme.typography.labelLarge,
               fontWeight = FontWeight.SemiBold,
-              color = if (sponsorSegments.isNotEmpty()) SponsorGreen else MaterialTheme.colorScheme.onSurface,
+              color = if (sponsorSegments.isNotEmpty()) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSurface,
             )
           }
         }
@@ -1222,8 +922,8 @@ internal fun MeeTubeWatchSheet(
                 shape = Capsule(),
                 colors =
                   ButtonDefaults.buttonColors(
-                    containerColor = YouTubeCrimson,
-                    contentColor = Color.White,
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
                   ),
                 modifier = Modifier.weight(1f).height(44.dp),
               ) {
@@ -1257,8 +957,8 @@ internal fun MeeTubeWatchSheet(
               shape = Capsule(),
               colors =
                 ButtonDefaults.buttonColors(
-                  containerColor = YouTubeCrimson,
-                  contentColor = Color.White,
+                  containerColor = MaterialTheme.colorScheme.primary,
+                  contentColor = MaterialTheme.colorScheme.onPrimary,
                 ),
               modifier = Modifier.fillMaxWidth().height(46.dp),
             ) {
@@ -1655,8 +1355,8 @@ internal fun MeeTubeVerifyWebViewDialog(
             shape = Capsule(),
             colors =
               ButtonDefaults.buttonColors(
-                containerColor = YouTubeCrimson,
-                contentColor = Color.White,
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
               ),
           ) {
             Icon(imageVector = Icons.RoundedFilled.Check, contentDescription = null, modifier = Modifier.size(16.dp))

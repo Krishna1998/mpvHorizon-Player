@@ -143,10 +143,10 @@ class AppearancePreferences(
   /** Persistent visual order of bottom navigation tabs. Home remains the root destination. */
   val bottomNavigationOrder = preferenceStore.getObject(
     key = "bottom_navigation_tab_order",
-    defaultValue = listOf("HOME", "MOVIES", "VIDEOS", "MUSIC", "NETWORK"),
+    defaultValue = listOf("HOME", "MOVIES", "MUSIC", "NETWORK"),
     serializer = { order -> order.joinToString(",") },
     deserializer = { stored ->
-      val defaults = listOf("HOME", "MOVIES", "VIDEOS", "MUSIC", "NETWORK")
+      val defaults = listOf("HOME", "MOVIES", "MUSIC", "NETWORK")
       val parsed = stored.split(",").map(String::trim).filter { it in defaults }.distinct()
       listOf("HOME") + parsed.filterNot { it == "HOME" } + defaults.drop(1).filterNot { it in parsed }
     },
@@ -154,7 +154,7 @@ class AppearancePreferences(
   val showQuickPlayFab = preferenceStore.getBoolean("show_quick_play_fab", false)
   val enabledBottomNavTabs = preferenceStore.getStringSet(
     "enabled_bottom_nav_tabs",
-    setOf("HOME", "MOVIES", "VIDEOS", "MUSIC", "NETWORK"),
+    setOf("HOME", "MOVIES", "MUSIC", "NETWORK"),
   )
   val quickPlayFabDirect = preferenceStore.getBoolean("quick_play_fab_direct", false)
 

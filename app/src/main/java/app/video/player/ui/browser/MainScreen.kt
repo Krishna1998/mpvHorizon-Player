@@ -1603,12 +1603,11 @@ internal fun mainNavigationTabs(
   showProfile: Boolean,
   showNetwork: Boolean = true,
   order: List<String> = emptyList(),
-  enabledTabs: Set<String> = setOf("HOME", "MOVIES", "VIDEOS", "MUSIC", "NETWORK"),
+  enabledTabs: Set<String> = setOf("HOME", "MOVIES", "MUSIC", "NETWORK"),
 ): List<MainScreen.MainTab> {
   val available = buildList {
     add(MainScreen.MainTab.HOME)
-    if ("MOVIES" in enabledTabs) add(MainScreen.MainTab.MOVIES)
-    if ("VIDEOS" in enabledTabs) add(MainScreen.MainTab.VIDEOS)
+    if ("MOVIES" in enabledTabs || "VIDEOS" in enabledTabs) add(MainScreen.MainTab.MOVIES)
     if ("MUSIC" in enabledTabs) add(MainScreen.MainTab.MUSIC)
     if (showNetwork && "NETWORK" in enabledTabs) add(MainScreen.MainTab.NETWORK)
     add(MainScreen.MainTab.YOUTUBE)

@@ -1588,7 +1588,7 @@ object AppearancePreferencesScreen : Screen {
           item {
             val savedOrder by preferences.bottomNavigationOrder.collectAsState()
             val enabledTabs by preferences.enabledBottomNavTabs.collectAsState()
-            val names = listOf("HOME", "MOVIES", "VIDEOS", "MUSIC", "NETWORK")
+            val names = listOf("HOME", "MOVIES", "MUSIC", "NETWORK")
             val ordered =
               listOf("HOME") +
                 (savedOrder.filter { it in names } + names)

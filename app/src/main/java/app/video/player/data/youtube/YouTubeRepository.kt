@@ -61,6 +61,7 @@ enum class YouTubeFeedCategory(
 ) {
   SUBSCRIPTIONS("Subscriptions"),
   SAVED("Saved"),
+  HISTORY("History"),
 }
 
 /**
