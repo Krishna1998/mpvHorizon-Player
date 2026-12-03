@@ -72,6 +72,8 @@ class YouTubeRepository(
     private const val INNERTUBE_BASE = "https://www.youtube.com/youtubei/v1"
     private const val WEB_UA =
       "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    private const val ANDROID_UA =
+      "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip"
     private const val ANDROID_VR_UA =
       "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
     private const val IOS_UA =
@@ -348,9 +350,27 @@ class YouTubeRepository(
             )
           }.getOrNull()
 
-        // 2. Fallback: ANDROID_VR + visitorData
-        val fromVr =
+        // 2. Fallback: ANDROID 20.10.38 + visitorData (includes explicit contentLength + muxed stream)
+        val fromAndroid =
           if (fromIos == null || fromIos.qualities.isEmpty()) {
+            runCatching {
+              fetchInnerTubePlayer(
+                videoId = videoId,
+                clientName = "ANDROID",
+                clientVersion = "20.10.38",
+                userAgent = ANDROID_UA,
+                visitorData = visitorData,
+              )
+            }.getOrNull()
+          } else {
+            null
+          }
+
+        // 3. Fallback: ANDROID_VR + visitorData
+        val fromVr =
+          if ((fromIos == null || fromIos.qualities.isEmpty()) &&
+            (fromAndroid == null || fromAndroid.qualities.isEmpty())
+          ) {
             runCatching {
               fetchInnerTubePlayer(
                 videoId = videoId,
@@ -365,7 +385,7 @@ class YouTubeRepository(
           }
 
         val playerResult =
-          listOfNotNull(fromIos, fromVr).firstOrNull { it.qualities.isNotEmpty() }
+          listOfNotNull(fromIos, fromAndroid, fromVr).firstOrNull { it.qualities.isNotEmpty() }
             ?: fetchPipedStream(videoId)
             ?: error("Could not resolve playable streams for video $videoId")
 
@@ -442,6 +462,7 @@ class YouTubeRepository(
   ): YouTubeStreamResult? {
     val extraClientFields =
       when (clientName) {
+        "ANDROID" -> ""","androidSdkVersion":34,"osName":"Android","osVersion":"14""""
         "ANDROID_VR" -> ""","androidSdkVersion":32,"osName":"Android","osVersion":"12L""""
         "IOS" -> ""","deviceMake":"Apple","deviceModel":"iPhone16,2","osName":"iPhone","osVersion":"18.3.2.22D82""""
         else -> ""
@@ -494,7 +515,9 @@ class YouTubeRepository(
             if (mime.contains("mp4a")) 1 else 0
           }.thenByDescending { it["bitrate"]?.jsonPrimitive?.intOrNull ?: 0 },
         )
-    val bestAudioUrl = audioFormats.firstOrNull()?.get("url")?.jsonPrimitive?.contentOrNull
+    val bestAudioFmt = audioFormats.firstOrNull()
+    val bestAudioUrl = bestAudioFmt?.get("url")?.jsonPrimitive?.contentOrNull
+    val bestAudioLength = bestAudioFmt?.get("contentLength")?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: -1L
 
     val options = mutableListOf<YouTubeQualityOption>()
     val seenHeights = mutableSetOf<Int>()
@@ -515,6 +538,7 @@ class YouTubeRepository(
           if (h < 144 || !seenHeights.add(h)) return@forEach
           val fps = fmt["fps"]?.jsonPrimitive?.intOrNull ?: 30
           val label = if (fps > 30) "${h}p$fps" else "${h}p"
+          val videoLen = fmt["contentLength"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: -1L
           options.add(
             YouTubeQualityOption(
               label = label,
@@ -523,6 +547,8 @@ class YouTubeRepository(
               audioUrl = bestAudioUrl,
               mimeType = fmt["mimeType"]?.jsonPrimitive?.contentOrNull,
               userAgent = userAgent,
+              videoContentLength = videoLen,
+              audioContentLength = bestAudioLength,
             ),
           )
         }
@@ -534,6 +560,7 @@ class YouTubeRepository(
       .forEach { fmt ->
         val h = fmt["height"]?.jsonPrimitive?.intOrNull ?: 360
         if (seenHeights.add(h)) {
+          val videoLen = fmt["contentLength"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: -1L
           options.add(
             YouTubeQualityOption(
               label = "${h}p",
@@ -542,6 +569,7 @@ class YouTubeRepository(
               audioUrl = null,
               mimeType = fmt["mimeType"]?.jsonPrimitive?.contentOrNull,
               userAgent = userAgent,
+              videoContentLength = videoLen,
             ),
           )
         }
@@ -570,6 +598,7 @@ class YouTubeRepository(
           mimeType = "audio/mp4",
           userAgent = userAgent,
           isAudioOnly = true,
+          videoContentLength = bestAudioLength,
         ),
       )
     }
