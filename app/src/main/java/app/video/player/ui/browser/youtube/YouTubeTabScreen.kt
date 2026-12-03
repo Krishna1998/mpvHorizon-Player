@@ -30,7 +30,9 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
@@ -95,9 +97,16 @@ fun YouTubeTabScreen(
 
   var isSearching by rememberSaveable { mutableStateOf(false) }
   var headerHeightPx by remember { mutableIntStateOf(0) }
+  val gridState = rememberLazyGridState()
+  val listState = rememberLazyListState()
   val searchFocusRequester = remember { FocusRequester() }
   val keyboardController = LocalSoftwareKeyboardController.current
   val density = LocalDensity.current
+
+  LaunchedEffect(uiState.selectedCategory, uiState.selectedSubscriptionChannelId, uiState.activeSearchLabel) {
+    runCatching { gridState.scrollToItem(0) }
+    runCatching { listState.scrollToItem(0) }
+  }
 
   val glassActive = liquidGlassActive()
   val feedBackdrop = rememberLiquidGlassBackdrop().takeIf { glassActive }
@@ -128,7 +137,7 @@ fun YouTubeTabScreen(
   }
 
   val topClearance =
-    with(density) { headerHeightPx.toDp() }.takeIf { headerHeightPx > 0 } ?: 116.dp
+    with(density) { headerHeightPx.toDp() }.takeIf { headerHeightPx > 0 } ?: 136.dp
   val bottomClearance = maxOf(LocalNavigationBarHeight.current, NavigationBarState.miniPlayerClearance) + 16.dp
 
   Surface(
@@ -220,13 +229,14 @@ fun YouTubeTabScreen(
             when (config.viewMode) {
               YouTubeViewMode.GRID -> {
                 LazyVerticalGrid(
+                  state = gridState,
                   columns = GridCells.Adaptive(minSize = 210.dp),
                   modifier = Modifier.fillMaxSize(),
                   contentPadding =
                     PaddingValues(
                       start = 14.dp,
                       end = 14.dp,
-                      top = topClearance + 6.dp,
+                      top = topClearance + 14.dp,
                       bottom = bottomClearance,
                     ),
                   horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -265,12 +275,13 @@ fun YouTubeTabScreen(
 
               YouTubeViewMode.LIST -> {
                 LazyColumn(
+                  state = listState,
                   modifier = Modifier.fillMaxSize(),
                   contentPadding =
                     PaddingValues(
                       start = 14.dp,
                       end = 14.dp,
-                      top = topClearance + 6.dp,
+                      top = topClearance + 14.dp,
                       bottom = bottomClearance,
                     ),
                   verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -307,12 +318,13 @@ fun YouTubeTabScreen(
 
               YouTubeViewMode.CARD -> {
                 LazyColumn(
+                  state = listState,
                   modifier = Modifier.fillMaxSize(),
                   contentPadding =
                     PaddingValues(
                       start = 14.dp,
                       end = 14.dp,
-                      top = topClearance + 6.dp,
+                      top = topClearance + 14.dp,
                       bottom = bottomClearance,
                     ),
                   verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -409,12 +421,14 @@ fun YouTubeTabScreen(
       isSubscribed = isSubscribed,
       isResolvingStream = uiState.isResolvingStream,
       resolveError = uiState.resolveError,
+      requiresBotVerification = uiState.requiresBotVerification,
       resolvedStream = uiState.resolvedStream,
       sponsorSegments = uiState.sponsorSegments,
       config = config,
       resolveAutoQualityOption = viewModel::resolveAutoQualityOption,
       onDismiss = viewModel::closeVideoSheet,
       onRetry = { viewModel.openVideoSheet(selected) },
+      onVerifyClick = { viewModel.openVerificationDialog(selected.videoId) },
       onPlayQuality = { video, option ->
         val qualities = uiState.resolvedStream?.qualities.orEmpty()
         viewModel.closeVideoSheet()
@@ -423,6 +437,14 @@ fun YouTubeTabScreen(
       onToggleSave = { viewModel.toggleSaved(selected) },
       onToggleSubscribe = { viewModel.toggleSubscription(selected.channelId, selected.channelName) },
       onOpenRelated = { nextVideo -> viewModel.onVideoCardClick(nextVideo) },
+    )
+  }
+
+  uiState.verifyDialogUrl?.let { verifyUrl ->
+    MeeTubeVerifyWebViewDialog(
+      url = verifyUrl,
+      onDoneAndRetry = { viewModel.finishVerificationDialog(retryCurrentVideo = true) },
+      onDismiss = { viewModel.finishVerificationDialog(retryCurrentVideo = false) },
     )
   }
 
@@ -565,6 +587,38 @@ fun YouTubeTabScreen(
           Icon(imageVector = Icons.RoundedFilled.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(Modifier.width(8.dp))
           Text(stringResource(R.string.youtube_clear_history))
+        }
+
+        Text(
+          text = "YouTube Verification & Session",
+          style = MaterialTheme.typography.labelLarge,
+          color = MaterialTheme.colorScheme.primary,
+        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          OutlinedButton(
+            onClick = {
+              viewModel.closeSettingsSheet()
+              viewModel.openVerificationDialog(null)
+            },
+            modifier = Modifier.weight(1f),
+          ) {
+            Icon(imageVector = Icons.RoundedFilled.AccountCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(if (uiState.hasYouTubeSession) "YouTube Account" else "Sign in / Verify")
+          }
+          if (uiState.hasYouTubeSession) {
+            OutlinedButton(
+              onClick = {
+                viewModel.signOutYouTubeSession()
+                viewModel.closeSettingsSheet()
+              },
+            ) {
+              Text("Sign out")
+            }
+          }
         }
         Spacer(Modifier.height(16.dp))
       }

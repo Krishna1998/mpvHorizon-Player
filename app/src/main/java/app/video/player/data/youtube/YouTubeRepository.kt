@@ -9,6 +9,7 @@
 
 package app.video.player.data.youtube
 
+import android.content.Context
 import android.net.Uri
 import android.util.Log
 import android.util.Xml
@@ -32,6 +33,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.CookieJar
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -44,6 +46,12 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+
+class YouTubeBotCheckRequiredException(
+  val videoId: String,
+  val reason: String,
+) : IllegalStateException("YouTube verification required for $videoId: $reason")
 
 enum class YouTubeFeedCategory(
   val title: String,
@@ -61,17 +69,22 @@ enum class YouTubeFeedCategory(
 }
 
 /**
- * Pure-Kotlin ad-free YouTube repository using YouTube InnerTube APIs, RSS channel feeds,
- * and public Piped fallbacks. Filters all ad renderers and extracts direct playable streams.
+ * Pure-Kotlin ad-free YouTube repository using YouTube InnerTube APIs, WebView BotGuard PoTokens,
+ * Chromium session auth (`SAPISIDHASH`), RSS channel feeds, Invidious, and Piped fallbacks.
  */
 class YouTubeRepository(
   okHttpClient: OkHttpClient,
+  context: Context? = null,
 ) {
   companion object {
     private const val TAG = "YouTubeRepository"
     private const val INNERTUBE_BASE = "https://www.youtube.com/youtubei/v1"
     private const val WEB_UA =
       "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    private const val MWEB_UA =
+      "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+    private const val TV_UA =
+      "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"
     private const val VISIONOS_UA =
       "com.google.ios.youtube/1.02 (RealityDevice14,1; U; CPU OS 25_6_0 like Mac OS X;)"
     private const val ANDROID_UA =
@@ -97,9 +110,17 @@ class YouTubeRepository(
 
     private val PIPED_MIRRORS =
       listOf(
+        "https://api.piped.private.coffee",
+        "https://pipedapi.r4fo.com",
+        "https://pipedapi.adminforge.de",
         "https://pipedapi.kavin.rocks",
-        "https://pipedapi.tokhmi.xyz",
-        "https://pipedapi.moomoo.me",
+      )
+
+    private val STATIC_INVIDIOUS_MIRRORS =
+      listOf(
+        "https://yt.chocolatemoo53.com",
+        "https://inv.nadeko.net",
+        "https://invidious.nerdvpn.de",
       )
   }
 
@@ -110,9 +131,23 @@ class YouTubeRepository(
       .connectTimeout(10, TimeUnit.SECONDS)
       .readTimeout(15, TimeUnit.SECONDS)
       .build()
+  private val cookieFreeClient =
+    client
+      .newBuilder()
+      .cookieJar(CookieJar.NO_COOKIES)
+      .build()
+  private val botGuardHelper = YouTubeBotGuardHelper(context, client)
 
   @Volatile private var cachedVisitorData: String? = null
   @Volatile private var cachedVisitorFetchedAtMs: Long = 0L
+  @Volatile private var cachedInvidiousMirrors: List<String> = emptyList()
+  @Volatile private var cachedInvidiousFetchedAtMs: Long = 0L
+
+  fun invalidateSessionCaches() {
+    cachedVisitorData = null
+    cachedVisitorFetchedAtMs = 0L
+    botGuardHelper.invalidate()
+  }
 
   suspend fun fetchFeed(category: YouTubeFeedCategory): Result<List<YouTubeVideoItem>> =
     withContext(Dispatchers.IO) {
@@ -338,84 +373,83 @@ class YouTubeRepository(
   suspend fun resolveStream(videoId: String): Result<YouTubeStreamResult> =
     withContext(Dispatchers.IO) {
       try {
+        val botCheckReason = AtomicReference<String?>(null)
+        val hasAuthSession = YouTubeAuthHelper.hasAuthenticatedSession()
         val visitorData = fetchVisitorData(videoId)
 
-        // 1. VISIONOS 1.02 + visitorData (un-gated adaptive streams up to 4K 2160p60 + HLS + Audio)
-        val fromVisionOs =
+        suspend fun tryClient(
+          clientName: String,
+          clientVersion: String,
+          userAgent: String,
+          clientId: String?,
+          poToken: String? = null,
+          sendSessionAuth: Boolean = false,
+        ): YouTubeStreamResult? =
           runCatching {
             fetchInnerTubePlayer(
               videoId = videoId,
-              clientName = "VISIONOS",
-              clientVersion = "1.02",
-              userAgent = VISIONOS_UA,
+              clientName = clientName,
+              clientVersion = clientVersion,
+              userAgent = userAgent,
               visitorData = visitorData,
-              clientId = "101",
+              clientId = clientId,
+              poToken = poToken,
+              sendSessionAuth = sendSessionAuth,
+              botCheckReasonOut = botCheckReason,
             )
-          }.getOrNull()
+          }.getOrNull()?.takeIf { it.qualities.isNotEmpty() }
 
-        // 2. Fallback: ANDROID 20.10.38 + visitorData (returns muxed 360p full-length stream)
-        val fromAndroid =
-          if (fromVisionOs == null || fromVisionOs.qualities.isEmpty()) {
-            runCatching {
-              fetchInnerTubePlayer(
-                videoId = videoId,
-                clientName = "ANDROID",
-                clientVersion = "20.10.38",
-                userAgent = ANDROID_UA,
-                visitorData = visitorData,
-                clientId = "3",
-              )
-            }.getOrNull()
-          } else {
-            null
+        // 1. Fast tokenless VISIONOS 1.02 (un-gated adaptive streams up to 4K 2160p60 + HLS + Audio)
+        var playerResult =
+          tryClient("VISIONOS", "1.02", VISIONOS_UA, "101")
+
+        // 2. If signed in / verified via Chromium WebView, try authenticated cookie-backed clients
+        if (playerResult == null && hasAuthSession) {
+          val authPoToken = botGuardHelper.getOrMintPoToken(visitorData ?: videoId)
+          playerResult =
+            tryClient("TVHTML5", "7.20250312.16.00", TV_UA, "7", poToken = authPoToken, sendSessionAuth = true)
+              ?: tryClient("MWEB", "2.20250312.04.00", MWEB_UA, "2", poToken = authPoToken, sendSessionAuth = true)
+              ?: tryClient("WEB", "2.20250312.04.00", WEB_UA, "1", poToken = authPoToken, sendSessionAuth = true)
+        }
+
+        // 3. Mint an anonymous WebView BotGuard PoToken and try PoToken-compatible InnerTube clients
+        if (playerResult == null) {
+          val poToken = botGuardHelper.getOrMintPoToken(visitorData ?: videoId)
+          if (!poToken.isNullOrBlank()) {
+            playerResult =
+              tryClient("VISIONOS", "1.02", VISIONOS_UA, "101", poToken = poToken)
+                ?: tryClient("MWEB", "2.20250312.04.00", MWEB_UA, "2", poToken = poToken)
           }
-
-        // 3. Fallback: iOS 20.10.4 + visitorData
-        val fromIos =
-          if ((fromVisionOs == null || fromVisionOs.qualities.isEmpty()) &&
-            (fromAndroid == null || fromAndroid.qualities.isEmpty())
-          ) {
-            runCatching {
-              fetchInnerTubePlayer(
-                videoId = videoId,
-                clientName = "IOS",
-                clientVersion = "20.10.4",
-                userAgent = IOS_UA,
-                visitorData = visitorData,
-                clientId = "5",
-              )
-            }.getOrNull()
-          } else {
-            null
+          if (playerResult == null) {
+            playerResult =
+              tryClient("ANDROID", "20.10.38", ANDROID_UA, "3", poToken = poToken)
+                ?: tryClient("IOS", "20.10.4", IOS_UA, "5", poToken = poToken)
+                ?: tryClient("ANDROID_VR", "1.60.19", ANDROID_VR_UA, "28", poToken = poToken)
           }
+        }
 
-        // 4. Fallback: ANDROID_VR + visitorData
-        val fromVr =
-          if ((fromVisionOs == null || fromVisionOs.qualities.isEmpty()) &&
-            (fromAndroid == null || fromAndroid.qualities.isEmpty()) &&
-            (fromIos == null || fromIos.qualities.isEmpty())
-          ) {
-            runCatching {
-              fetchInnerTubePlayer(
-                videoId = videoId,
-                clientName = "ANDROID_VR",
-                clientVersion = "1.60.19",
-                userAgent = ANDROID_VR_UA,
-                visitorData = visitorData,
-                clientId = "28",
-              )
-            }.getOrNull()
-          } else {
-            null
-          }
+        // 4. Remote Invidious API mirrors (returns direct + proxied adaptive streams up to 4K even on bot-walled IPs)
+        if (playerResult == null) {
+          playerResult = fetchInvidiousStream(videoId)
+        }
 
-        val playerResult =
-          listOfNotNull(fromVisionOs, fromAndroid, fromIos, fromVr).firstOrNull { it.qualities.isNotEmpty() }
-            ?: fetchPipedStream(videoId)
-            ?: error("Could not resolve playable streams for video $videoId")
+        // 5. Piped fallback
+        if (playerResult == null) {
+          playerResult = fetchPipedStream(videoId)
+        }
+
+        val resolved =
+          playerResult
+            ?: run {
+              val botReason = botCheckReason.get()
+              if (!botReason.isNullOrBlank()) {
+                throw YouTubeBotCheckRequiredException(videoId, botReason)
+              }
+              error("Could not resolve playable streams for video $videoId")
+            }
 
         val related = runCatching { fetchRelatedInnerTube(videoId) }.getOrDefault(emptyList())
-        Result.success(playerResult.copy(relatedVideos = related))
+        Result.success(resolved.copy(relatedVideos = related))
       } catch (cancel: CancellationException) {
         throw cancel
       } catch (e: Exception) {
@@ -436,12 +470,12 @@ class YouTubeRepository(
         val req =
           Request
             .Builder()
-            .url("https://www.youtube.com/watch?v=$videoId")
+            .url("https://www.youtube.com/embed/$videoId")
             .header("User-Agent", WEB_UA)
             .header("Accept-Language", "en-US,en;q=0.9")
             .get()
             .build()
-        client.newCall(req).awaitResponse().use { resp ->
+        cookieFreeClient.newCall(req).awaitResponse().use { resp ->
           if (!resp.isSuccessful) return@use null
           val html = resp.body.string()
           VISITOR_DATA_REGEX.find(html)?.groupValues?.getOrNull(1)
@@ -485,6 +519,9 @@ class YouTubeRepository(
     userAgent: String,
     visitorData: String?,
     clientId: String? = null,
+    poToken: String? = null,
+    sendSessionAuth: Boolean = false,
+    botCheckReasonOut: AtomicReference<String?>? = null,
   ): YouTubeStreamResult? {
     val extraClientFields =
       when (clientName) {
@@ -496,8 +533,10 @@ class YouTubeRepository(
       }
     val visitorField =
       if (!visitorData.isNullOrBlank()) ""","visitorData":"${jsonEscape(visitorData)}"""" else ""
+    val poTokenField =
+      if (!poToken.isNullOrBlank()) ""","serviceIntegrityDimensions":{"poToken":"${jsonEscape(poToken)}"}""" else ""
     val body =
-      """{"context":{"client":{"clientName":"$clientName","clientVersion":"$clientVersion","hl":"en","gl":"IN"$visitorField$extraClientFields}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}"""
+      """{"context":{"client":{"clientName":"$clientName","clientVersion":"$clientVersion","hl":"en","gl":"IN"$visitorField$extraClientFields}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true$poTokenField}"""
     val root =
       postInnerTube(
         endpoint = "player",
@@ -506,12 +545,19 @@ class YouTubeRepository(
         visitorData = visitorData,
         clientId = clientId,
         clientVersion = clientVersion,
+        useAuthCookies = sendSessionAuth,
       ) ?: return null
 
     val playability = root["playabilityStatus"]?.jsonObject
     val status = playability?.get("status")?.jsonPrimitive?.contentOrNull
     if (status != null && status != "OK") {
-      Log.w(TAG, "$clientName playability $status for $videoId")
+      val reason = playability["reason"]?.jsonPrimitive?.contentOrNull.orEmpty()
+      Log.w(TAG, "$clientName playability $status ($reason) for $videoId")
+      if (status == "LOGIN_REQUIRED" || reason.contains("bot", ignoreCase = true) || reason.contains("Sign in", ignoreCase = true)) {
+        cachedVisitorData = null
+        cachedVisitorFetchedAtMs = 0L
+        botCheckReasonOut?.compareAndSet(null, reason.ifBlank { "Sign in to confirm you're not a bot" })
+      }
       return null
     }
 
@@ -788,6 +834,7 @@ class YouTubeRepository(
     visitorData: String? = null,
     clientId: String? = null,
     clientVersion: String? = null,
+    useAuthCookies: Boolean = false,
   ): JsonObject? {
     val builder =
       Request
@@ -805,8 +852,19 @@ class YouTubeRepository(
     if (!clientVersion.isNullOrBlank()) {
       builder.header("X-YouTube-Client-Version", clientVersion)
     }
+    if (useAuthCookies) {
+      YouTubeAuthHelper.buildSapIsidAuthHeader()?.let { auth ->
+        builder.header("Authorization", auth)
+        builder.header("X-Origin", "https://www.youtube.com")
+        builder.header("X-Goog-AuthUser", "0")
+      }
+      YouTubeAuthHelper.cookieHeaderString()?.let { cookieHeader ->
+        builder.header("Cookie", cookieHeader)
+      }
+    }
 
-    return client.newCall(builder.post(jsonBody.toRequestBody("application/json; charset=utf-8".toMediaType())).build()).awaitResponse().use { resp ->
+    val httpClient = if (useAuthCookies) client else cookieFreeClient
+    return httpClient.newCall(builder.post(jsonBody.toRequestBody("application/json; charset=utf-8".toMediaType())).build()).awaitResponse().use { resp ->
       if (!resp.isSuccessful) {
         Log.w(TAG, "InnerTube /$endpoint HTTP ${resp.code}")
         return@use null
@@ -957,6 +1015,232 @@ class YouTubeRepository(
       if (list.isNotEmpty()) return list
     }
     return emptyList()
+  }
+
+  private suspend fun getHealthyInvidiousMirrors(): List<String> {
+    val now = System.currentTimeMillis()
+    val cached = cachedInvidiousMirrors
+    if (cached.isNotEmpty() && (now - cachedInvidiousFetchedAtMs) < 30 * 60_000L) {
+      return cached
+    }
+
+    val discovered =
+      runCatching {
+        val req =
+          Request
+            .Builder()
+            .url("https://api.invidious.io/instances.json?sort_by=health")
+            .header("User-Agent", WEB_UA)
+            .get()
+            .build()
+        cookieFreeClient.newCall(req).awaitResponse().use { resp ->
+          if (!resp.isSuccessful) return@use emptyList()
+          val root = json.parseToJsonElement(resp.body.string()).jsonArray
+          root.mapNotNull { entry ->
+            val pair = entry as? JsonArray ?: return@mapNotNull null
+            val meta = pair.getOrNull(1) as? JsonObject ?: return@mapNotNull null
+            val type = meta["type"]?.jsonPrimitive?.contentOrNull
+            val api = meta["api"]?.jsonPrimitive?.booleanOrNull == true
+            val uri = meta["uri"]?.jsonPrimitive?.contentOrNull?.trimEnd('/')
+            if (type == "https" && api && !uri.isNullOrBlank()) uri else null
+          }
+        }
+      }.getOrDefault(emptyList())
+
+    val merged = (discovered + STATIC_INVIDIOUS_MIRRORS).distinct().take(8)
+    cachedInvidiousMirrors = merged
+    cachedInvidiousFetchedAtMs = now
+    return merged
+  }
+
+  private suspend fun fetchInvidiousStream(videoId: String): YouTubeStreamResult? {
+    for (base in getHealthyInvidiousMirrors()) {
+      val result =
+        runCatching {
+          val req =
+            Request
+              .Builder()
+              .url("$base/api/v1/videos/$videoId")
+              .header("User-Agent", WEB_UA)
+              .get()
+              .build()
+          cookieFreeClient.newCall(req).awaitResponse().use { resp ->
+            if (!resp.isSuccessful) return@use null
+            val obj = json.parseToJsonElement(resp.body.string()).jsonObject
+            if (!obj["error"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()) return@use null
+
+            val title = obj["title"]?.jsonPrimitive?.contentOrNull ?: "YouTube Video"
+            val author = obj["author"]?.jsonPrimitive?.contentOrNull ?: "YouTube"
+            val channelId = obj["authorId"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val duration = obj["lengthSeconds"]?.jsonPrimitive?.intOrNull ?: 0
+            val isLive = obj["liveNow"]?.jsonPrimitive?.booleanOrNull ?: false
+            val thumb =
+              obj["videoThumbnails"]
+                ?.jsonArray
+                ?.firstOrNull()
+                ?.jsonObject
+                ?.get("url")
+                ?.jsonPrimitive
+                ?.contentOrNull
+                ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+            val hlsUrl = obj["hlsUrl"]?.jsonPrimitive?.contentOrNull
+
+            val adaptive = obj["adaptiveFormats"]?.jsonArray.orEmpty().mapNotNull { it as? JsonObject }
+            val muxed = obj["formatStreams"]?.jsonArray.orEmpty().mapNotNull { it as? JsonObject }
+
+            val bestAudioFmt =
+              adaptive
+                .filter { fmt ->
+                  val type = fmt["type"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                  type.startsWith("audio/") && !fmt["url"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()
+                }.sortedWith(
+                  compareByDescending<JsonObject> {
+                    if (it["type"]?.jsonPrimitive?.contentOrNull.orEmpty().contains("mp4a")) 1 else 0
+                  }.thenByDescending { it["bitrate"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0 },
+                ).firstOrNull()
+
+            val bestAudioUrl = bestAudioFmt?.get("url")?.jsonPrimitive?.contentOrNull
+            val bestAudioMime = bestAudioFmt?.get("type")?.jsonPrimitive?.contentOrNull ?: "audio/mp4"
+            val bestAudioLength = bestAudioFmt?.get("clen")?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: -1L
+
+            val adaptiveVideos =
+              adaptive
+                .filter { fmt ->
+                  val type = fmt["type"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                  type.startsWith("video/") && !fmt["url"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()
+                }.sortedWith(
+                  compareByDescending<JsonObject> { parseQualityHeight(it["qualityLabel"]?.jsonPrimitive?.contentOrNull) }
+                    .thenByDescending {
+                      val type = it["type"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                      when {
+                        type.contains("avc1") -> 2
+                        type.contains("vp9") -> 1
+                        else -> 0
+                      }
+                    }.thenByDescending { it["bitrate"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0 },
+                )
+
+            val muxedStreams =
+              muxed
+                .filter { !it["url"]?.jsonPrimitive?.contentOrNull.isNullOrBlank() }
+                .sortedByDescending { parseQualityHeight(it["qualityLabel"]?.jsonPrimitive?.contentOrNull) }
+
+            val (adaptiveAudioOk, adaptiveVideoOk, muxedOk) =
+              coroutineScope {
+                val topVideo = adaptiveVideos.firstOrNull()
+                val topMuxed = muxedStreams.firstOrNull()
+                val aOk =
+                  async {
+                    if (bestAudioUrl != null) isStreamPlayableEndToEnd(bestAudioUrl, bestAudioLength, WEB_UA) else false
+                  }
+                val vOk =
+                  async {
+                    val vUrl = topVideo?.get("url")?.jsonPrimitive?.contentOrNull
+                    val vLen = topVideo?.get("clen")?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: -1L
+                    if (vUrl != null) isStreamPlayableEndToEnd(vUrl, vLen, WEB_UA) else false
+                  }
+                val mOk =
+                  async {
+                    val mUrl = topMuxed?.get("url")?.jsonPrimitive?.contentOrNull
+                    if (mUrl != null) isStreamPlayableEndToEnd(mUrl, -1L, WEB_UA) else false
+                  }
+                Triple(aOk.await(), vOk.await(), mOk.await())
+              }
+
+            val options = mutableListOf<YouTubeQualityOption>()
+            val seenHeights = mutableSetOf<Int>()
+
+            if (muxedOk) {
+              muxedStreams.forEach { fmt ->
+                val qLabel = fmt["qualityLabel"]?.jsonPrimitive?.contentOrNull
+                val h = parseQualityHeight(qLabel).takeIf { it > 0 } ?: 360
+                if (seenHeights.add(h)) {
+                  options.add(
+                    YouTubeQualityOption(
+                      label = qLabel ?: "${h}p",
+                      height = h,
+                      videoUrl = fmt["url"]!!.jsonPrimitive.content,
+                      audioUrl = null,
+                      mimeType = fmt["type"]?.jsonPrimitive?.contentOrNull,
+                      userAgent = WEB_UA,
+                    ),
+                  )
+                }
+              }
+            }
+
+            if (adaptiveAudioOk && adaptiveVideoOk && bestAudioUrl != null) {
+              adaptiveVideos.forEach { fmt ->
+                val qLabel = fmt["qualityLabel"]?.jsonPrimitive?.contentOrNull
+                val h = parseQualityHeight(qLabel)
+                if (h < 144 || !seenHeights.add(h)) return@forEach
+                val fps = fmt["fps"]?.jsonPrimitive?.intOrNull ?: 30
+                val label = if (fps > 30 && !qLabel.orEmpty().contains("$fps")) "${h}p$fps" else (qLabel ?: "${h}p")
+                val vLen = fmt["clen"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: -1L
+                options.add(
+                  YouTubeQualityOption(
+                    label = label,
+                    height = h,
+                    videoUrl = fmt["url"]!!.jsonPrimitive.content,
+                    audioUrl = bestAudioUrl,
+                    mimeType = fmt["type"]?.jsonPrimitive?.contentOrNull,
+                    audioMimeType = bestAudioMime,
+                    userAgent = WEB_UA,
+                    videoContentLength = vLen,
+                    audioContentLength = bestAudioLength,
+                  ),
+                )
+              }
+            }
+
+            if (!hlsUrl.isNullOrBlank()) {
+              options.add(
+                YouTubeQualityOption(
+                  label = if (isLive) "Live HLS" else "Auto (HLS)",
+                  height = if (isLive) 2160 else 1,
+                  videoUrl = hlsUrl,
+                  audioUrl = null,
+                  userAgent = WEB_UA,
+                  isHls = true,
+                ),
+              )
+            }
+
+            if (adaptiveAudioOk && bestAudioUrl != null) {
+              options.add(
+                YouTubeQualityOption(
+                  label = "Audio Only",
+                  height = 0,
+                  videoUrl = bestAudioUrl,
+                  audioUrl = null,
+                  mimeType = bestAudioMime,
+                  userAgent = WEB_UA,
+                  isAudioOnly = true,
+                  videoContentLength = bestAudioLength,
+                ),
+              )
+            }
+
+            if (options.isEmpty()) return@use null
+            YouTubeStreamResult(
+              video =
+                YouTubeVideoItem(
+                  videoId = videoId,
+                  title = title,
+                  channelName = author,
+                  channelId = channelId,
+                  durationSeconds = duration,
+                  durationText = if (isLive) "LIVE" else formatDuration(duration),
+                  thumbnailUrl = thumb,
+                  isLive = isLive,
+                ),
+              qualities = options.sortedByDescending { it.height },
+            )
+          }
+        }.getOrNull()
+      if (result != null) return result
+    }
+    return null
   }
 
   private suspend fun fetchPipedStream(videoId: String): YouTubeStreamResult? {

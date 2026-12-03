@@ -9,6 +9,11 @@
 
 package app.video.player.ui.browser.youtube
 
+import android.annotation.SuppressLint
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -47,10 +52,12 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -69,6 +76,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import app.video.player.R
 import app.video.player.data.youtube.SponsorBlockSegmentDto
 import app.video.player.data.youtube.YouTubeChannelSubscription
@@ -882,12 +892,14 @@ internal fun MeeTubeWatchSheet(
   isSubscribed: Boolean,
   isResolvingStream: Boolean,
   resolveError: String?,
+  requiresBotVerification: Boolean,
   resolvedStream: YouTubeStreamResult?,
   sponsorSegments: List<SponsorBlockSegmentDto>,
   config: YouTubeTabConfig,
   resolveAutoQualityOption: (List<YouTubeQualityOption>) -> YouTubeQualityOption?,
   onDismiss: () -> Unit,
   onRetry: () -> Unit,
+  onVerifyClick: () -> Unit,
   onPlayQuality: (YouTubeVideoItem, YouTubeQualityOption) -> Unit,
   onToggleSave: () -> Unit,
   onToggleSubscribe: () -> Unit,
@@ -1043,12 +1055,41 @@ internal fun MeeTubeWatchSheet(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.error,
           )
-          Button(
-            onClick = onRetry,
-            shape = Capsule(),
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            Text(stringResource(R.string.youtube_retry))
+          if (requiresBotVerification) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Button(
+                onClick = onVerifyClick,
+                shape = Capsule(),
+                colors =
+                  ButtonDefaults.buttonColors(
+                    containerColor = YouTubeCrimson,
+                    contentColor = Color.White,
+                  ),
+                modifier = Modifier.weight(1f).height(44.dp),
+              ) {
+                Icon(imageVector = Icons.RoundedFilled.Verified, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Verify / Sign in", fontWeight = FontWeight.Bold)
+              }
+              OutlinedButton(
+                onClick = onRetry,
+                shape = Capsule(),
+                modifier = Modifier.height(44.dp),
+              ) {
+                Text(stringResource(R.string.youtube_retry))
+              }
+            }
+          } else {
+            Button(
+              onClick = onRetry,
+              shape = Capsule(),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Text(stringResource(R.string.youtube_retry))
+            }
           }
         }
         resolvedStream != null -> {
@@ -1155,6 +1196,108 @@ internal fun MeeTubeWatchSheet(
         }
       }
       Spacer(Modifier.height(16.dp))
+    }
+  }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+internal fun MeeTubeVerifyWebViewDialog(
+  url: String,
+  onDoneAndRetry: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val webViewRef = remember { arrayOfNulls<WebView>(1) }
+
+  DisposableEffect(Unit) {
+    onDispose {
+      webViewRef[0]?.let { wv ->
+        runCatching {
+          wv.stopLoading()
+          wv.destroy()
+        }
+        webViewRef[0] = null
+      }
+    }
+  }
+
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+  ) {
+    Surface(
+      modifier = Modifier.fillMaxSize().padding(12.dp),
+      shape = RoundedCornerShape(22.dp),
+      color = MaterialTheme.colorScheme.surface,
+      tonalElevation = 6.dp,
+    ) {
+      Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+              .padding(horizontal = 12.dp, vertical = 10.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          IconButton(onClick = onDismiss) {
+            Icon(imageVector = Icons.RoundedFilled.Close, contentDescription = stringResource(R.string.generic_cancel))
+          }
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = "YouTube Verification",
+              style = MaterialTheme.typography.titleSmall,
+              fontWeight = FontWeight.Bold,
+              maxLines = 1,
+            )
+            Text(
+              text = "Sign in or pass check, then tap Done & Retry",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+          Button(
+            onClick = {
+              runCatching { CookieManager.getInstance().flush() }
+              onDoneAndRetry()
+            },
+            shape = Capsule(),
+            colors =
+              ButtonDefaults.buttonColors(
+                containerColor = YouTubeCrimson,
+                contentColor = Color.White,
+              ),
+          ) {
+            Icon(imageVector = Icons.RoundedFilled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("Done & Retry", fontWeight = FontWeight.SemiBold)
+          }
+        }
+
+        AndroidView(
+          modifier = Modifier.fillMaxSize(),
+          factory = { context ->
+            WebView(context).apply {
+              val cm = runCatching { CookieManager.getInstance() }.getOrNull()
+              cm?.setAcceptCookie(true)
+              cm?.setAcceptThirdPartyCookies(this, true)
+              settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                useWideViewPort = true
+                loadWithOverviewMode = true
+              }
+              webChromeClient = WebChromeClient()
+              webViewClient = WebViewClient()
+              loadUrl(url)
+              webViewRef[0] = this
+            }
+          },
+        )
+      }
     }
   }
 }

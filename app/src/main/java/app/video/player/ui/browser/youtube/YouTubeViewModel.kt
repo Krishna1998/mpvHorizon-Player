@@ -27,6 +27,8 @@ import app.video.player.data.youtube.YouTubeStreamProxy
 import app.video.player.data.youtube.YouTubeStreamResult
 import app.video.player.data.youtube.YouTubeTabConfig
 import app.video.player.data.youtube.YouTubeTabStore
+import app.video.player.data.youtube.YouTubeAuthHelper
+import app.video.player.data.youtube.YouTubeBotCheckRequiredException
 import app.video.player.data.youtube.YouTubeVideoItem
 import app.video.player.ui.player.PlaybackItem
 import app.video.player.ui.player.PlayerActivity
@@ -56,6 +58,9 @@ data class YouTubeUiState(
   val sponsorSegments: List<SponsorBlockSegmentDto> = emptyList(),
   val isResolvingStream: Boolean = false,
   val resolveError: String? = null,
+  val requiresBotVerification: Boolean = false,
+  val hasYouTubeSession: Boolean = false,
+  val verifyDialogUrl: String? = null,
   val showSettingsSheet: Boolean = false,
   val statusBanner: String? = null,
 )
@@ -80,6 +85,7 @@ class YouTubeViewModel(
   private var streamJob: Job? = null
 
   init {
+    _uiState.update { it.copy(hasYouTubeSession = YouTubeAuthHelper.hasAuthenticatedSession()) }
     loadCategory(YouTubeFeedCategory.TRENDING)
   }
 
@@ -313,6 +319,43 @@ class YouTubeViewModel(
     _uiState.update { it.copy(statusBanner = null) }
   }
 
+  fun openVerificationDialog(videoId: String? = null) {
+    val targetUrl =
+      if (!videoId.isNullOrBlank()) {
+        "https://m.youtube.com/watch?v=$videoId"
+      } else {
+        "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fm.youtube.com%2F"
+      }
+    _uiState.update { it.copy(verifyDialogUrl = targetUrl) }
+  }
+
+  fun finishVerificationDialog(retryCurrentVideo: Boolean) {
+    YouTubeAuthHelper.flushCookies()
+    repository.invalidateSessionCaches()
+    val hasSession = YouTubeAuthHelper.hasAuthenticatedSession()
+    val selected = _uiState.value.selectedVideo
+    _uiState.update {
+      it.copy(
+        verifyDialogUrl = null,
+        hasYouTubeSession = hasSession,
+      )
+    }
+    if (retryCurrentVideo && selected != null) {
+      openVideoSheet(selected)
+    }
+  }
+
+  fun signOutYouTubeSession() {
+    YouTubeAuthHelper.clearYouTubeCookies()
+    repository.invalidateSessionCaches()
+    _uiState.update {
+      it.copy(
+        hasYouTubeSession = false,
+        statusBanner = "Signed out of YouTube WebView session",
+      )
+    }
+  }
+
   fun openVideoSheet(video: YouTubeVideoItem) {
     streamJob?.cancel()
     _uiState.update {
@@ -322,6 +365,7 @@ class YouTubeViewModel(
         sponsorSegments = emptyList(),
         isResolvingStream = true,
         resolveError = null,
+        requiresBotVerification = false,
       )
     }
     streamJob =
@@ -343,14 +387,17 @@ class YouTubeViewModel(
                 sponsorSegments = sbResult,
                 isResolvingStream = false,
                 resolveError = null,
+                requiresBotVerification = false,
               )
             }
           }.onFailure { err ->
+            val (botRequired, message) = formatStreamFailure(err, "Failed to extract ad-free stream")
             _uiState.update {
               it.copy(
                 sponsorSegments = sbResult,
                 isResolvingStream = false,
-                resolveError = err.message ?: "Failed to extract ad-free stream",
+                requiresBotVerification = botRequired,
+                resolveError = message,
               )
             }
           }
@@ -366,6 +413,7 @@ class YouTubeViewModel(
         sponsorSegments = emptyList(),
         isResolvingStream = false,
         resolveError = null,
+        requiresBotVerification = false,
       )
     }
   }
@@ -386,6 +434,7 @@ class YouTubeViewModel(
         resolvedStream = null,
         isResolvingStream = true,
         resolveError = null,
+        requiresBotVerification = false,
       )
     }
     streamJob =
@@ -403,11 +452,30 @@ class YouTubeViewModel(
               }
             }
           }.onFailure { err ->
+            val (botRequired, message) = formatStreamFailure(err, "Failed to load video stream")
             _uiState.update {
-              it.copy(isResolvingStream = false, resolveError = err.message ?: "Failed to load video stream")
+              it.copy(
+                isResolvingStream = false,
+                requiresBotVerification = botRequired,
+                resolveError = message,
+              )
             }
           }
       }
+  }
+
+  private fun formatStreamFailure(
+    err: Throwable,
+    fallbackMessage: String,
+  ): Pair<Boolean, String> {
+    val botRequired = err is YouTubeBotCheckRequiredException
+    val msg =
+      if (botRequired) {
+        "YouTube requested verification on this network (${err.reason}). Verify or sign in once below, then tap Done & Retry."
+      } else {
+        err.message ?: fallbackMessage
+      }
+    return botRequired to msg
   }
 
   fun launchPlayback(
