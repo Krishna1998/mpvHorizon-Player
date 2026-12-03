@@ -366,10 +366,11 @@ class YouTubeStreamProxy(
     private val endInclusive: Long,
   ) : InputStream() {
     private var cursor: Long = startOffset
+    @Volatile private var currentCall: okhttp3.Call? = null
     private var currentResponse: OkHttpResponse? = null
     private var currentStream: InputStream? = null
     private var currentChunkEnd: Long = -1L
-    private var closed = false
+    @Volatile private var closed = false
     private val singleByte = ByteArray(1)
 
     override fun read(): Int {
@@ -444,10 +445,13 @@ class YouTubeStreamProxy(
             .get()
             .build()
         try {
-          val resp = client.newCall(req).execute()
+          val call = client.newCall(req)
+          currentCall = call
+          val resp = call.execute()
           if (!resp.isSuccessful) {
             val code = resp.code
             resp.close()
+            currentCall = null
             val err = IOException("Upstream chunk HTTP $code for bytes=$chunkStart-$chunkEnd")
             // Do not spin retries on terminal 403/404/410 auth/expiry failures beyond one retry.
             if (code == 403 || code == 404 || code == 410 || attempt >= MAX_CHUNK_RETRIES) {
@@ -469,6 +473,8 @@ class YouTubeStreamProxy(
     }
 
     private fun closeCurrentChunk() {
+      currentCall?.let { runCatching { it.cancel() } }
+      currentCall = null
       currentStream?.let { runCatching { it.close() } }
       currentStream = null
       currentResponse?.let { runCatching { it.close() } }

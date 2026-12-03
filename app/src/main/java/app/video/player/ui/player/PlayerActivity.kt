@@ -5039,8 +5039,21 @@ class PlayerActivity :
 
     setIntentExtras(intent.extras)
 
+    val adaptiveAudioUrl = loadedPlaybackItem.externalAudioUrl
     lifecycleScope.launch(Dispatchers.IO) {
       try {
+        if (!adaptiveAudioUrl.isNullOrBlank() && PlaybackSession.isCurrentGeneration(loadGeneration)) {
+          // Attach external adaptive audio before TrackSelector/position restore runs so
+          // resume seeks and initial playback stay synchronized from the first unpause.
+          PlaybackSession.commandForGeneration(
+            loadGeneration,
+            "audio-add",
+            adaptiveAudioUrl,
+            "select",
+            "YouTube Audio",
+          )
+        }
+        if (!PlaybackSession.isCurrentGeneration(loadGeneration)) return@launch
         // Load playback state (will skip track restoration if preferred language configured)
         val hasState =
           loadVideoPlaybackState(
@@ -5135,22 +5148,6 @@ class PlayerActivity :
         if (!PlaybackSession.isCurrentGeneration(loadGeneration)) return@withContext
         player.applyAnime4KShaders()
         viewModel.restartHdrScreenOutputAndAmbientIfActive()
-      }
-    }
-
-    val adaptiveAudioUrl = loadedPlaybackItem.externalAudioUrl
-    if (!adaptiveAudioUrl.isNullOrBlank()) {
-      // MPVLib.command("audio-add", ...) blocks until the external stream opens; keep off Main to avoid ANR.
-      lifecycleScope.launch(Dispatchers.IO) {
-        if (PlaybackSession.isCurrentGeneration(loadGeneration)) {
-          PlaybackSession.commandForGeneration(
-            loadGeneration,
-            "audio-add",
-            adaptiveAudioUrl,
-            "select",
-            "YouTube Audio",
-          )
-        }
       }
     }
 

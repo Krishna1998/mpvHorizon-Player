@@ -2650,13 +2650,18 @@ fun restartFromBeginning() {
     }
 
     // Like mpv-android, seeks follow mpv's default hr-seek policy (precise absolute, fast relative).
-    // "Use precise seeking" makes every seek exact. Reapplied per file because the core outlives this screen.
+    // "Use precise seeking" or an external audio track (e.g. adaptive YouTube audio) enables hr-seek
+    // so video and external audio never desync or go silent across fast-forward/backward jumps.
     viewModelScope.launch(playbackStateDispatcher) {
-      combine(_duration, playerPreferences.usePreciseSeeking.changes()) { duration, usePrecise ->
-        Pair(duration, usePrecise)
-      }.collect { (duration, usePrecise) ->
+      combine(_duration, PlaybackSession.state, playerPreferences.usePreciseSeeking.changes()) {
+        duration,
+        sessionState,
+        usePrecise,
+        ->
+        Triple(duration, !sessionState.currentItem?.externalAudioUrl.isNullOrBlank(), usePrecise)
+      }.collect { (duration, hasExternalAudio, usePrecise) ->
         if (!_isMpvCoreReady.value || (duration ?: 0) <= 0) return@collect
-        PlaybackSession.setPropertyString("hr-seek", if (usePrecise) "yes" else "default")
+        PlaybackSession.setPropertyString("hr-seek", if (usePrecise || hasExternalAudio) "yes" else "default")
         PlaybackSession.setPropertyString("hr-seek-framedrop", if (usePrecise) "no" else "yes")
       }
     }
@@ -4811,6 +4816,16 @@ fun restartFromBeginning() {
   // ==================== Seeking ====================
   // Mirrors mpv-android: every seek goes straight to mpv, which coalesces queued seeks itself.
 
+  private fun shouldUseExactSeek(): Boolean {
+    if (playerPreferences.usePreciseSeeking.get()) return true
+    val item = PlaybackSession.state.value.currentItem ?: return true
+    val isNetwork =
+      item.networkSource != null ||
+        item.playableUri.startsWith("http://", ignoreCase = true) ||
+        item.playableUri.startsWith("https://", ignoreCase = true)
+    return !isNetwork || !item.externalAudioUrl.isNullOrBlank()
+  }
+
   fun seekBy(offset: Int) {
     if (offset == 0) return
     if (PlaybackSession.state.value.currentItem?.audiobook != null) {
@@ -4827,10 +4842,7 @@ fun restartFromBeginning() {
       // Seeking past the beginning: clamp to 0 with absolute seek to avoid negative relative seek edge-cases
       PlaybackSession.command("seek", "0", "absolute+exact")
     } else {
-      val isNetwork = PlaybackSession.state.value.currentItem?.let {
-        it.networkSource != null || it.playableUri.startsWith("http://", ignoreCase = true) || it.playableUri.startsWith("https://", ignoreCase = true)
-      } == true
-      val useExact = playerPreferences.usePreciseSeeking.get() || !isNetwork
+      val useExact = shouldUseExactSeek()
       PlaybackSession.command("seek", offset.toString(), if (useExact) "relative+exact" else "relative")
     }
     syncplayManager.updatePlayerState(
@@ -4905,10 +4917,7 @@ fun restartFromBeginning() {
     lastScrubTarget = Double.NaN
     val target = position?.takeIf { it.isFinite() }?.let { clampSeekTarget(it.toDouble()) }
     if (target != null) {
-      val isNetwork = PlaybackSession.state.value.currentItem?.let {
-        it.networkSource != null || it.playableUri.startsWith("http://", ignoreCase = true) || it.playableUri.startsWith("https://", ignoreCase = true)
-      } == true
-      val useExact = playerPreferences.usePreciseSeeking.get() || !isNetwork
+      val useExact = shouldUseExactSeek()
       PlaybackSession.command("seek", target.toString(), if (useExact) "absolute+exact" else "absolute+keyframes")
       _precisePosition.value = target.toFloat()
       syncplayManager.updatePlayerState(target, paused ?: false, doSeek = true)
@@ -4922,7 +4931,8 @@ fun restartFromBeginning() {
     fast: Boolean = false,
   ) {
     val target = clampSeekTarget(position.toDouble())
-    PlaybackSession.command("seek", target.toString(), if (fast) "absolute+keyframes" else "absolute+exact")
+    val useFast = fast && PlaybackSession.state.value.currentItem?.externalAudioUrl.isNullOrBlank()
+    PlaybackSession.command("seek", target.toString(), if (useFast) "absolute+keyframes" else "absolute+exact")
     syncplayManager.updatePlayerState(target, paused ?: false, doSeek = true)
   }
 

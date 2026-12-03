@@ -331,6 +331,7 @@ object PlaybackSession : MPVLib.EventObserver {
   @Volatile var sleepTimerEndOfTrack: Boolean = false
   private val ambientTransformProperties = setOf("video-zoom", "video-pan-x", "video-pan-y")
   private var streamingOptionsApplied = false
+  private var appliedStreamLavfLoopback: Boolean? = null
   private var appliedUserAgent: String? = null
   private var defaultHttpHeaderFields: String? = null
   private var appliedHttpHeaderFields: String? = null
@@ -930,6 +931,7 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
     initialized = false
     nativeCoreReady = false
     streamingOptionsApplied = false
+    appliedStreamLavfLoopback = null
     activeCoreConfigurationKey = null
     activeUserScriptsKey = null
     clearTimelinePropertiesLocked()
@@ -1639,13 +1641,26 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
     val target = command.getOrNull(1)?.toDoubleOrNull() ?: return command
     val flags = command.getOrNull(2)?.split('+') ?: listOf("relative")
     val fromEof = rememberEofSeekLocked(target, flags)
-    if (!fromEof || target != 0.0 || "exact" in flags ||
-      ("absolute" !in flags && "absolute-percent" !in flags)
-    ) return command
+    val hasExternalAudio = !_state.value.currentItem?.externalAudioUrl.isNullOrBlank()
+    if (fromEof && target == 0.0 && "exact" !in flags &&
+      ("absolute" in flags || "absolute-percent" in flags)
+    ) {
+      return command.toMutableList().apply {
+        this[2] = (flags.filterNot { it == "keyframes" } + "exact").joinToString("+")
+      }.toTypedArray()
+    }
 
-    return command.toMutableList().apply {
-      this[2] = (flags.filterNot { it == "keyframes" } + "exact").joinToString("+")
-    }.toTypedArray()
+    // External adaptive audio tracks desync/go silent after non-HR keyframe seeks in mpv.
+    if (hasExternalAudio && "exact" !in flags && "keyframes" !in flags) {
+      val updatedFlags = (flags + "exact").joinToString("+")
+      return if (command.size >= 3) {
+        command.toMutableList().apply { this[2] = updatedFlags }.toTypedArray()
+      } else {
+        arrayOf("seek", command[1], updatedFlags)
+      }
+    }
+
+    return command
   }
 
   private fun prepareResumeFromEofLocked() {
@@ -2579,45 +2594,52 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
    * network instead of on every core init. A local file never pays for them.
    */
   private fun applyStreamingOptionsLocked(playableUri: String) {
-    if (streamingOptionsApplied) return
     if (!playableUri.requiresStreamingOptions()) return
     val context = applicationContext ?: return
-    streamingOptionsApplied = true
+    val viaLoopbackProxy = playableUri.startsWith("http://127.0.0.1:")
 
-    // Use adaptive HLS bitrate selection to avoid forcing the heaviest stream profile.
-    // This reduces thermal load and helps prevent jitter/rebuffering on long sessions.
-    setPropertyString("hls-bitrate", "no")
-    setPropertyString("cookies", "yes")
-    setPropertyString("cookies-file", AndroidCookieJar.playbackCookieFile(context).absolutePath)
-    setPropertyString("cache", "auto")
-    setPropertyString("cache-pause", "yes")
-    val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-    val isLowRam = am?.isLowRamDevice == true
-    val demuxerCache = if (isLowRam) "32MiB" else "64MiB"
-    val demuxerBackCache = if (isLowRam) "16MiB" else "32MiB"
-    setPropertyString("demuxer-max-bytes", demuxerCache)
-    setPropertyString("demuxer-max-back-bytes", demuxerBackCache)
-    setPropertyString("tls-verify", "yes")
-    setPropertyString("tls-ca-file", "${context.filesDir.path}/cacert.pem")
-    // Recover boundedly from transient HTTP/TLS disconnects, including non-seekable live inputs.
-    // Do not use reconnect_at_eof globally: a legitimate VOD EOF must still finish normally.
-    setPropertyString(
-      "demuxer-lavf-o",
-      "http_persistent=0,reconnect=1,reconnect_on_network_error=1,reconnect_streamed=1," +
-        "reconnect_delay_max=5,reconnect_max_retries=5,reconnect_delay_total_max=20",
-    )
+    if (!streamingOptionsApplied) {
+      streamingOptionsApplied = true
+
+      // Use adaptive HLS bitrate selection to avoid forcing the heaviest stream profile.
+      // This reduces thermal load and helps prevent jitter/rebuffering on long sessions.
+      setPropertyString("hls-bitrate", "no")
+      setPropertyString("cookies", "yes")
+      setPropertyString("cookies-file", AndroidCookieJar.playbackCookieFile(context).absolutePath)
+      setPropertyString("cache", "auto")
+      setPropertyString("cache-pause", "yes")
+      setPropertyString("demuxer-seekable-cache", "yes")
+      val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+      val isLowRam = am?.isLowRamDevice == true
+      val demuxerCache = if (isLowRam) "32MiB" else "64MiB"
+      val demuxerBackCache = if (isLowRam) "16MiB" else "32MiB"
+      setPropertyString("demuxer-max-bytes", demuxerCache)
+      setPropertyString("demuxer-max-back-bytes", demuxerBackCache)
+      setPropertyString("tls-verify", "yes")
+      setPropertyString("tls-ca-file", "${context.filesDir.path}/cacert.pem")
+      // Recover boundedly from transient HTTP/TLS disconnects, including non-seekable live inputs.
+      // Do not use reconnect_at_eof globally: a legitimate VOD EOF must still finish normally.
+      setPropertyString(
+        "demuxer-lavf-o",
+        "http_persistent=0,reconnect=1,reconnect_on_network_error=1,reconnect_streamed=1," +
+          "reconnect_delay_max=5,reconnect_max_retries=5,reconnect_delay_total_max=20",
+      )
+      Log.d(TAG, "Applied streaming options for the first network item of this core")
+    }
+
     // demuxer-lavf-o only reaches demuxer-internal opens (HLS/DASH segments). The primary http(s)
     // URL is opened by stream_lavf, which reads stream-lavf-o; without it a dropped connection or
     // one failed seek-reopen permanently stalls network playback (endless buffering). Persistent
     // connections are pointless against the loopback proxies, which close every response.
-    val viaLoopbackProxy = playableUri.startsWith("http://127.0.0.1:")
-    setPropertyString(
-      "stream-lavf-o",
-      (if (viaLoopbackProxy) "http_persistent=0," else "") +
-        "reconnect=1,reconnect_on_network_error=1,reconnect_on_http_error=5xx," +
-        "reconnect_streamed=1,reconnect_delay_max=5,reconnect_max_retries=5,reconnect_delay_total_max=20",
-    )
-    Log.d(TAG, "Applied streaming options for the first network item of this core")
+    if (appliedStreamLavfLoopback != viaLoopbackProxy) {
+      appliedStreamLavfLoopback = viaLoopbackProxy
+      setPropertyString(
+        "stream-lavf-o",
+        (if (viaLoopbackProxy) "http_persistent=0," else "") +
+          "reconnect=1,reconnect_on_network_error=1,reconnect_on_http_error=5xx," +
+          "reconnect_streamed=1,reconnect_delay_max=5,reconnect_max_retries=5,reconnect_delay_total_max=20",
+      )
+    }
   }
 
   private fun String.requiresStreamingOptions(): Boolean {
