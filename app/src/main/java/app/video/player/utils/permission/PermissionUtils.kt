@@ -50,13 +50,14 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.lang.ref.WeakReference
 
 /**
  * Simplified storage permission utilities with MANAGE_EXTERNAL_STORAGE support.
  */
 object PermissionUtils {
 
-  private var mediaRequestLauncher: ActivityResultLauncher<IntentSenderRequest>? = null
+  private var mediaRequestLauncherRef: WeakReference<ActivityResultLauncher<IntentSenderRequest>>? = null
   private var resultOkCallback: () -> Unit = {}
   private var resultCancelledCallback: () -> Unit = {}
   private var mediaRequestPending = false
@@ -65,7 +66,16 @@ object PermissionUtils {
    * Set the media access launcher from MainActivity.
    */
   fun setMediaAccessLauncher(launcher: ActivityResultLauncher<IntentSenderRequest>) {
-    mediaRequestLauncher = launcher
+    mediaRequestLauncherRef = WeakReference(launcher)
+  }
+
+  /**
+   * Release [launcher] when its owning Activity is destroyed so MainActivity can be GC'd.
+   */
+  fun clearMediaAccessLauncher(launcher: ActivityResultLauncher<IntentSenderRequest>) {
+    if (mediaRequestLauncherRef?.get() === launcher) {
+      mediaRequestLauncherRef = null
+    }
   }
 
   /**
@@ -85,7 +95,7 @@ object PermissionUtils {
         Log.w("PermissionUtils", "A media permission request is already pending")
         throw IllegalStateException("Another media permission request is already pending")
       }
-      val launcher = mediaRequestLauncher
+      val launcher = mediaRequestLauncherRef?.get()
       if (launcher == null) {
         Log.w("PermissionUtils", "No activity is available for media permission approval")
         throw IllegalStateException("No activity is available for media permission approval")
@@ -98,6 +108,11 @@ object PermissionUtils {
         }
         resultCancelledCallback = {
           if (continuation.isActive) continuation.resumeWith(Result.success(false))
+        }
+        continuation.invokeOnCancellation {
+          mediaRequestPending = false
+          resultOkCallback = {}
+          resultCancelledCallback = {}
         }
         try {
           launcher.launch(IntentSenderRequest.Builder(sender).build())

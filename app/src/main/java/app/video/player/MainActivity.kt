@@ -569,6 +569,7 @@ open class MainActivity : AppCompatActivity() {
   }
 
   override fun onDestroy() {
+    PermissionUtils.clearMediaAccessLauncher(mediaAccessLauncher)
     if (!isChangingConfigurations) stopPipPlayback()
     pendingPipExitResolution = false
     wasInPipMode = false
