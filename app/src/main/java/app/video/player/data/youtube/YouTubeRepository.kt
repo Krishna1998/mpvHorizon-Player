@@ -60,8 +60,10 @@ enum class YouTubeFeedCategory(
   val browseParams: String? = null,
 ) {
   SUBSCRIPTIONS("Subscriptions"),
+  MUSIC("Music", searchFallbackQuery = "top music hits official video", browseParams = "4gINGgt5dG1hX2NoYXJ0cw%3D%3D"),
   SAVED("Saved"),
   HISTORY("History"),
+  DOWNLOAD("Download"),
 }
 
 /**
@@ -143,6 +145,7 @@ class YouTubeRepository(
       .build()
   private val botGuardHelper = YouTubeBotGuardHelper(context, client)
 
+  @Volatile var regionCode: String = "IN"
   @Volatile private var cachedVisitorData: String? = null
   @Volatile private var cachedVisitorFetchedAtMs: Long = 0L
   @Volatile private var cachedInvidiousMirrors: List<String> = emptyList()
@@ -764,26 +767,31 @@ class YouTubeRepository(
     return fetched ?: existing
   }
 
+  private fun activeGl(): String = regionCode.trim().uppercase(Locale.ROOT).ifBlank { "IN" }
+
   private suspend fun browseTrendingInnerTube(params: String?): List<YouTubeVideoItem> {
+    val gl = activeGl()
     val paramsField = if (!params.isNullOrBlank()) ""","params":"$params"""" else ""
     val body =
-      """{"context":{"client":{"clientName":"WEB","clientVersion":"2.20241126.01.00","hl":"en","gl":"US"}},"browseId":"FEtrending"$paramsField}"""
+      """{"context":{"client":{"clientName":"WEB","clientVersion":"2.20241126.01.00","hl":"en","gl":"$gl"}},"browseId":"FEtrending"$paramsField}"""
     val root = postInnerTube("browse", body, WEB_UA) ?: return emptyList()
     return extractVideoRenderers(root)
   }
 
   private suspend fun searchInnerTube(query: String): List<YouTubeVideoItem> {
+    val gl = activeGl()
     val escaped = jsonEscape(query)
     val body =
-      """{"context":{"client":{"clientName":"WEB","clientVersion":"2.20241126.01.00","hl":"en","gl":"US"}},"query":"$escaped"}"""
+      """{"context":{"client":{"clientName":"WEB","clientVersion":"2.20241126.01.00","hl":"en","gl":"$gl"}},"query":"$escaped"}"""
     val root = postInnerTube("search", body, WEB_UA) ?: return emptyList()
     return extractVideoRenderers(root)
   }
 
   suspend fun fetchVideoDetailsAndRelated(videoId: String): YouTubeNextMetadata =
     withContext(Dispatchers.IO) {
+      val gl = activeGl()
       val body =
-        """{"context":{"client":{"clientName":"WEB","clientVersion":"2.20241126.01.00","hl":"en","gl":"IN"}},"videoId":"$videoId"}"""
+        """{"context":{"client":{"clientName":"WEB","clientVersion":"2.20241126.01.00","hl":"en","gl":"$gl"}},"videoId":"$videoId"}"""
       val root = postInnerTube("next", body, WEB_UA) ?: return@withContext YouTubeNextMetadata()
       val description = extractDescriptionFromNext(root)
       val related = extractVideoRenderers(root).filterNot { it.videoId == videoId }.take(20)
@@ -798,8 +806,9 @@ class YouTubeRepository(
   suspend fun fetchVideoComments(continuationToken: String): Result<YouTubeCommentsPage> =
     withContext(Dispatchers.IO) {
       try {
+        val gl = activeGl()
         val body =
-          """{"context":{"client":{"clientName":"WEB","clientVersion":"2.20241126.01.00","hl":"en","gl":"IN"}},"continuation":"${jsonEscape(continuationToken)}"}"""
+          """{"context":{"client":{"clientName":"WEB","clientVersion":"2.20241126.01.00","hl":"en","gl":"$gl"}},"continuation":"${jsonEscape(continuationToken)}"}"""
         val root =
           postInnerTube("next", body, WEB_UA)
             ?: return@withContext Result.failure(IllegalStateException("Unable to load comments"))
@@ -967,7 +976,7 @@ class YouTubeRepository(
     val poTokenField =
       if (!poToken.isNullOrBlank()) ""","serviceIntegrityDimensions":{"poToken":"${jsonEscape(poToken)}"}""" else ""
     val body =
-      """{"context":{"client":{"clientName":"$clientName","clientVersion":"$clientVersion","hl":"en","gl":"IN"$visitorField$extraClientFields}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true$poTokenField}"""
+      """{"context":{"client":{"clientName":"$clientName","clientVersion":"$clientVersion","hl":"en","gl":"${activeGl()}"$visitorField$extraClientFields}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true$poTokenField}"""
     val root =
       postInnerTube(
         endpoint = "player",
@@ -1753,10 +1762,11 @@ class YouTubeRepository(
   }
 
   private suspend fun fetchPipedTrending(): List<YouTubeVideoItem> {
+    val gl = activeGl()
     for (base in PIPED_MIRRORS) {
       val list =
         runCatching {
-          val req = Request.Builder().url("$base/trending?region=IN").get().build()
+          val req = Request.Builder().url("$base/trending?region=$gl").get().build()
           client.newCall(req).awaitResponse().use { resp ->
             if (!resp.isSuccessful) return@use emptyList()
             val arr = json.parseToJsonElement(resp.body.string()).jsonArray

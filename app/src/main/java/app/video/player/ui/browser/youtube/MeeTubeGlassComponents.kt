@@ -52,6 +52,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -94,6 +95,8 @@ import app.video.player.data.youtube.YouTubeTabConfig
 import app.video.player.data.youtube.YouTubeVideoItem
 import app.video.player.data.youtube.YouTubeViewMode
 import app.video.player.data.youtube.YouTubeWatchProgress
+import app.video.player.domain.download.AppDownload
+import app.video.player.domain.download.AppDownloadStatus
 import app.video.player.presentation.components.RemoteImage
 import app.video.player.ui.icons.AppIcon
 import app.video.player.ui.icons.Icon
@@ -1397,6 +1400,130 @@ internal fun MeeTubeVerifyWebViewDialog(
           },
         )
       }
+    }
+  }
+}
+
+@Composable
+internal fun MeeTubeDownloadRow(
+  download: AppDownload,
+  onPlay: () -> Unit,
+  onDelete: () -> Unit,
+) {
+  val shape = RoundedCornerShape(16.dp)
+  val canPlay =
+    download.isPlayable ||
+      download.entity.stagingPath?.startsWith("content://") == true
+  val sizeText =
+    download.entity.totalBytes.takeIf { it > 0L }?.let { bytes ->
+      val mb = bytes / (1024.0 * 1024.0)
+      if (mb >= 1024.0) {
+        String.format(java.util.Locale.US, "%.2f GB", mb / 1024.0)
+      } else {
+        String.format(java.util.Locale.US, "%.1f MB", mb)
+      }
+    }
+  val statusLabel =
+    when (download.status) {
+      AppDownloadStatus.QUEUED -> "Queued"
+      AppDownloadStatus.RUNNING -> "Downloading ${download.entity.progress.coerceIn(0, 100)}%"
+      AppDownloadStatus.SUCCESS -> if (canPlay) "Offline ready" else "File removed"
+      AppDownloadStatus.FAILED -> download.entity.failureReason ?: "Download failed"
+      AppDownloadStatus.CANCELLED -> "Cancelled"
+    }
+
+  Row(
+    modifier =
+      Modifier
+        .fillMaxWidth()
+        .clip(shape)
+        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.52f))
+        .border(0.75.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f), shape)
+        .then(if (canPlay) Modifier.clickable(onClick = onPlay) else Modifier)
+        .padding(8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    Box(
+      modifier =
+        Modifier
+          .width(136.dp)
+          .aspectRatio(16f / 9f)
+          .clip(RoundedCornerShape(12.dp))
+          .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+    ) {
+      val poster = download.entity.posterUrl
+      if (!poster.isNullOrBlank()) {
+        RemoteImage(
+          url = poster,
+          contentDescription = download.displayTitle,
+          contentScale = ContentScale.Crop,
+          maxDimensionPx = 512,
+          modifier = Modifier.fillMaxSize(),
+        )
+      } else {
+        Icon(
+          imageVector = Icons.RoundedFilled.Download,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.primary,
+          modifier = Modifier.align(Alignment.Center).size(28.dp),
+        )
+      }
+      val badgeText =
+        when {
+          download.isActive -> "${download.entity.progress.coerceIn(0, 100)}%"
+          download.entity.isAudio -> "Audio"
+          else -> "Offline"
+        }
+      MeeTubeDurationBadge(
+        durationText = badgeText,
+        isLive = false,
+        modifier = Modifier.align(Alignment.BottomEnd).padding(5.dp),
+      )
+    }
+
+    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+      Text(
+        text = download.displayTitle,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+      )
+      Text(
+        text = listOfNotNull(statusLabel, sizeText).joinToString(" • "),
+        style = MaterialTheme.typography.labelSmall,
+        color =
+          if (download.status == AppDownloadStatus.FAILED) {
+            MaterialTheme.colorScheme.error
+          } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+          },
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+      Text(
+        text = download.entity.fileName,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+      if (download.isActive) {
+        LinearProgressIndicator(
+          progress = { (download.entity.progress.coerceIn(0, 100) / 100f) },
+          modifier = Modifier.fillMaxWidth().height(3.dp).clip(CircleShape),
+        )
+      }
+    }
+
+    IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
+      Icon(
+        imageVector = if (download.isActive) Icons.RoundedFilled.Close else Icons.RoundedFilled.Delete,
+        contentDescription = if (download.isActive) "Cancel download" else "Delete download",
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.size(18.dp),
+      )
     }
   }
 }

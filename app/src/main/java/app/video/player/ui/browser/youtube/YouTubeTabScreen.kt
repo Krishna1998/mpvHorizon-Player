@@ -106,6 +106,7 @@ fun YouTubeTabScreen(
   val watchHistory by viewModel.history.collectAsStateWithLifecycle()
   val savedVideos by viewModel.saved.collectAsStateWithLifecycle()
   val subscriptions by viewModel.subscriptions.collectAsStateWithLifecycle()
+  val downloadedVideos by viewModel.youtubeDownloads.collectAsStateWithLifecycle()
 
   var isSearching by rememberSaveable { mutableStateOf(false) }
   val gridState = rememberLazyGridState()
@@ -281,16 +282,21 @@ fun YouTubeTabScreen(
                     when (category) {
                       YouTubeFeedCategory.SUBSCRIPTIONS ->
                         if (subscriptions.isNotEmpty()) "${category.title} (${subscriptions.size})" else category.title
+                      YouTubeFeedCategory.MUSIC -> category.title
                       YouTubeFeedCategory.SAVED ->
                         if (savedVideos.isNotEmpty()) "${category.title} (${savedVideos.size})" else category.title
                       YouTubeFeedCategory.HISTORY ->
                         if (watchHistory.isNotEmpty()) "${category.title} (${watchHistory.size})" else category.title
+                      YouTubeFeedCategory.DOWNLOAD ->
+                        if (downloadedVideos.isNotEmpty()) "${category.title} (${downloadedVideos.size})" else category.title
                     }
                   val icon =
                     when (category) {
                       YouTubeFeedCategory.SUBSCRIPTIONS -> Icons.RoundedFilled.Subscriptions
+                      YouTubeFeedCategory.MUSIC -> Icons.RoundedFilled.Audiotrack
                       YouTubeFeedCategory.SAVED -> Icons.RoundedFilled.Bookmark
                       YouTubeFeedCategory.HISTORY -> Icons.RoundedFilled.History
+                      YouTubeFeedCategory.DOWNLOAD -> Icons.RoundedFilled.Download
                     }
                   FilterChip(
                     selected = selected,
@@ -424,6 +430,75 @@ fun YouTubeTabScreen(
                   text = "Videos you play in the YouTube tab will appear here.",
                   style = MaterialTheme.typography.bodyMedium,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+          }
+          uiState.activeSearchLabel.isBlank() &&
+            uiState.selectedCategory == YouTubeFeedCategory.DOWNLOAD &&
+            downloadedVideos.isEmpty() -> {
+            Box(
+              modifier = Modifier.fillMaxSize().padding(top = contentTopClearance, start = 24.dp, end = 24.dp, bottom = bottomClearance),
+              contentAlignment = Alignment.Center,
+            ) {
+              Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.RoundedFilled.Download,
+                  contentDescription = null,
+                  modifier = Modifier.size(48.dp),
+                  tint = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                  text = "No downloads yet",
+                  style = MaterialTheme.typography.titleMedium,
+                  fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                  text = "Tap Download on any YouTube video to save it in Download/HorizonPlayer/YouTube.",
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+          }
+          uiState.activeSearchLabel.isBlank() &&
+            uiState.selectedCategory == YouTubeFeedCategory.DOWNLOAD -> {
+            LazyColumn(
+              state = listState,
+              modifier = Modifier.fillMaxSize(),
+              contentPadding =
+                PaddingValues(
+                  start = 14.dp,
+                  end = 14.dp,
+                  top = contentTopClearance + 8.dp,
+                  bottom = bottomClearance,
+                ),
+              verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              item(key = "feed_header") {
+                FeedHeaderPreamble(
+                  banner = uiState.statusBanner,
+                  isSubscriptionsTab = false,
+                  subscriptions = subscriptions,
+                  channelAvatars = uiState.channelAvatars,
+                  selectedSubscriptionChannelId = null,
+                  activeSearchLabel = "",
+                  selectedCategory = uiState.selectedCategory,
+                  config = config,
+                  onDismissBanner = viewModel::dismissStatusBanner,
+                  onSelectChannel = viewModel::selectSubscriptionChannelFilter,
+                  onRemoveChannel = viewModel::removeSubscription,
+                  onOpenSettings = viewModel::openSettingsSheet,
+                )
+              }
+              items(downloadedVideos, key = { "yt_dl_${it.id}" }, contentType = { "yt_dl_row" }) { item ->
+                MeeTubeDownloadRow(
+                  download = item,
+                  onPlay = { viewModel.playDownloadedVideo(item) },
+                  onDelete = { viewModel.deleteDownloadedVideo(item) },
                 )
               }
             }
@@ -736,6 +811,24 @@ fun YouTubeTabScreen(
         }
 
         Text(
+          text = "Content Country / Region",
+          style = MaterialTheme.typography.labelLarge,
+          color = MaterialTheme.colorScheme.primary,
+        )
+        Row(
+          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          app.video.player.data.youtube.YouTubeCountries.OPTIONS.forEach { country ->
+            FilterChip(
+              selected = config.countryCode.equals(country.code, ignoreCase = true),
+              onClick = { viewModel.updateConfig { it.copy(countryCode = country.code) } },
+              label = { Text(country.label) },
+            )
+          }
+        }
+
+        Text(
           text = "Preferred Video Quality",
           style = MaterialTheme.typography.labelLarge,
           color = MaterialTheme.colorScheme.primary,
@@ -922,6 +1015,11 @@ private fun FeedHeaderPreamble(
         modifier = Modifier.weight(1f),
       )
       Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        MeeTubeGlassPillButton(
+          text = config.countryCode,
+          onClick = onOpenSettings,
+          modifier = Modifier.height(30.dp),
+        )
         MeeTubeGlassPillButton(
           text = config.qualityLabel(),
           onClick = onOpenSettings,

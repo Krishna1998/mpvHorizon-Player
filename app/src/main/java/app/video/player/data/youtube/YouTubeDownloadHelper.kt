@@ -235,6 +235,7 @@ class YouTubeDownloadHelper(
             totalBytes = finalSize,
             dirPath = if (savedLocation.startsWith("/")) File(savedLocation).parent ?: publicDir.absolutePath else publicDir.absolutePath,
             fileName = targetFile.name,
+            stagingPath = savedLocation.takeIf { it.startsWith("content://") },
             failureReason = null,
           )
         }

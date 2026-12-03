@@ -221,6 +221,34 @@ enum class YouTubeViewMode(
   LIST("List"),
 }
 
+data class YouTubeCountryOption(
+  val code: String,
+  val label: String,
+)
+
+object YouTubeCountries {
+  val OPTIONS =
+    listOf(
+      YouTubeCountryOption("IN", "India (IN)"),
+      YouTubeCountryOption("US", "United States (US)"),
+      YouTubeCountryOption("GB", "United Kingdom (UK)"),
+      YouTubeCountryOption("CA", "Canada (CA)"),
+      YouTubeCountryOption("AU", "Australia (AU)"),
+      YouTubeCountryOption("DE", "Germany (DE)"),
+      YouTubeCountryOption("FR", "France (FR)"),
+      YouTubeCountryOption("JP", "Japan (JP)"),
+      YouTubeCountryOption("KR", "South Korea (KR)"),
+      YouTubeCountryOption("BR", "Brazil (BR)"),
+      YouTubeCountryOption("ID", "Indonesia (ID)"),
+      YouTubeCountryOption("PK", "Pakistan (PK)"),
+      YouTubeCountryOption("BD", "Bangladesh (BD)"),
+      YouTubeCountryOption("AE", "UAE (AE)"),
+      YouTubeCountryOption("SG", "Singapore (SG)"),
+      YouTubeCountryOption("ES", "Spain (ES)"),
+      YouTubeCountryOption("MX", "Mexico (MX)"),
+    )
+}
+
 data class YouTubeTabConfig(
   val sponsorBlockEnabled: Boolean = true,
   val sponsorBlockAutoSkip: Boolean = true,
@@ -235,6 +263,7 @@ data class YouTubeTabConfig(
   val showShorts: Boolean = true,
   val autoPlayNext: Boolean = true,
   val viewMode: YouTubeViewMode = YouTubeViewMode.CARD,
+  val countryCode: String = "IN",
 ) {
   fun enabledCategories(): List<String> =
     buildList {
@@ -303,6 +332,7 @@ class YouTubeTabStore(
       .putBoolean(KEY_SHOW_SHORTS, updated.showShorts)
       .putBoolean(KEY_AUTO_PLAY_NEXT, updated.autoPlayNext)
       .putString(KEY_VIEW_MODE, updated.viewMode.name)
+      .putString(KEY_COUNTRY_CODE, updated.countryCode)
       .apply()
   }
 
@@ -535,6 +565,7 @@ class YouTubeTabStore(
       viewMode =
         runCatching { YouTubeViewMode.valueOf(prefs.getString(KEY_VIEW_MODE, YouTubeViewMode.CARD.name).orEmpty()) }
           .getOrDefault(YouTubeViewMode.CARD),
+      countryCode = prefs.getString(KEY_COUNTRY_CODE, "IN")?.ifBlank { "IN" } ?: "IN",
     )
 
   private inline fun <reified T> loadList(key: String): List<T> {
@@ -565,6 +596,7 @@ class YouTubeTabStore(
     private const val KEY_SHOW_SHORTS = "show_shorts"
     private const val KEY_AUTO_PLAY_NEXT = "auto_play_next"
     private const val KEY_VIEW_MODE = "view_mode"
+    private const val KEY_COUNTRY_CODE = "country_code"
     private const val KEY_HISTORY = "watch_history_json"
     private const val KEY_SAVED = "saved_videos_json"
     private const val KEY_SUBSCRIPTIONS = "subscriptions_json"

@@ -31,6 +31,8 @@ import app.video.player.data.youtube.YouTubeTabConfig
 import app.video.player.data.youtube.YouTubeTabStore
 import app.video.player.data.youtube.YouTubeVideoItem
 import app.video.player.data.youtube.YouTubeWatchProgress
+import app.video.player.domain.download.AppDownload
+import app.video.player.domain.download.AppDownloadManager
 import app.video.player.domain.playbackstate.repository.PlaybackStateRepository
 import app.video.player.ui.player.PlaybackItem
 import app.video.player.ui.player.PlayerActivity
@@ -40,8 +42,11 @@ import app.video.player.utils.media.PlaybackStateEvents
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -88,11 +93,22 @@ class YouTubeViewModel(
   private val streamProxy: YouTubeStreamProxy by inject()
   private val playbackStateRepository: PlaybackStateRepository by inject()
   private val downloadHelper: YouTubeDownloadHelper by inject()
+  private val downloadManager: AppDownloadManager by inject()
 
   val config: StateFlow<YouTubeTabConfig> = store.config
   val history: StateFlow<List<YouTubeVideoItem>> = store.history
   val saved: StateFlow<List<YouTubeVideoItem>> = store.saved
   val subscriptions: StateFlow<List<YouTubeChannelSubscription>> = store.subscriptions
+  val youtubeDownloads: StateFlow<List<AppDownload>> =
+    downloadManager.downloads
+      .map { list ->
+        list.filter { item ->
+          val url = item.entity.sourceUrl.orEmpty().ifBlank { item.entity.url }
+          url.contains("youtube.com", ignoreCase = true) ||
+            url.contains("youtu.be", ignoreCase = true) ||
+            item.entity.dirPath.endsWith("/HorizonPlayer/YouTube")
+        }
+      }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
   private val _uiState = MutableStateFlow(YouTubeUiState())
   val uiState: StateFlow<YouTubeUiState> = _uiState.asStateFlow()
@@ -106,6 +122,7 @@ class YouTubeViewModel(
   private var rawFeedVideos: List<YouTubeVideoItem> = emptyList()
 
   init {
+    repository.regionCode = store.config.value.countryCode
     val persistedAvatars =
       store.subscriptions.value
         .filter { it.avatarUrl.isNotBlank() }
@@ -118,7 +135,16 @@ class YouTubeViewModel(
     }
     viewModelScope.launch {
       var lastShowShorts = store.config.value.showShorts
+      var lastCountry = store.config.value.countryCode
       store.config.collect { cfg ->
+        if (cfg.countryCode != lastCountry) {
+          lastCountry = cfg.countryCode
+          repository.regionCode = cfg.countryCode
+          val active = _uiState.value
+          if (active.activeSearchLabel.isNotBlank() || active.selectedCategory == YouTubeFeedCategory.MUSIC) {
+            refreshCurrent()
+          }
+        }
         if (cfg.showShorts != lastShowShorts) {
           lastShowShorts = cfg.showShorts
           val filtered = filterShorts(rawFeedVideos, cfg.showShorts)
@@ -239,6 +265,7 @@ class YouTubeViewModel(
     }
     when (category) {
       YouTubeFeedCategory.SUBSCRIPTIONS -> loadSubscriptionsFeed()
+      YouTubeFeedCategory.MUSIC -> loadMusicFeed()
       YouTubeFeedCategory.SAVED -> {
         feedJob?.cancel()
         rawFeedVideos = store.saved.value
@@ -270,6 +297,17 @@ class YouTubeViewModel(
               } else {
                 null
               },
+          )
+        }
+      }
+      YouTubeFeedCategory.DOWNLOAD -> {
+        feedJob?.cancel()
+        rawFeedVideos = emptyList()
+        _uiState.update {
+          it.copy(
+            videos = emptyList(),
+            isLoading = false,
+            errorMessage = null,
           )
         }
       }
@@ -322,26 +360,11 @@ class YouTubeViewModel(
         repository
           .search(q)
           .onSuccess { items ->
-            rawFeedVideos = items
-            val filtered = filterShorts(items)
-            val discoveredAvatars =
-              items
-                .filter { it.channelId.isNotBlank() && it.channelAvatarUrl.isNotBlank() }
-                .associate { it.channelId to it.channelAvatarUrl }
-            _uiState.update {
-              it.copy(
-                videos = filtered,
-                isLoading = false,
-                channelAvatars = it.channelAvatars + discoveredAvatars,
-                errorMessage =
-                  when {
-                    items.isEmpty() -> "No results found for \"$q\""
-                    filtered.isEmpty() -> "No full-length results for \"$q\" (Shorts are hidden in YouTube Options)"
-                    else -> null
-                  },
-              )
-            }
-            resolveMissingAvatars(items.map { it.channelId })
+            applyResolvedFeed(
+              items = items,
+              emptyMessage = "No results found for \"$q\"",
+              shortsHiddenMessage = "No full-length results for \"$q\" (Shorts are hidden in YouTube Options)",
+            )
           }.onFailure { err ->
             _uiState.update {
               it.copy(
@@ -351,6 +374,66 @@ class YouTubeViewModel(
             }
           }
       }
+  }
+
+  private fun loadMusicFeed() {
+    feedJob?.cancel()
+    loadMoreJob?.cancel()
+    _uiState.update {
+      it.copy(
+        isLoading = true,
+        errorMessage = null,
+        channelContinuationToken = null,
+        isLoadingMore = false,
+      )
+    }
+    feedJob =
+      viewModelScope.launch {
+        repository.regionCode = store.config.value.countryCode
+        repository
+          .fetchFeed(YouTubeFeedCategory.MUSIC)
+          .onSuccess { items ->
+            applyResolvedFeed(
+              items = items,
+              emptyMessage = "No music tracks found for ${store.config.value.countryCode}",
+              shortsHiddenMessage = "No full-length music videos found (Shorts are hidden in YouTube Options)",
+            )
+          }.onFailure { err ->
+            _uiState.update {
+              it.copy(
+                isLoading = false,
+                errorMessage = err.message ?: "Failed to load Music feed",
+              )
+            }
+          }
+      }
+  }
+
+  private fun applyResolvedFeed(
+    items: List<YouTubeVideoItem>,
+    emptyMessage: String,
+    shortsHiddenMessage: String,
+  ) {
+    rawFeedVideos = items
+    val filtered = filterShorts(items)
+    val discoveredAvatars =
+      items
+        .filter { it.channelId.isNotBlank() && it.channelAvatarUrl.isNotBlank() }
+        .associate { it.channelId to it.channelAvatarUrl }
+    _uiState.update {
+      it.copy(
+        videos = filtered,
+        isLoading = false,
+        channelAvatars = it.channelAvatars + discoveredAvatars,
+        errorMessage =
+          when {
+            items.isEmpty() -> emptyMessage
+            filtered.isEmpty() -> shortsHiddenMessage
+            else -> null
+          },
+      )
+    }
+    resolveMissingAvatars(items.map { it.channelId })
   }
 
   private fun loadSubscriptionsFeed(channelIdOverride: String? = _uiState.value.selectedSubscriptionChannelId) {
@@ -993,6 +1076,33 @@ class YouTubeViewModel(
         .orEmpty()
     downloadHelper.enqueueDownload(video, quality, captions)
     _uiState.update { it.copy(statusBanner = "Downloading ${video.title} (${quality.label})") }
+  }
+
+  fun playDownloadedVideo(download: AppDownload) {
+    val app = getApplication<Application>()
+    val contentUri = download.entity.stagingPath?.takeIf { it.startsWith("content://") }
+    val source =
+      when {
+        download.isPlayable -> download.file.absolutePath
+        contentUri != null -> contentUri
+        else -> {
+          _uiState.update { it.copy(statusBanner = "Downloaded file not found on device") }
+          return
+        }
+      }
+    MediaUtils.playFile(
+      source = source,
+      context = app,
+      launchSource = "youtube_downloads",
+      title = download.displayTitle,
+      subtitles = if (download.isPlayable) downloadManager.sidecarSubtitles(download).map { Uri.fromFile(it) } else emptyList(),
+      posterUrl = download.entity.posterUrl,
+      isAudio = download.entity.isAudio,
+    )
+  }
+
+  fun deleteDownloadedVideo(download: AppDownload) {
+    downloadManager.remove(download, deleteFile = true)
   }
 
   fun toggleSaved(video: YouTubeVideoItem) {
