@@ -278,6 +278,84 @@ class YouTubeRepository(
       }
     }
 
+  suspend fun fetchChannelVideosPage(
+    channel: YouTubeChannelSubscription,
+    continuationToken: String? = null,
+  ): Result<YouTubeChannelVideosPage> =
+    withContext(Dispatchers.IO) {
+      try {
+        val body =
+          if (continuationToken.isNullOrBlank()) {
+            """{"context":{"client":{"clientName":"WEB","clientVersion":"2.20241126.01.00","hl":"en","gl":"IN"}},"browseId":"${jsonEscape(channel.channelId)}","params":"EgZ2aWRlb3PyBgQKAjoA"}"""
+          } else {
+            """{"context":{"client":{"clientName":"WEB","clientVersion":"2.20241126.01.00","hl":"en","gl":"IN"}},"continuation":"${jsonEscape(continuationToken)}"}"""
+          }
+
+        val (browseRoot, rssItems) =
+          coroutineScope {
+            val browseJob = async { postInnerTube("browse", body, WEB_UA) }
+            val rssJob =
+              async {
+                if (continuationToken.isNullOrBlank()) {
+                  runCatching { fetchChannelRss(channel) }.getOrDefault(emptyList())
+                } else {
+                  emptyList()
+                }
+              }
+            browseJob.await() to rssJob.await()
+          }
+
+        val fallbackAvatar = channel.avatarUrl.ifBlank { channelAvatarCache[channel.channelId].orEmpty() }
+        val browseVideos =
+          browseRoot
+            ?.let { root ->
+              extractVideoRenderers(
+                root = root,
+                fallbackChannelId = channel.channelId,
+                fallbackChannelName = channel.name,
+                fallbackChannelAvatarUrl = fallbackAvatar,
+              )
+            }.orEmpty()
+        val nextToken = browseRoot?.let(::extractContinuationToken)
+
+        // Prepend RSS items only on page 1 so recent Shorts/live items remain visible when showShorts is enabled,
+        // while full-length channel uploads backfill cleanly across pages.
+        val merged =
+          if (continuationToken.isNullOrBlank() && rssItems.isNotEmpty()) {
+            val browseById = browseVideos.associateBy { it.videoId }
+            val enrichedRss =
+              rssItems.map { item ->
+                val rich = browseById[item.videoId]
+                if (rich != null) {
+                  rich.copy(publishedEpochMs = item.publishedEpochMs)
+                } else {
+                  item.copy(channelAvatarUrl = item.channelAvatarUrl.ifBlank { fallbackAvatar })
+                }
+              }
+            (enrichedRss + browseVideos).distinctBy { it.videoId }
+          } else {
+            browseVideos
+          }
+
+        if (merged.isEmpty() && nextToken == null && browseRoot == null) {
+          Result.failure(IllegalStateException("Unable to load channel videos"))
+        } else {
+          Result.success(YouTubeChannelVideosPage(videos = merged, continuationToken = nextToken))
+        }
+      } catch (cancel: CancellationException) {
+        throw cancel
+      } catch (e: Exception) {
+        Log.w(TAG, "Channel videos fetch failed for ${channel.channelId}: ${e.message}")
+        if (continuationToken.isNullOrBlank()) {
+          val fallbackRss = runCatching { fetchChannelRss(channel) }.getOrDefault(emptyList())
+          if (fallbackRss.isNotEmpty()) {
+            return@withContext Result.success(YouTubeChannelVideosPage(videos = fallbackRss, continuationToken = null))
+          }
+        }
+        Result.failure(e)
+      }
+    }
+
   suspend fun resolveHandlesFromText(rawText: String): List<YouTubeChannelSubscription> =
     withContext(Dispatchers.IO) {
       val handleRegex = Regex("""https?://(?:www\.)?youtube\.com/(@[A-Za-z0-9_.-]+)""", RegexOption.IGNORE_CASE)
@@ -963,7 +1041,12 @@ class YouTubeRepository(
     }
   }
 
-  private fun extractVideoRenderers(root: JsonElement): List<YouTubeVideoItem> {
+  private fun extractVideoRenderers(
+    root: JsonElement,
+    fallbackChannelId: String = "",
+    fallbackChannelName: String = "YouTube",
+    fallbackChannelAvatarUrl: String = "",
+  ): List<YouTubeVideoItem> {
     val out = mutableListOf<YouTubeVideoItem>()
     val seenIds = mutableSetOf<String>()
 
@@ -975,17 +1058,32 @@ class YouTubeRepository(
         is JsonObject -> {
           for ((key, value) in node) {
             if (key in AD_RENDERER_KEYS) continue
-            val isShortsKey =
-              insideShortsKey(key) || insideShortsContainer
-            if (
+            val isShortsKey = insideShortsKey(key) || insideShortsContainer
+            when {
               (key == "videoRenderer" || key == "compactVideoRenderer" || key == "gridVideoRenderer") &&
-              value is JsonObject
-            ) {
-              parseVideoRenderer(value, forceShort = isShortsKey)?.let { item ->
-                if (seenIds.add(item.videoId)) out.add(item)
+                value is JsonObject -> {
+                parseVideoRenderer(
+                  obj = value,
+                  forceShort = isShortsKey,
+                  fallbackChannelId = fallbackChannelId,
+                  fallbackChannelName = fallbackChannelName,
+                  fallbackChannelAvatarUrl = fallbackChannelAvatarUrl,
+                )?.let { item ->
+                  if (seenIds.add(item.videoId)) out.add(item)
+                }
               }
-            } else {
-              walk(value, isShortsKey)
+              key == "lockupViewModel" && value is JsonObject -> {
+                parseLockupViewModel(
+                  obj = value,
+                  forceShort = isShortsKey,
+                  fallbackChannelId = fallbackChannelId,
+                  fallbackChannelName = fallbackChannelName,
+                  fallbackChannelAvatarUrl = fallbackChannelAvatarUrl,
+                )?.let { item ->
+                  if (seenIds.add(item.videoId)) out.add(item)
+                }
+              }
+              else -> walk(value, isShortsKey)
             }
           }
         }
@@ -998,12 +1096,147 @@ class YouTubeRepository(
     return out
   }
 
+  private fun extractContinuationToken(root: JsonElement): String? {
+    fun walk(node: JsonElement): String? =
+      when (node) {
+        is JsonObject -> {
+          val direct =
+            node["continuationItemRenderer"]
+              ?.jsonObject
+              ?.get("continuationEndpoint")
+              ?.jsonObject
+              ?.get("continuationCommand")
+              ?.jsonObject
+              ?.get("token")
+              ?.jsonPrimitive
+              ?.contentOrNull
+          if (!direct.isNullOrBlank()) {
+            direct
+          } else {
+            var found: String? = null
+            for (value in node.values) {
+              found = walk(value)
+              if (found != null) break
+            }
+            found
+          }
+        }
+        is JsonArray -> {
+          var found: String? = null
+          for (elem in node) {
+            found = walk(elem)
+            if (found != null) break
+          }
+          found
+        }
+        else -> null
+      }
+    return walk(root)
+  }
+
+  private fun parseLockupViewModel(
+    obj: JsonObject,
+    forceShort: Boolean,
+    fallbackChannelId: String,
+    fallbackChannelName: String,
+    fallbackChannelAvatarUrl: String,
+  ): YouTubeVideoItem? {
+    val contentType = obj["contentType"]?.jsonPrimitive?.contentOrNull.orEmpty()
+    if (contentType.isNotBlank() && contentType != "LOCKUP_CONTENT_TYPE_VIDEO") return null
+    val videoId = obj["contentId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
+
+    val lockupMeta = obj["metadata"]?.jsonObject?.get("lockupMetadataViewModel")?.jsonObject
+    val title = lockupMeta?.get("title")?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull ?: return null
+
+    val rows =
+      lockupMeta["metadata"]
+        ?.jsonObject
+        ?.get("contentMetadataViewModel")
+        ?.jsonObject
+        ?.get("metadataRows")
+        ?.jsonArray
+        .orEmpty()
+    val metaParts =
+      rows
+        .flatMap { row ->
+          (row as? JsonObject)?.get("metadataParts")?.jsonArray.orEmpty()
+        }.mapNotNull { part ->
+          (part as? JsonObject)?.get("text")?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull?.trim()
+        }.filter { it.isNotBlank() }
+
+    val viewText = metaParts.firstOrNull { it.contains("view", ignoreCase = true) || it.contains("watching", ignoreCase = true) }.orEmpty()
+    val uploadedText = metaParts.firstOrNull { it.contains("ago", ignoreCase = true) || it.contains("Streamed", ignoreCase = true) }.orEmpty()
+
+    val thumbObj = obj["contentImage"]?.jsonObject?.get("thumbnailViewModel")?.jsonObject
+    val thumb =
+      thumbObj
+        ?.get("image")
+        ?.jsonObject
+        ?.get("sources")
+        ?.jsonArray
+        ?.lastOrNull()
+        ?.jsonObject
+        ?.get("url")
+        ?.jsonPrimitive
+        ?.contentOrNull
+        ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+
+    var lengthText = ""
+    var badgeStyle = ""
+    thumbObj
+      ?.get("overlays")
+      ?.jsonArray
+      .orEmpty()
+      .forEach { overlay ->
+        val badges =
+          (overlay as? JsonObject)
+            ?.get("thumbnailBottomOverlayViewModel")
+            ?.jsonObject
+            ?.get("badges")
+            ?.jsonArray
+            .orEmpty()
+        badges.forEach { b ->
+          val bvm = (b as? JsonObject)?.get("thumbnailBadgeViewModel")?.jsonObject
+          val t = bvm?.get("text")?.jsonPrimitive?.contentOrNull
+          if (!t.isNullOrBlank() && lengthText.isBlank()) {
+            lengthText = t.trim()
+            badgeStyle = bvm["badgeStyle"]?.jsonPrimitive?.contentOrNull.orEmpty()
+          }
+        }
+      }
+
+    val isLive =
+      badgeStyle.contains("LIVE", ignoreCase = true) ||
+        lengthText.equals("LIVE", ignoreCase = true) ||
+        viewText.contains("watching", ignoreCase = true)
+    val durationSec = if (isLive) 0 else parseDurationText(lengthText)
+    val isShort = forceShort || title.contains("#short", ignoreCase = true)
+
+    return YouTubeVideoItem(
+      videoId = videoId,
+      title = title,
+      channelName = fallbackChannelName.ifBlank { "YouTube" },
+      channelId = fallbackChannelId,
+      durationSeconds = durationSec,
+      durationText = if (isLive) "LIVE" else lengthText,
+      viewCountText = viewText,
+      uploadedText = uploadedText,
+      thumbnailUrl = if (thumb.startsWith("//")) "https:$thumb" else thumb,
+      channelAvatarUrl = fallbackChannelAvatarUrl.ifBlank { channelAvatarCache[fallbackChannelId].orEmpty() },
+      isLive = isLive,
+      isShort = isShort,
+    )
+  }
+
   private fun insideShortsKey(key: String): Boolean =
     key == "reelShelfRenderer" || key == "reelItemRenderer" || key == "shortsLockupViewModel"
 
   private fun parseVideoRenderer(
     obj: JsonObject,
     forceShort: Boolean = false,
+    fallbackChannelId: String = "",
+    fallbackChannelName: String = "YouTube",
+    fallbackChannelAvatarUrl: String = "",
   ): YouTubeVideoItem? {
     val videoId = obj["videoId"]?.jsonPrimitive?.contentOrNull ?: return null
     val title = extractRunText(obj["title"]) ?: return null
@@ -1011,12 +1244,12 @@ class YouTubeRepository(
       extractRunText(obj["longBylineText"])
         ?: extractRunText(obj["ownerText"])
         ?: extractRunText(obj["shortBylineText"])
-        ?: "YouTube"
+        ?: fallbackChannelName.ifBlank { "YouTube" }
     val channelId =
       extractBrowseId(obj["ownerText"])
         ?: extractBrowseId(obj["longBylineText"])
         ?: extractBrowseId(obj["shortBylineText"])
-        ?: ""
+        ?: fallbackChannelId
 
     val lengthText = extractRunText(obj["lengthText"]).orEmpty()
     val durationSec = parseDurationText(lengthText)
@@ -1092,7 +1325,7 @@ class YouTubeRepository(
       viewCountText = viewText,
       uploadedText = publishedText,
       thumbnailUrl = if (thumb.startsWith("//")) "https:$thumb" else thumb,
-      channelAvatarUrl = channelAvatar.ifBlank { channelAvatarCache[channelId].orEmpty() },
+      channelAvatarUrl = channelAvatar.ifBlank { fallbackChannelAvatarUrl }.ifBlank { channelAvatarCache[channelId].orEmpty() },
       isLive = isLive,
       isShort = isShort,
     )

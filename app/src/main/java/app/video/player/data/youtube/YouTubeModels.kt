@@ -84,6 +84,11 @@ data class YouTubeStreamResult(
   val relatedVideos: List<YouTubeVideoItem> = emptyList(),
 )
 
+data class YouTubeChannelVideosPage(
+  val videos: List<YouTubeVideoItem>,
+  val continuationToken: String? = null,
+)
+
 @Serializable
 data class SponsorBlockSegmentDto(
   val category: String = "",

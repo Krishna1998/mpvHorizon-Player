@@ -55,6 +55,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -106,6 +107,28 @@ fun YouTubeTabScreen(
   LaunchedEffect(uiState.selectedCategory, uiState.selectedSubscriptionChannelId, uiState.activeSearchLabel) {
     runCatching { gridState.scrollToItem(0) }
     runCatching { listState.scrollToItem(0) }
+  }
+
+  LaunchedEffect(config.viewMode, uiState.channelContinuationToken, uiState.isLoadingMore) {
+    if (uiState.channelContinuationToken == null || uiState.isLoadingMore) return@LaunchedEffect
+    snapshotFlow {
+      when (config.viewMode) {
+        YouTubeViewMode.GRID -> {
+          val info = gridState.layoutInfo
+          val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+          last to info.totalItemsCount
+        }
+        else -> {
+          val info = listState.layoutInfo
+          val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+          last to info.totalItemsCount
+        }
+      }
+    }.collect { (lastVisible, total) ->
+      if (total > 0 && lastVisible >= total - 6) {
+        viewModel.loadMoreChannelVideos()
+      }
+    }
   }
 
   val glassActive = liquidGlassActive()
@@ -264,10 +287,19 @@ fun YouTubeTabScreen(
                       video = video,
                       isSaved = isSaved,
                       compact = true,
+                      channelAvatarUrl = uiState.channelAvatars[video.channelId],
                       onClick = { viewModel.onVideoCardClick(video) },
                       onMoreClick = { viewModel.openVideoSheet(video) },
                       onToggleSave = { viewModel.toggleSaved(video) },
                     )
+                  }
+                  if (uiState.isLoadingMore || uiState.channelContinuationToken != null) {
+                    item(span = { GridItemSpan(maxLineSpan) }, key = "load_more_footer") {
+                      ChannelLoadMoreFooter(
+                        isLoadingMore = uiState.isLoadingMore,
+                        onLoadMore = viewModel::loadMoreChannelVideos,
+                      )
+                    }
                   }
                 }
               }
@@ -312,6 +344,14 @@ fun YouTubeTabScreen(
                       onToggleSave = { viewModel.toggleSaved(video) },
                     )
                   }
+                  if (uiState.isLoadingMore || uiState.channelContinuationToken != null) {
+                    item(key = "load_more_footer") {
+                      ChannelLoadMoreFooter(
+                        isLoadingMore = uiState.isLoadingMore,
+                        onLoadMore = viewModel::loadMoreChannelVideos,
+                      )
+                    }
+                  }
                 }
               }
 
@@ -355,6 +395,14 @@ fun YouTubeTabScreen(
                       onMoreClick = { viewModel.openVideoSheet(video) },
                       onToggleSave = { viewModel.toggleSaved(video) },
                     )
+                  }
+                  if (uiState.isLoadingMore || uiState.channelContinuationToken != null) {
+                    item(key = "load_more_footer") {
+                      ChannelLoadMoreFooter(
+                        isLoadingMore = uiState.isLoadingMore,
+                        onLoadMore = viewModel::loadMoreChannelVideos,
+                      )
+                    }
                   }
                 }
               }
@@ -756,5 +804,25 @@ private fun YouTubeToggleRow(
       }
     }
     IconSwitch(checked = checked, onCheckedChange = null, enabled = enabled)
+  }
+}
+
+@Composable
+private fun ChannelLoadMoreFooter(
+  isLoadingMore: Boolean,
+  onLoadMore: () -> Unit,
+) {
+  Box(
+    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+    contentAlignment = Alignment.Center,
+  ) {
+    if (isLoadingMore) {
+      CircularProgressIndicator(modifier = Modifier.size(26.dp), strokeWidth = 2.5.dp)
+    } else {
+      MeeTubeGlassPillButton(
+        text = "Load more videos",
+        onClick = onLoadMore,
+      )
+    }
   }
 }

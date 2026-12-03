@@ -64,6 +64,8 @@ data class YouTubeUiState(
   val showSettingsSheet: Boolean = false,
   val statusBanner: String? = null,
   val channelAvatars: Map<String, String> = emptyMap(),
+  val channelContinuationToken: String? = null,
+  val isLoadingMore: Boolean = false,
 )
 
 class YouTubeViewModel(
@@ -83,6 +85,7 @@ class YouTubeViewModel(
   val uiState: StateFlow<YouTubeUiState> = _uiState.asStateFlow()
 
   private var feedJob: Job? = null
+  private var loadMoreJob: Job? = null
   private var streamJob: Job? = null
   private var avatarJob: Job? = null
   private var rawFeedVideos: List<YouTubeVideoItem> = emptyList()
@@ -156,12 +159,15 @@ class YouTubeViewModel(
   ): List<YouTubeVideoItem> = if (showShorts) items else items.filterNot(::isVideoShort)
 
   fun selectCategory(category: YouTubeFeedCategory) {
+    loadMoreJob?.cancel()
     _uiState.update {
       it.copy(
         selectedCategory = category,
         activeSearchLabel = "",
         selectedSubscriptionChannelId = null,
         errorMessage = null,
+        channelContinuationToken = null,
+        isLoadingMore = false,
       )
     }
     when (category) {
@@ -213,7 +219,16 @@ class YouTubeViewModel(
       return
     }
     feedJob?.cancel()
-    _uiState.update { it.copy(isLoading = true, errorMessage = null, activeSearchLabel = q) }
+    loadMoreJob?.cancel()
+    _uiState.update {
+      it.copy(
+        isLoading = true,
+        errorMessage = null,
+        activeSearchLabel = q,
+        channelContinuationToken = null,
+        isLoadingMore = false,
+      )
+    }
     feedJob =
       viewModelScope.launch {
         repository
@@ -252,45 +267,120 @@ class YouTubeViewModel(
 
   private fun loadSubscriptionsFeed(channelIdOverride: String? = _uiState.value.selectedSubscriptionChannelId) {
     feedJob?.cancel()
+    loadMoreJob?.cancel()
     val allSubs = store.subscriptions.value
     if (allSubs.isEmpty()) {
       rawFeedVideos = emptyList()
-      _uiState.update { it.copy(videos = emptyList(), isLoading = false, errorMessage = null) }
+      _uiState.update {
+        it.copy(
+          videos = emptyList(),
+          isLoading = false,
+          errorMessage = null,
+          channelContinuationToken = null,
+          isLoadingMore = false,
+        )
+      }
       return
     }
-    val targetSubs =
-      if (channelIdOverride.isNullOrBlank()) {
-        allSubs
+    val singleSub =
+      if (!channelIdOverride.isNullOrBlank()) {
+        allSubs.firstOrNull { it.channelId == channelIdOverride }
       } else {
-        allSubs.filter { it.channelId == channelIdOverride }
+        null
       }
-    _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+
+    _uiState.update {
+      it.copy(
+        isLoading = true,
+        errorMessage = null,
+        channelContinuationToken = null,
+        isLoadingMore = false,
+      )
+    }
     feedJob =
       viewModelScope.launch {
+        if (singleSub != null) {
+          repository
+            .fetchChannelVideosPage(singleSub)
+            .onSuccess { page ->
+              rawFeedVideos = page.videos
+              val filtered = filterShorts(page.videos)
+              _uiState.update {
+                it.copy(
+                  videos = filtered,
+                  isLoading = false,
+                  channelContinuationToken = page.continuationToken,
+                  errorMessage =
+                    when {
+                      page.videos.isEmpty() -> "No uploads found for ${singleSub.name}"
+                      filtered.isEmpty() -> "No full-length videos found (Shorts are hidden in YouTube Options)"
+                      else -> null
+                    },
+                )
+              }
+            }.onFailure { err ->
+              _uiState.update {
+                it.copy(
+                  isLoading = false,
+                  errorMessage = err.message ?: "Unable to load channel videos",
+                )
+              }
+            }
+        } else {
+          repository
+            .fetchSubscriptionsFeed(allSubs)
+            .onSuccess { items ->
+              rawFeedVideos = items
+              val filtered = filterShorts(items)
+              _uiState.update {
+                it.copy(
+                  videos = filtered,
+                  isLoading = false,
+                  channelContinuationToken = null,
+                  errorMessage =
+                    when {
+                      items.isEmpty() -> "No recent uploads found for subscribed channels"
+                      filtered.isEmpty() -> "No full-length videos found (Shorts are hidden in YouTube Options)"
+                      else -> null
+                    },
+                )
+              }
+            }.onFailure { err ->
+              _uiState.update {
+                it.copy(
+                  isLoading = false,
+                  errorMessage = err.message ?: "Unable to load subscriptions feed",
+                )
+              }
+            }
+        }
+      }
+  }
+
+  fun loadMoreChannelVideos() {
+    val state = _uiState.value
+    val channelId = state.selectedSubscriptionChannelId ?: return
+    val token = state.channelContinuationToken ?: return
+    if (state.isLoading || state.isLoadingMore || state.activeSearchLabel.isNotBlank()) return
+    val sub = store.subscriptions.value.firstOrNull { it.channelId == channelId } ?: return
+
+    _uiState.update { it.copy(isLoadingMore = true) }
+    loadMoreJob =
+      viewModelScope.launch {
         repository
-          .fetchSubscriptionsFeed(targetSubs)
-          .onSuccess { items ->
-            rawFeedVideos = items
-            val filtered = filterShorts(items)
+          .fetchChannelVideosPage(sub, continuationToken = token)
+          .onSuccess { page ->
+            rawFeedVideos = (rawFeedVideos + page.videos).distinctBy { it.videoId }
+            val filtered = filterShorts(rawFeedVideos)
             _uiState.update {
               it.copy(
                 videos = filtered,
-                isLoading = false,
-                errorMessage =
-                  when {
-                    items.isEmpty() -> "No recent uploads found for subscribed channels"
-                    filtered.isEmpty() -> "No full-length videos found (Shorts are hidden in YouTube Options)"
-                    else -> null
-                  },
+                channelContinuationToken = page.continuationToken,
+                isLoadingMore = false,
               )
             }
-          }.onFailure { err ->
-            _uiState.update {
-              it.copy(
-                isLoading = false,
-                errorMessage = err.message ?: "Unable to load subscriptions feed",
-              )
-            }
+          }.onFailure {
+            _uiState.update { it.copy(isLoadingMore = false) }
           }
       }
   }
