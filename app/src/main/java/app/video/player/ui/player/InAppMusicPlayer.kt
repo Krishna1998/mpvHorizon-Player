@@ -449,7 +449,7 @@ fun InAppMusicPlayerSheet(
     !isTelevision &&
       serviceOwnsPlayback &&
       currentItem != null &&
-      currentItem.declaredMediaKind() != DeclaredPlaybackMediaKind.VIDEO &&
+      currentItem.effectiveMediaKind() != DeclaredPlaybackMediaKind.VIDEO &&
       sessionState.phase in ShowablePhases
   state.reduceMotion = AppMotion.shouldReduceMotion()
   SideEffect { state.isAvailable = canShow }

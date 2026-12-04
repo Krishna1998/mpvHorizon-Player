@@ -304,6 +304,7 @@ object PlaybackSession : MPVLib.EventObserver {
   private var activeNetworkStream: NetworkStreamRegistration? = null
   private val auxiliaryNetworkStreams = linkedMapOf<String, NetworkStreamRegistration>()
   private var suspendedVideoTrack: SuspendedVideoTrack? = null
+  private var audioModeSuspendedVideoTrack: Int? = null
   private var deferredVideoSelectionGeneration: Long? = null
   private var pendingStopClearQueue = false
   private var supersededStopGeneration = 0L
@@ -749,6 +750,7 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
       sleepTimerEndOfTrack = false
       isPipMode = false
       suspendedVideoTrack = null
+      audioModeSuspendedVideoTrack = null
       deferredVideoSelectionGeneration = null
       desiredPaused = true
       loadedGeneration = 0L
@@ -955,6 +957,75 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
       }
       updateState { it.copy(currentItem = _queue.value.currentItem) }
     }
+  }
+
+  /**
+   * Switches the active playback item between Video mode and Audio-only mode while preserving the
+   * item in the queue, suspending or restoring the native video track as needed.
+   */
+  fun setPreferAudioMode(preferAudio: Boolean): PlaybackItem? =
+    nativeLock.withLock {
+      val current = _state.value
+      val currentItem = current.currentItem ?: _queue.value.currentItem ?: return@withLock null
+      val updatedItem =
+        if (currentItem.preferAudioMode == preferAudio) {
+          currentItem
+        } else {
+          currentItem.copy(preferAudioMode = preferAudio)
+        }
+      updateCurrentItemLocked(updatedItem)
+
+      if (initialized && loadedGeneration == current.generation) {
+        if (preferAudio) {
+          val selectedVid = MPVLib.getPropertyString("vid")?.toIntOrNull()
+          if (selectedVid != null && selectedVid > 0) {
+            audioModeSuspendedVideoTrack = selectedVid
+          }
+          suspendedVideoTrack = null
+          deferredVideoSelectionGeneration = null
+          MPVLib.setPropertyString("vid", "no")
+        } else {
+          val restoreVid = audioModeSuspendedVideoTrack
+          audioModeSuspendedVideoTrack = null
+          if (rendererOutputReady && current.surfaceAttached &&
+            current.phase in setOf(PlaybackPhase.READY, PlaybackPhase.BACKGROUND)
+          ) {
+            if (restoreVid != null && restoreVid > 0) {
+              MPVLib.setPropertyInt("vid", restoreVid)
+            } else {
+              MPVLib.setPropertyString("vid", "auto")
+            }
+            deferredVideoSelectionGeneration = null
+          } else {
+            deferredVideoSelectionGeneration = current.generation
+          }
+        }
+      }
+      updatedItem
+    }
+
+  /** Updates the current session and queue item in place without resetting playback state. */
+  fun updateCurrentPlaybackItem(transform: (PlaybackItem) -> PlaybackItem): PlaybackItem? =
+    nativeLock.withLock {
+      val currentItem = _state.value.currentItem ?: _queue.value.currentItem ?: return@withLock null
+      val updated = transform(currentItem)
+      updateCurrentItemLocked(updated)
+      updated
+    }
+
+  private fun updateCurrentItemLocked(updatedItem: PlaybackItem) {
+    val queueState = _queue.value
+    val index = queueState.currentIndex
+    if (index in queueState.items.indices) {
+      val updatedItems = queueState.items.toMutableList().apply { set(index, updatedItem) }
+      _queue.value = queueState.copy(items = updatedItems)
+    }
+    if (loadedPlaybackItem?.queueEntryId == updatedItem.queueEntryId ||
+      loadedPlaybackItem?.stableId == updatedItem.stableId
+    ) {
+      loadedPlaybackItem = updatedItem
+    }
+    updateState { state -> state.copy(currentItem = updatedItem) }
   }
 
   fun clearQueue() {
@@ -1193,6 +1264,7 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
 
       // A saved video-track id belongs to the outgoing file only. Never carry it into a new load.
       suspendedVideoTrack = null
+      audioModeSuspendedVideoTrack = null
       desiredPaused = positionRestoreOverride?.paused ?: false
 
       // Keep replacement/startup audio muted until mpv has restarted cleanly. FILE_LOADED can be
@@ -2538,6 +2610,7 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
   private fun applyDeferredVideoSelectionLocked() {
     val current = _state.value
     if (deferredVideoSelectionGeneration != current.generation) return
+    if (current.currentItem?.preferAudioMode == true) return
     if (!rendererOutputReady || !current.surfaceAttached || loadedGeneration != current.generation) return
     MPVLib.setPropertyString("vid", "auto")
     deferredVideoSelectionGeneration = null
@@ -2565,6 +2638,7 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
   private fun restoreSuspendedVideoTrackLocked() {
     val suspended = suspendedVideoTrack ?: return
     val current = _state.value
+    if (current.currentItem?.preferAudioMode == true) return
     if (suspended.generation != current.generation) {
       suspendedVideoTrack = null
       return

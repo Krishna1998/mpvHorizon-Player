@@ -316,6 +316,9 @@ class PlayerActivity :
   override fun currentThumbnailSource(): String? = currentPlayableUri
 
   override fun isCurrentMediaKnownAudio(): Boolean {
+    val sessionKind = PlaybackSession.state.value.currentItem?.effectiveMediaKind()
+    if (sessionKind == DeclaredPlaybackMediaKind.AUDIO) return true
+    if (sessionKind == DeclaredPlaybackMediaKind.VIDEO) return false
     val extension =
       sequenceOf(fileName, currentPlayableUri)
         .filterNotNull()
@@ -323,6 +326,13 @@ class PlayerActivity :
         .firstOrNull { it in FileTypeUtils.AUDIO_EXTENSIONS || it in FileTypeUtils.VIDEO_EXTENSIONS }
     if (extension != null) return extension in FileTypeUtils.AUDIO_EXTENSIONS
     return isKnownAudioLaunch(intent)
+  }
+
+  private fun isSessionOrIntentAudioMode(sourceIntent: Intent = intent): Boolean {
+    val sessionKind = PlaybackSession.state.value.currentItem?.effectiveMediaKind()
+    if (sessionKind == DeclaredPlaybackMediaKind.AUDIO) return true
+    if (sessionKind == DeclaredPlaybackMediaKind.VIDEO) return false
+    return viewModel.isAudioOnly.value || isKnownAudioLaunch(sourceIntent) || isCurrentMediaKnownAudio()
   }
 
   // ==================== State Management ====================
@@ -990,7 +1000,7 @@ class PlayerActivity :
 
     lifecycleScope.launch {
       audioPreferences.audioOrientation.changes().drop(1).collect {
-        if (isKnownAudioLaunch(intent) || viewModel.isAudioOnly.value) {
+        if (isSessionOrIntentAudioMode()) {
           setOrientation()
         }
       }
@@ -998,7 +1008,7 @@ class PlayerActivity :
 
     lifecycleScope.launch {
       playerPreferences.orientation.changes().drop(1).collect {
-        if (!isKnownAudioLaunch(intent) && !viewModel.isAudioOnly.value) setOrientation()
+        if (!isSessionOrIntentAudioMode()) setOrientation()
       }
     }
 
@@ -1630,8 +1640,8 @@ class PlayerActivity :
     lifecycleScope.launch {
       repeatOnLifecycle(Lifecycle.State.STARTED) {
         viewModel.isAudioOnly.collect { isAudioOnly ->
+          applyPlaybackBrightnessPolicy(isAudio = isAudioOnly)
           if (isAudioOnly) {
-            applyPlaybackBrightnessPolicy(isAudio = true)
             viewModel.showControls()
             binding.player.visibility = View.INVISIBLE
             try {
@@ -1654,6 +1664,10 @@ class PlayerActivity :
               restoreFullSizePlayerBounds()
             }
           }
+          if (mpvInitialized && !player.isExiting && !isFinishing) {
+            setOrientation()
+          }
+          applySystemBarsForPlayback()
           updateStatusBarProtection()
         }
       }
@@ -2646,7 +2660,7 @@ class PlayerActivity :
   }
 
   private fun handleSystemBarsVisibility(insets: WindowInsetsCompat) {
-    val isAudio = viewModel.isAudioOnly.value || isKnownAudioLaunch(intent) || isCurrentMediaKnownAudio()
+    val isAudio = isSessionOrIntentAudioMode()
     if (isAudio) {
       cancelSystemBarsAutoHide()
       try {
@@ -2674,7 +2688,7 @@ class PlayerActivity :
   }
 
   private fun shouldAutoHideSystemBars(): Boolean {
-    val isAudio = viewModel.isAudioOnly.value || isKnownAudioLaunch(intent) || isCurrentMediaKnownAudio()
+    val isAudio = isSessionOrIntentAudioMode()
     return !isInPictureInPictureMode &&
       !isAudio &&
       !viewModel.controlsShown.value &&
@@ -2707,7 +2721,7 @@ class PlayerActivity :
     cancelSystemBarsAutoHide()
     if (isInPictureInPictureMode) return
 
-    val isAudio = viewModel.isAudioOnly.value || isKnownAudioLaunch(intent) || isCurrentMediaKnownAudio()
+    val isAudio = isSessionOrIntentAudioMode()
     val controlsVisible = viewModel.controlsShown.value
     val showStatus = isAudio || (controlsVisible && playerPreferences.showSystemStatusBar.get())
     val showNavigation = isAudio || (controlsVisible && playerPreferences.showSystemNavigationBar.get())
@@ -2758,7 +2772,7 @@ class PlayerActivity :
   }
 
   private fun updateStatusBarProtection(insets: WindowInsetsCompat? = ViewCompat.getRootWindowInsets(binding.root)) {
-    val isAudio = viewModel.isAudioOnly.value || isKnownAudioLaunch(intent) || isCurrentMediaKnownAudio()
+    val isAudio = isSessionOrIntentAudioMode()
     val scrimHeight =
       if (!isAudio && !isInPictureInPictureMode &&
         playerPreferences.showSystemStatusBar.get() &&
@@ -2886,7 +2900,7 @@ class PlayerActivity :
         val isAudio =
           sourceIntent.getBooleanExtra("is_audio", false) ||
             sourceIntent.getBooleanExtra("media_library_audio", false) ||
-            currentItem.mimeType?.startsWith("audio/") == true
+            currentItem.effectiveMediaKind() == DeclaredPlaybackMediaKind.AUDIO
         putExtra("is_audio", isAudio)
         putExtra("media_library_audio", isAudio)
         currentItem.networkSource?.let { source ->
@@ -3760,7 +3774,7 @@ class PlayerActivity :
       putExtra(EXTRA_PREPARED_PLAYBACK_TOKEN, token)
       putExtra("playlist_index", index)
       putExtra("title", item.title)
-      putExtra("is_audio", item.declaredMediaKind() == DeclaredPlaybackMediaKind.AUDIO)
+      putExtra("is_audio", item.effectiveMediaKind() == DeclaredPlaybackMediaKind.AUDIO)
       putExtra(EXTRA_SCRIPT_RUNTIME_RESTART, true)
       putExtra(EXTRA_SCRIPT_RESTORE_MEDIA_ID, item.stableId)
       putExtra(EXTRA_SCRIPT_RESTORE_PAUSED, PlaybackSession.getPropertyBoolean("pause") ?: session.paused)
@@ -3907,7 +3921,7 @@ class PlayerActivity :
     }
 
   private fun currentDeclaredMediaKind(): DeclaredPlaybackMediaKind {
-    val sessionKind = PlaybackSession.state.value.currentItem?.declaredMediaKind()
+    val sessionKind = PlaybackSession.state.value.currentItem?.effectiveMediaKind()
     if (sessionKind != null && sessionKind != DeclaredPlaybackMediaKind.UNKNOWN) return sessionKind
 
     val source = intent.dataString ?: currentPlayableUri ?: fileName
@@ -4422,12 +4436,16 @@ class PlayerActivity :
     val chosen = item.youtubeQualities.getOrNull(qualityIndex) ?: return false
     if (chosen.label == item.selectedYoutubeQualityLabel && item.playableUri.isNotBlank()) return true
     val resolvedUrls = youTubeStreamProxy.registerQualityUrls(chosen)
+    val nextVideoLabel = if (chosen.isAudioOnly) item.preferredYoutubeVideoQualityLabel ?: item.selectedYoutubeQualityLabel else chosen.label
     val updatedItem =
       item.copy(
         playableUri = resolvedUrls.playableUri,
         externalAudioUrl = resolvedUrls.externalAudioUrl,
         headers = resolvedUrls.headers,
+        mimeType = if (chosen.isAudioOnly) "audio/*" else "video/*",
         selectedYoutubeQualityLabel = chosen.label,
+        preferAudioMode = chosen.isAudioOnly,
+        preferredYoutubeVideoQualityLabel = nextVideoLabel,
       )
     val currentQueue = PlaybackSession.queue.value
     if (currentQueue.currentIndex in currentQueue.items.indices) {
@@ -4443,6 +4461,16 @@ class PlayerActivity :
       item = updatedItem,
       ytdlFormat = null,
       errorContext = "YouTube quality ${chosen.label}",
+    )
+  }
+
+  override fun reloadPlaybackItemAtCurrentPosition(item: PlaybackItem): Boolean {
+    val session = PlaybackSession.state.value
+    if (session.phase !in setOf(PlaybackPhase.READY, PlaybackPhase.BACKGROUND)) return false
+    return reloadItemAtCurrentPosition(
+      item = item,
+      ytdlFormat = null,
+      errorContext = "Playback mode switch",
     )
   }
 
@@ -6987,7 +7015,7 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
       return
     }
     val item = PlaybackSession.state.value.currentItem ?: PlaybackSession.queue.value.currentItem
-    val isAudio = isAudioHint || item?.declaredMediaKind() == DeclaredPlaybackMediaKind.AUDIO
+    val isAudio = isAudioHint || item?.effectiveMediaKind() == DeclaredPlaybackMediaKind.AUDIO
     val target =
       if (isAudio) {
         PlayerOrientationPolicy.forAudioPreference(audioPreferences.audioOrientation.get())

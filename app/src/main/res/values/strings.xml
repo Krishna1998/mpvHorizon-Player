@@ -1310,6 +1310,11 @@
   <string name="btn_label_ab_loop">A-B Loop</string>
   <string name="btn_label_custom_skip">Custom Skip</string>
   <string name="btn_label_background_playback">Background Playback</string>
+  <string name="btn_label_audio_mode">Audio Mode</string>
+  <string name="player_switch_to_audio">Switch to Audio</string>
+  <string name="player_switch_to_video">Switch to Video</string>
+  <string name="player_switched_to_audio_mode">Switched to audio mode</string>
+  <string name="player_switched_to_video_mode">Switched to video mode</string>
   <string name="btn_label_ambient">Ambience Mode</string>
   <string name="btn_label_time_network">Time + Network</string>
   <string name="btn_label_equalizer">Equalizer</string>

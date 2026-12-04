@@ -72,6 +72,10 @@ data class PlaybackItem(
   val selectedYoutubeQualityLabel: String? = null,
   val youtubeCaptions: List<YouTubeCaptionTrack> = emptyList(),
   val youtubeDescription: String = "",
+  /** When true, present and play the item in Audio-only mode even if video is available. */
+  val preferAudioMode: Boolean = false,
+  /** Remembers the last video quality label while temporarily switched to YouTube Audio Only. */
+  val preferredYoutubeVideoQualityLabel: String? = null,
   /** UI identity for this queue entry; copies and moves retain it even for duplicate media. */
   val queueEntryId: Long = nextPlaybackQueueEntryId.getAndIncrement(),
 ) {
@@ -142,8 +146,18 @@ internal fun PlaybackItem.declaredMediaKind(): DeclaredPlaybackMediaKind {
 
 data class AudiobookPlaybackInfo(val bookId: Long, val trackId: Long)
 
+internal fun PlaybackItem.effectiveMediaKind(): DeclaredPlaybackMediaKind =
+  if (preferAudioMode) DeclaredPlaybackMediaKind.AUDIO else declaredMediaKind()
+
+internal fun PlaybackItem.hasAvailableVideoSource(tracks: List<TrackNode> = emptyList()): Boolean {
+  if (audiobook != null) return false
+  if (declaredMediaKind() == DeclaredPlaybackMediaKind.VIDEO) return true
+  if (youtubeQualities.any { !it.isAudioOnly }) return true
+  return tracks.any { it.isVideo && !it.isAlbumArtwork }
+}
+
 internal fun PlaybackItem.isDefinitelyAudioOnly(): Boolean =
-  declaredMediaKind() == DeclaredPlaybackMediaKind.AUDIO
+  effectiveMediaKind() == DeclaredPlaybackMediaKind.AUDIO
 
 internal enum class PlaybackVideoSelection {
   DISABLED,
@@ -151,7 +165,7 @@ internal enum class PlaybackVideoSelection {
 }
 
 internal fun PlaybackItem.videoSelection(): PlaybackVideoSelection =
-  when (declaredMediaKind()) {
+  when (effectiveMediaKind()) {
     DeclaredPlaybackMediaKind.AUDIO -> PlaybackVideoSelection.DISABLED
     DeclaredPlaybackMediaKind.VIDEO,
     DeclaredPlaybackMediaKind.UNKNOWN,

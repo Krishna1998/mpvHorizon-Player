@@ -736,6 +736,7 @@ fun AudioPlayerControls(
   val filePosition = viewModel.precisePosition.collectAsStateWithLifecycle()
   val playlistItems by viewModel.playlistItems.collectAsState()
   val isAudioOnly by viewModel.isAudioOnly.collectAsState()
+  val canSwitchToVideo by viewModel.canSwitchToVideo.collectAsState()
   val filteredPlaylist =
     remember(playlistItems, isAudioOnly) {
       if (isAudioOnly) playlistItems else playlistItems.filter { it.isAudio }
@@ -1450,8 +1451,29 @@ fun AudioPlayerControls(
         Row(
           modifier = Modifier.align(Alignment.CenterEnd),
           verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(4.dp),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+          if (canSwitchToVideo) {
+            ReactiveIconButton(
+              onClick = { viewModel.switchToVideoMode(context = context, inAppSheet = inAppSheet) },
+              modifier =
+                Modifier
+                  .audioGlassSurface(
+                    shape = CircleShape,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.45f),
+                    highlightAlpha = 0.28f,
+                    elevation = 3.dp,
+                  )
+                  .size(42.dp * audioButtonScale),
+            ) {
+              Icon(
+                imageVector = Icons.RoundedFilled.Videocam,
+                contentDescription = stringResource(R.string.player_switch_to_video),
+                tint = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(22.dp * audioButtonScale),
+              )
+            }
+          }
           val codecUpper = audioCodecName?.trim()?.uppercase().orEmpty()
           if (codecUpper.isNotEmpty()) {
             val sampleRate = audioSampleRate ?: 0

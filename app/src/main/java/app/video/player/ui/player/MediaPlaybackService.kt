@@ -535,8 +535,8 @@ class MediaPlaybackService :
         when {
           inAppVisible -> true
           playbackState.currentItem?.audiobook != null -> true
-          playbackState.currentItem?.declaredMediaKind() == DeclaredPlaybackMediaKind.AUDIO -> audioEnabled
-          playbackState.currentItem?.declaredMediaKind() == DeclaredPlaybackMediaKind.VIDEO ->
+          playbackState.currentItem?.effectiveMediaKind() == DeclaredPlaybackMediaKind.AUDIO -> audioEnabled
+          playbackState.currentItem?.effectiveMediaKind() == DeclaredPlaybackMediaKind.VIDEO ->
             audioPreferences.getVideoBackgroundPlayback(PlaybackSession.videoBackgroundPlaybackId(playbackState))
           usesAudioBackgroundPlayback -> audioEnabled
           else -> audioPreferences.getVideoBackgroundPlayback(PlaybackSession.videoBackgroundPlaybackId(playbackState))
@@ -1089,7 +1089,7 @@ class MediaPlaybackService :
     item: PlaybackItem,
     fallback: Boolean,
   ): Boolean =
-    when (item.declaredMediaKind()) {
+    when (item.effectiveMediaKind()) {
       DeclaredPlaybackMediaKind.AUDIO -> true
       DeclaredPlaybackMediaKind.VIDEO -> false
       DeclaredPlaybackMediaKind.UNKNOWN -> fallback
@@ -1117,6 +1117,17 @@ class MediaPlaybackService :
         currentItem.artworkUri != activeArtworkUri)
     ) {
       applySessionItem(currentItem)
+    } else if (currentItem != null) {
+      val targetIsAudio = resolveNotificationIsAudio(currentItem, notificationIsAudio)
+      if (targetIsAudio != notificationIsAudio) {
+        notificationIsAudio = targetIsAudio
+        usesAudioBackgroundPlayback = targetIsAudio
+        updateMediaSessionMetadata()
+        updateNotification()
+        refreshFavoriteState(currentItem)
+      } else {
+        refreshTransportControls()
+      }
     } else {
       refreshTransportControls()
     }
@@ -1528,7 +1539,7 @@ class MediaPlaybackService :
   private fun buildContentIntent(): PendingIntent {
     val currentItem = PlaybackSession.queue.value.currentItem
     val isAudio =
-      notificationIsAudio || currentItem?.declaredMediaKind() == DeclaredPlaybackMediaKind.AUDIO
+      notificationIsAudio || currentItem?.effectiveMediaKind() == DeclaredPlaybackMediaKind.AUDIO
     val targetUri = currentItem?.originalUri?.takeIf { it.isNotBlank() } ?: mediaUri
     val targetTitle = currentItem?.title?.takeIf { it.isNotBlank() } ?: mediaTitle
     val targetIdentifier = currentItem?.stableId?.takeIf { it.isNotBlank() } ?: mediaIdentifier

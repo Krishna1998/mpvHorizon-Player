@@ -1442,6 +1442,34 @@ fun RenderPlayerButton(
       )
     }
 
+    PlayerButton.AUDIO_MODE -> {
+      val currentItem = PlaybackSession.state.collectAsState().value.currentItem
+      val isAudioOnly by viewModel.isAudioOnly.collectAsState()
+      val canSwitchToVideo by viewModel.canSwitchToVideo.collectAsState()
+      val showButton =
+        currentItem?.audiobook == null &&
+          (!isAudioOnly || canSwitchToVideo)
+      if (showButton) {
+        ControlsButton(
+          icon = if (isAudioOnly) Icons.RoundedFilled.Videocam else button.icon,
+          onClick = {
+            clickEvent()
+            if (isAudioOnly) {
+              viewModel.switchToVideoMode(context = activity)
+            } else {
+              viewModel.switchToAudioMode()
+            }
+          },
+          title =
+            stringResource(
+              if (isAudioOnly) R.string.player_switch_to_video else R.string.player_switch_to_audio,
+            ),
+          color = if (borderless) controlColor else MaterialTheme.colorScheme.onSurface,
+          modifier = Modifier.size(buttonSize),
+        )
+      }
+    }
+
     PlayerButton.AMBIENT_MODE -> {
       val isAmbientEnabled by viewModel.isAmbientEnabled.collectAsState()
       val configOwned = isAnyMpvOptionOwnedByConfig(MpvConfigControlledFeatures.AMBIENT)

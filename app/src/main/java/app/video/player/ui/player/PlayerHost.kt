@@ -61,6 +61,8 @@ interface PlayerHost {
 
   fun reloadCurrentYouTubeQuality(qualityIndex: Int): Boolean = false
 
+  fun reloadPlaybackItemAtCurrentPosition(item: PlaybackItem): Boolean = false
+
   fun playQueueItem(index: Int)
 
   fun reorderQueueItem(

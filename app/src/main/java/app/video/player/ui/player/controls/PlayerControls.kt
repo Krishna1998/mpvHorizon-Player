@@ -12,7 +12,7 @@ package app.video.player.ui.player.controls
 import app.video.player.preferences.BrowserPreferences
 import app.video.player.ui.player.DeclaredPlaybackMediaKind
 import app.video.player.ui.player.PlaybackSession
-import app.video.player.ui.player.declaredMediaKind
+import app.video.player.ui.player.effectiveMediaKind
 import app.video.player.utils.media.MediaUtils
 import app.video.player.utils.storage.FileTypeUtils
 import android.content.res.Configuration.ORIENTATION_PORTRAIT
@@ -571,10 +571,11 @@ fun PlayerControls(
   }
 
   val isAudioOnly by viewModel.isAudioOnly.collectAsState()
+  val canSwitchToVideo by viewModel.canSwitchToVideo.collectAsState()
   val activity = LocalActivity.current as? PlayerActivity
   val currentPlaybackItem = playbackQueue.currentItem
   val useAudioPlayer =
-    when (currentPlaybackItem?.declaredMediaKind()) {
+    when (currentPlaybackItem?.effectiveMediaKind()) {
       null -> activity?.isCurrentMediaKnownAudio() == true
       DeclaredPlaybackMediaKind.VIDEO -> false
       DeclaredPlaybackMediaKind.AUDIO -> true
@@ -648,11 +649,13 @@ fun PlayerControls(
       appearancePreferences.parseButtons(portraitBottomControlsPref, mutableSetOf())
     }
   val hasPlaylistSupport = viewModel.hasPlaylistSupport()
+  val isAudioModeAvailable = currentPlaybackItem?.audiobook == null && (!isAudioOnly || canSwitchToVideo)
   fun visibleLayoutButtons(buttons: List<PlayerButton>, portrait: Boolean) = buttons.filter { button ->
     when (button) {
       PlayerButton.VIDEO_QUALITY -> showVideoQualitySelector
       PlayerButton.CURRENT_CHAPTER -> portrait || chapters.isNotEmpty()
       PlayerButton.PICTURE_IN_PICTURE -> !isAudioOnly
+      PlayerButton.AUDIO_MODE -> isAudioModeAvailable
       PlayerButton.SHUFFLE -> hasPlaylistSupport
       else -> true
     }
@@ -668,17 +671,26 @@ fun PlayerControls(
         PlayerButton.VIDEO_QUALITY in bottomLeftButtons
     }
   val portraitHasConfiguredQualityButton = PlayerButton.VIDEO_QUALITY in portraitBottomButtons
+  val landscapeHasConfiguredAudioModeButton =
+    remember(topRightButtons, bottomRightButtons, bottomLeftButtons) {
+      PlayerButton.AUDIO_MODE in topRightButtons ||
+        PlayerButton.AUDIO_MODE in bottomRightButtons ||
+        PlayerButton.AUDIO_MODE in bottomLeftButtons
+    }
+  val portraitHasConfiguredAudioModeButton = PlayerButton.AUDIO_MODE in portraitBottomButtons
     val playerDrawerButtons =
     remember(
       showVideoQualitySelector,
       chapters,
       isAudioOnly,
+      isAudioModeAvailable,
       hasPlaylistSupport,
     ) {
       allPlayerButtons.filter { button ->
         when (button) {
           PlayerButton.PICTURE_IN_PICTURE -> !isAudioOnly
           PlayerButton.VIDEO_QUALITY -> showVideoQualitySelector
+          PlayerButton.AUDIO_MODE -> isAudioModeAvailable
           PlayerButton.SHUFFLE -> hasPlaylistSupport
           else -> true
         }
@@ -1185,8 +1197,18 @@ fun PlayerControls(
           val automaticQualityButton =
             showVideoQualitySelector &&
               !(if (isPortrait) portraitHasConfiguredQualityButton else landscapeHasConfiguredQualityButton)
+          val automaticAudioModeButton =
+            isAudioModeAvailable &&
+              !isAudioOnly &&
+              !(if (isPortrait) portraitHasConfiguredAudioModeButton else landscapeHasConfiguredAudioModeButton)
+          val automaticRightButtons =
+            buildList {
+              if (automaticAudioModeButton) add(PlayerButton.AUDIO_MODE)
+              if (automaticQualityButton) add(PlayerButton.VIDEO_QUALITY)
+            }
           val hasBottomActions =
             automaticQualityButton ||
+              automaticAudioModeButton ||
               (if (isPortrait) {
                 portraitBottomButtons.isNotEmpty()
               } else {
@@ -1219,7 +1241,9 @@ fun PlayerControls(
               sharedLandscapeRow = sharedLandscapeRow,
             )
           val hasRightButtons =
-            automaticQualityButton || (if (isPortrait) portraitBottomButtons.isNotEmpty() else bottomRightButtons.isNotEmpty())
+            automaticQualityButton ||
+              automaticAudioModeButton ||
+              (if (isPortrait) portraitBottomButtons.isNotEmpty() else bottomRightButtons.isNotEmpty())
           val separateBottomActions =
             if (isPortrait) hasRightButtons else !sharedLandscapeRow && hasBottomActions
           val bottomStack = bottomLayout.bottomToTop
@@ -2207,7 +2231,7 @@ fun PlayerControls(
               PlayerButtonTheme {
                 LandscapeControlsRow(
                   leftButtons = bottomLeftButtons,
-                  rightButtons = if (automaticQualityButton) bottomRightButtons + PlayerButton.VIDEO_QUALITY else bottomRightButtons,
+                  rightButtons = bottomRightButtons + automaticRightButtons,
                   playbackWidth = landscapePlaybackWidth,
                   renderButton = renderLandscapeButton,
                   playbackControls = playbackControls,
@@ -2434,7 +2458,12 @@ fun PlayerControls(
           ) {
             if (isPortrait) {
               BottomPlayerControlsPortrait(
-                buttons = portraitBottomButtons,
+                buttons =
+                  if (automaticAudioModeButton) {
+                    portraitBottomButtons + PlayerButton.AUDIO_MODE
+                  } else {
+                    portraitBottomButtons
+                  },
                 showVideoQualitySelector = automaticQualityButton,
                 chapters = chapters,
                 currentChapter = currentChapter,
@@ -2455,7 +2484,7 @@ fun PlayerControls(
               PlayerButtonTheme {
                 LandscapeControlsRow(
                   leftButtons = bottomLeftButtons,
-                  rightButtons = if (automaticQualityButton) bottomRightButtons + PlayerButton.VIDEO_QUALITY else bottomRightButtons,
+                  rightButtons = bottomRightButtons + automaticRightButtons,
                   playbackWidth = 0.dp,
                   renderButton = renderLandscapeButton,
                   playbackControls = {},

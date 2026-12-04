@@ -123,13 +123,15 @@ import app.video.player.ui.icons.Icons
 import app.video.player.ui.player.DeclaredPlaybackMediaKind
 import app.video.player.ui.player.LocalInAppMusicSheet
 import app.video.player.ui.player.MediaPlaybackService
+import app.video.player.ui.player.PlaybackModeSwitcher
 import app.video.player.ui.player.PlaybackPhase
 import app.video.player.ui.player.PlaybackSession
 import app.video.player.ui.player.PlayerActivity
 import app.video.player.ui.player.PlayerSheetDestination
 import app.video.player.ui.player.PlayerSheetTransitions
 import app.video.player.ui.player.TrackNode
-import app.video.player.ui.player.declaredMediaKind
+import app.video.player.ui.player.effectiveMediaKind
+import app.video.player.ui.player.hasAvailableVideoSource
 import app.video.player.ui.player.inAppMusicSheetDrag
 import app.video.player.ui.player.playerSheetAnchor
 import app.video.player.ui.player.swipeUpToFullPlayer
@@ -175,11 +177,12 @@ fun MiniPlayer(modifier: Modifier = Modifier) {
   val hasAlbumArt = tracks.any { it.isAlbumArtwork }
 
   val isAudioOnlyItem =
-    when (currentItem?.declaredMediaKind() ?: DeclaredPlaybackMediaKind.UNKNOWN) {
+    when (currentItem?.effectiveMediaKind() ?: DeclaredPlaybackMediaKind.UNKNOWN) {
       DeclaredPlaybackMediaKind.AUDIO -> true
       DeclaredPlaybackMediaKind.VIDEO -> false
       DeclaredPlaybackMediaKind.UNKNOWN -> !hasRealVideo && (hasAlbumArt || tracks.any { it.isAudio })
     }
+  val canSwitchToVideo = currentItem?.hasAvailableVideoSource(tracks) == true
 
   val isMiniPlayerAllowed = isAudioOnlyItem
 
@@ -277,6 +280,8 @@ fun MiniPlayer(modifier: Modifier = Modifier) {
       enableVideoMiniPlayer = false,
       isAudioOnlyItem = isAudioOnlyItem,
       hasRealVideo = hasRealVideo,
+      canSwitchToVideo = canSwitchToVideo,
+      tracks = tracks,
       detachedPlaybackActive = isServiceRunning && expansionHoldId == null,
       onDismiss = dismissPlayer,
     )
@@ -303,6 +308,8 @@ private fun MiniPlayerContent(
   enableVideoMiniPlayer: Boolean,
   isAudioOnlyItem: Boolean,
   hasRealVideo: Boolean,
+  canSwitchToVideo: Boolean,
+  tracks: List<TrackNode>,
   detachedPlaybackActive: Boolean,
   onDismiss: () -> Unit,
 ) {
@@ -348,7 +355,7 @@ private fun MiniPlayerContent(
   // Service ownership changes before the Activity animation ends. Keep the same content/height
   // through that handoff; changing to the audio row destroys the Surface and visibly resizes it.
   val isVideoMode = !isAudioOnlyItem && enableVideoMiniPlayer &&
-    (hasRealVideo || currentItem?.declaredMediaKind() == DeclaredPlaybackMediaKind.VIDEO)
+    (hasRealVideo || currentItem?.effectiveMediaKind() == DeclaredPlaybackMediaKind.VIDEO)
 
   val coverArtPath =
     currentItem?.originalUri?.takeIf { it.isNotBlank() }
@@ -466,112 +473,150 @@ private fun MiniPlayerContent(
     discDismissAlpha.snapTo(1f)
   }
 
-  androidx.compose.material3.Surface(
-    shape = androidx.compose.foundation.shape.CircleShape,
-    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    shadowElevation = 6.dp,
-    border = androidx.compose.foundation.BorderStroke(
-      1.5.dp,
-      MaterialTheme.colorScheme.primary.copy(alpha = if (isPlaying) 0.7f else 0.25f),
-    ),
-    modifier = Modifier
-      .graphicsLayer {
-        translationX = dragOffsetX.value
-        translationY = dragOffsetY.value
-        alpha = discDismissAlpha.value
-      }
-      .size(NavigationBarState.miniPlayerHeight + 8.dp)
-      .clip(androidx.compose.foundation.shape.CircleShape)
-      .pointerInput(musicSheet) {
-        awaitEachGesture {
-          awaitFirstDown(requireUnconsumed = false)
-          musicSheet?.prewarm()
-        }
-      }
-      .pointerInput(Unit) {
-        detectDragGestures(
-          onDragEnd = {
-            if (isDiscDismissing) return@detectDragGestures
-            val dx = dragOffsetX.value
-            val dy = dragOffsetY.value
-            if (kotlin.math.abs(dx) > 90f || dy > 90f) {
-              isDiscDismissing = true
-              actionHaptics.confirm()
-              coroutineScope.launch {
-                val targetX = if (kotlin.math.abs(dx) >= dy) dx + kotlin.math.sign(dx.takeIf { it != 0f } ?: 1f) * 260f else dx * 1.4f
-                val targetY = if (dy > kotlin.math.abs(dx)) dy + 260f else dy
-                launch { dragOffsetX.animateTo(targetX, tween(180, easing = FastOutLinearInEasing)) }
-                launch { dragOffsetY.animateTo(targetY, tween(180, easing = FastOutLinearInEasing)) }
-                discDismissAlpha.animateTo(0f, tween(160))
-                currentOnDismiss()
-              }
-            } else {
-              coroutineScope.launch {
-                launch { dragOffsetX.animateTo(0f, DismissSettleSpring) }
-                dragOffsetY.animateTo(0f, DismissSettleSpring)
-              }
-            }
-          },
-          onDragCancel = {
-            if (!isDiscDismissing) {
-              coroutineScope.launch {
-                launch { dragOffsetX.animateTo(0f, DismissSettleSpring) }
-                dragOffsetY.animateTo(0f, DismissSettleSpring)
-              }
-            }
-          },
-          onDrag = { change, dragAmount ->
-            if (isDiscDismissing) return@detectDragGestures
-            change.consume()
-            coroutineScope.launch {
-              dragOffsetX.snapTo(dragOffsetX.value + dragAmount.x)
-              dragOffsetY.snapTo((dragOffsetY.value + dragAmount.y).coerceAtLeast(0f))
-            }
-          },
-        )
-      }
-      .clickable(enabled = !isDiscDismissing) { launchPlayer() },
+  Row(
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
   ) {
-    Box(
-      modifier = Modifier.fillMaxSize(),
-      contentAlignment = Alignment.Center,
+    androidx.compose.material3.Surface(
+      shape = androidx.compose.foundation.shape.CircleShape,
+      color = MaterialTheme.colorScheme.surfaceContainerHigh,
+      shadowElevation = 6.dp,
+      border = androidx.compose.foundation.BorderStroke(
+        1.5.dp,
+        MaterialTheme.colorScheme.primary.copy(alpha = if (isPlaying) 0.7f else 0.25f),
+      ),
+      modifier = Modifier
+        .graphicsLayer {
+          translationX = dragOffsetX.value
+          translationY = dragOffsetY.value
+          alpha = discDismissAlpha.value
+        }
+        .size(NavigationBarState.miniPlayerHeight + 8.dp)
+        .clip(androidx.compose.foundation.shape.CircleShape)
+        .pointerInput(musicSheet) {
+          awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false)
+            musicSheet?.prewarm()
+          }
+        }
+        .pointerInput(Unit) {
+          detectDragGestures(
+            onDragEnd = {
+              if (isDiscDismissing) return@detectDragGestures
+              val dx = dragOffsetX.value
+              val dy = dragOffsetY.value
+              if (kotlin.math.abs(dx) > 90f || dy > 90f) {
+                isDiscDismissing = true
+                actionHaptics.confirm()
+                coroutineScope.launch {
+                  val targetX = if (kotlin.math.abs(dx) >= dy) dx + kotlin.math.sign(dx.takeIf { it != 0f } ?: 1f) * 260f else dx * 1.4f
+                  val targetY = if (dy > kotlin.math.abs(dx)) dy + 260f else dy
+                  launch { dragOffsetX.animateTo(targetX, tween(180, easing = FastOutLinearInEasing)) }
+                  launch { dragOffsetY.animateTo(targetY, tween(180, easing = FastOutLinearInEasing)) }
+                  discDismissAlpha.animateTo(0f, tween(160))
+                  currentOnDismiss()
+                }
+              } else {
+                coroutineScope.launch {
+                  launch { dragOffsetX.animateTo(0f, DismissSettleSpring) }
+                  dragOffsetY.animateTo(0f, DismissSettleSpring)
+                }
+              }
+            },
+            onDragCancel = {
+              if (!isDiscDismissing) {
+                coroutineScope.launch {
+                  launch { dragOffsetX.animateTo(0f, DismissSettleSpring) }
+                  dragOffsetY.animateTo(0f, DismissSettleSpring)
+                }
+              }
+            },
+            onDrag = { change, dragAmount ->
+              if (isDiscDismissing) return@detectDragGestures
+              change.consume()
+              coroutineScope.launch {
+                dragOffsetX.snapTo(dragOffsetX.value + dragAmount.x)
+                dragOffsetY.snapTo((dragOffsetY.value + dragAmount.y).coerceAtLeast(0f))
+              }
+            },
+          )
+        }
+        .clickable(enabled = !isDiscDismissing) { launchPlayer() },
     ) {
       Box(
-        modifier = Modifier
-          .fillMaxSize()
-          .graphicsLayer { rotationZ = discRotation.value },
+        modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center,
       ) {
-        if (artwork?.bitmap != null) {
-          androidx.compose.foundation.Image(
-            bitmap = artwork.bitmap.asImageBitmap(),
-            contentDescription = title,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
-          )
-        } else {
-          Icon(
-            imageVector = Icons.RoundedFilled.Audiotrack,
-            contentDescription = title,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(28.dp),
+        Box(
+          modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer { rotationZ = discRotation.value },
+          contentAlignment = Alignment.Center,
+        ) {
+          if (artwork?.bitmap != null) {
+            androidx.compose.foundation.Image(
+              bitmap = artwork.bitmap.asImageBitmap(),
+              contentDescription = title,
+              contentScale = ContentScale.Crop,
+              modifier = Modifier.fillMaxSize(),
+            )
+          } else {
+            Icon(
+              imageVector = Icons.RoundedFilled.Audiotrack,
+              contentDescription = title,
+              tint = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.size(28.dp),
+            )
+          }
+        }
+        Box(
+          modifier = Modifier
+            .size(18.dp)
+            .clip(androidx.compose.foundation.shape.CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.85f)),
+          contentAlignment = Alignment.Center,
+        ) {
+          AnimatedIcon(
+            imageVector = if (isPlaying) Icons.RoundedFilled.Pause else Icons.RoundedFilled.PlayArrow,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.size(12.dp),
+            reduceMotion = reduceMotion,
           )
         }
       }
-      Box(
-        modifier = Modifier
-          .size(18.dp)
-          .clip(androidx.compose.foundation.shape.CircleShape)
-          .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.85f)),
-        contentAlignment = Alignment.Center,
+    }
+    if (canSwitchToVideo) {
+      androidx.compose.material3.Surface(
+        shape = androidx.compose.foundation.shape.CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shadowElevation = 6.dp,
+        border = androidx.compose.foundation.BorderStroke(
+          1.dp,
+          MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+        ),
+        modifier =
+          Modifier
+            .graphicsLayer { alpha = discDismissAlpha.value }
+            .size(40.dp)
+            .clip(androidx.compose.foundation.shape.CircleShape)
+            .clickable(enabled = !isDiscDismissing) {
+              actionHaptics.confirm()
+              PlaybackModeSwitcher.switchToVideoMode(
+                context = context,
+                tracks = tracks,
+                inAppSheet = musicSheet,
+              )
+            },
       ) {
-        AnimatedIcon(
-          imageVector = if (isPlaying) Icons.RoundedFilled.Pause else Icons.RoundedFilled.PlayArrow,
-          contentDescription = null,
-          tint = MaterialTheme.colorScheme.onSurface,
-          modifier = Modifier.size(12.dp),
-          reduceMotion = reduceMotion,
-        )
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+          Icon(
+            imageVector = Icons.RoundedFilled.Videocam,
+            contentDescription = stringResource(R.string.player_switch_to_video),
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(20.dp),
+          )
+        }
       }
     }
   }

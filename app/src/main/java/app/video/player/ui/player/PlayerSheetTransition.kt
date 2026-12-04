@@ -334,7 +334,7 @@ internal object PlayerSheetTransitions {
   fun captureBrowser() {
     if (drag != null || motion?.host == PlayerSheetDestination.FULL) return
     // Video uses the native window transition; no full-browser GPU snapshot is needed there.
-    if (PlaybackSession.state.value.currentItem?.declaredMediaKind() == DeclaredPlaybackMediaKind.VIDEO) return
+    if (PlaybackSession.state.value.currentItem?.effectiveMediaKind() == DeclaredPlaybackMediaKind.VIDEO) return
     browserBackdrop = backdrop?.frozen()?.takeIf { it.snapshot != null }
     // A hidden mini player still holds its last recording, so this also works mid-expansion.
     browserMini = miniAnchor?.takeIf { it.capture?.isRecorded == true }?.frozen()?.takeIf { it.snapshot != null }

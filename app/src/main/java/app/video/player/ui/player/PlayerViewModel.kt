@@ -635,10 +635,11 @@ class PlayerViewModel(
       }
 
       val ytQualities = session.currentItem?.youtubeQualities.orEmpty()
-      if (ytQualities.size > 1) {
+      if (ytQualities.count { !it.isAudioOnly } > 1) {
         val selectedLabel = session.currentItem?.selectedYoutubeQualityLabel
         val currentTrackH = tracks.firstOrNull { it.isVideo && it.isSelected }?.demuxH?.toInt()
-        return@combine ytQualities.mapIndexed { idx, opt ->
+        return@combine ytQualities.mapIndexedNotNull { idx, opt ->
+          if (opt.isAudioOnly) return@mapIndexedNotNull null
           val parsedFps = Regex("""p(\d+)""").find(opt.label)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
           val parsedCodec =
             opt.mimeType
@@ -955,7 +956,7 @@ class PlayerViewModel(
     ) { tracks, path, streamPath, session ->
       val currentPath = path?.takeIf { it.isNotBlank() } ?: streamPath
       val queuedItem = session.currentItem ?: return@combine false
-      when (queuedItem.declaredMediaKind()) {
+      when (queuedItem.effectiveMediaKind()) {
         DeclaredPlaybackMediaKind.VIDEO -> false
         DeclaredPlaybackMediaKind.AUDIO -> true
         DeclaredPlaybackMediaKind.UNKNOWN -> {
@@ -974,6 +975,38 @@ class PlayerViewModel(
       }
     }.distinctUntilChanged()
       .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+  val canSwitchToVideo: StateFlow<Boolean> =
+    combine(allTracks, PlaybackSession.state) { tracks, session ->
+      session.currentItem?.hasAvailableVideoSource(tracks) == true
+    }.distinctUntilChanged()
+      .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+  fun switchToAudioMode(): Boolean {
+    val switched = PlaybackModeSwitcher.switchToAudioMode(host = host)
+    if (switched) {
+      loadLyricsForCurrentTrack()
+      showToast(appContext.getString(R.string.player_switched_to_audio_mode))
+    }
+    return switched
+  }
+
+  fun switchToVideoMode(
+    context: Context = host?.context ?: appContext,
+    inAppSheet: InAppMusicSheetState? = null,
+  ): Boolean {
+    val switched =
+      PlaybackModeSwitcher.switchToVideoMode(
+        context = context,
+        host = host,
+        tracks = allTracks.value,
+        inAppSheet = inAppSheet,
+      )
+    if (switched) {
+      showToast(appContext.getString(R.string.player_switched_to_video_mode))
+    }
+    return switched
+  }
 
   val hasAlbumArt: StateFlow<Boolean> =
     allTracks

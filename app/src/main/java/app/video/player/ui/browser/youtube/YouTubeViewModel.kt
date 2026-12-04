@@ -1000,7 +1000,12 @@ class YouTubeViewModel(
     val description = activeState.selectedDescription.ifBlank { activeStream?.description.orEmpty() }
     val canonicalYoutubeUrl = "https://www.youtube.com/watch?v=${video.videoId}"
     val resolvedUrls = streamProxy.registerQualityUrls(quality)
-    val switchableQualities = availableQualities.filterNot { it.isAudioOnly }
+    val initialVideoQualityLabel =
+      if (quality.isAudioOnly) {
+        availableQualities.firstOrNull { !it.isAudioOnly }?.label
+      } else {
+        quality.label
+      }
 
     val primaryItem =
       PlaybackItem(
@@ -1014,10 +1019,12 @@ class YouTubeViewModel(
         artworkUri = video.thumbnailUrl,
         durationSeconds = video.durationSeconds.takeIf { it > 0 },
         externalAudioUrl = resolvedUrls.externalAudioUrl,
-        youtubeQualities = if (quality.isAudioOnly) emptyList() else switchableQualities,
+        youtubeQualities = availableQualities,
         selectedYoutubeQualityLabel = quality.label,
         youtubeCaptions = activeStream?.captions.orEmpty(),
         youtubeDescription = description,
+        preferAudioMode = quality.isAudioOnly,
+        preferredYoutubeVideoQualityLabel = initialVideoQualityLabel,
       )
 
     if (quality.isAudioOnly) {
