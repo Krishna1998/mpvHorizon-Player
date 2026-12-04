@@ -11,6 +11,9 @@ package app.video.player.ui.browser.youtube
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -81,7 +84,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -166,6 +174,51 @@ fun YouTubeTabScreen(
     if (uiState.activeSearchLabel.isBlank() && categoryPagerState.currentPage != targetPage) {
       runCatching { categoryPagerState.animateScrollToPage(targetPage) }
     }
+  }
+
+  var isTopBarVisible by rememberSaveable { mutableStateOf(true) }
+  var topBarHeightPx by remember { mutableIntStateOf(0) }
+  val scrollDeltaThresholdPx = with(LocalDensity.current) { 20.dp.toPx() }
+  val topBarScrollConnection =
+    remember(scrollDeltaThresholdPx) {
+      var accumulatedDelta = 0f
+      object : NestedScrollConnection {
+        override fun onPostScroll(
+          consumed: Offset,
+          available: Offset,
+          source: NestedScrollSource,
+        ): Offset {
+          val dy = consumed.y
+          when {
+            dy < -1f -> {
+              accumulatedDelta = if (accumulatedDelta < 0f) accumulatedDelta + dy else dy
+              if (accumulatedDelta <= -scrollDeltaThresholdPx) {
+                isTopBarVisible = false
+                accumulatedDelta = 0f
+              }
+            }
+            dy > 1f -> {
+              accumulatedDelta = if (accumulatedDelta > 0f) accumulatedDelta + dy else dy
+              if (accumulatedDelta >= scrollDeltaThresholdPx) {
+                isTopBarVisible = true
+                accumulatedDelta = 0f
+              }
+            }
+          }
+          return Offset.Zero
+        }
+      }
+    }
+
+  LaunchedEffect(
+    uiState.selectedCategory,
+    uiState.selectedSubscriptionChannelId,
+    uiState.activeSearchLabel,
+    uiState.selectedPlaylistId,
+    uiState.activeChannelPlaylist,
+    isSearching,
+  ) {
+    isTopBarVisible = true
   }
 
   LaunchedEffect(uiState.selectedCategory, uiState.selectedSubscriptionChannelId, uiState.activeSearchLabel) {
@@ -284,131 +337,148 @@ fun YouTubeTabScreen(
 
   val bottomClearance = maxOf(LocalNavigationBarHeight.current, NavigationBarState.miniPlayerClearance) + 16.dp
 
+  val topBarReveal by animateFloatAsState(
+    targetValue = if (isTopBarVisible || isSearching) 1f else 0f,
+    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+    label = "yt_top_bar_reveal",
+  )
+
   ProvideBrowserTopBarBackdrop { topBarSourceModifier ->
     Scaffold(
       modifier = modifier.fillMaxSize(),
       containerColor = app.video.player.ui.theme.wallpaperAwareBackgroundColor(),
       topBar = {
-        if (isSearching) {
-          InlineSearchBar(
-            query = uiState.searchQuery,
-            onQueryChange = viewModel::updateSearchQuery,
-            onSearch = { submitted ->
-              keyboardController?.hide()
-              viewModel.search(submitted)
-            },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            inputFieldModifier = Modifier.focusRequester(searchFocusRequester),
-            placeholder = { Text(stringResource(R.string.youtube_search_hint)) },
-            leadingIcon = {
-              Icon(
-                imageVector = Icons.RoundedFilled.Search,
-                contentDescription = stringResource(R.string.youtube_search_hint),
-              )
-            },
-            trailingIcon = {
-              IconButton(
-                onClick = {
-                  keyboardController?.hide()
-                  isSearching = false
-                  viewModel.updateSearchQuery("")
-                  if (uiState.activeSearchLabel.isNotBlank()) {
-                    viewModel.selectCategory(YouTubeFeedCategory.SUBSCRIPTIONS)
-                  }
-                },
-              ) {
+        Box(
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .onSizeChanged { if (it.height > 0) topBarHeightPx = it.height }
+              .graphicsLayer {
+                translationY = if (topBarHeightPx > 0) -topBarHeightPx * (1f - topBarReveal) else 0f
+                alpha = topBarReveal
+              },
+        ) {
+          if (isSearching) {
+            InlineSearchBar(
+              query = uiState.searchQuery,
+              onQueryChange = viewModel::updateSearchQuery,
+              onSearch = { submitted ->
+                keyboardController?.hide()
+                viewModel.search(submitted)
+              },
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+              inputFieldModifier = Modifier.focusRequester(searchFocusRequester),
+              placeholder = { Text(stringResource(R.string.youtube_search_hint)) },
+              leadingIcon = {
                 Icon(
-                  imageVector = Icons.RoundedFilled.Close,
-                  contentDescription = stringResource(R.string.generic_cancel),
+                  imageVector = Icons.RoundedFilled.Search,
+                  contentDescription = stringResource(R.string.youtube_search_hint),
                 )
-              }
-            },
-            shape = RoundedCornerShape(28.dp),
-            tonalElevation = 6.dp,
-          )
-        } else {
-          BrowserTopBar(
-            title = stringResource(R.string.ui_youtube),
-            isInSelectionMode = false,
-            selectedCount = 0,
-            totalCount = uiState.videos.size,
-            onBackClick = onExitYouTube,
-            onCancelSelection = {},
-            onSearchClick = { isSearching = true },
-            postSearchActions = {
-              BrowserTopBarActionButton(
-                icon = viewModeIcon,
-                contentDescription = "Layout: ${config.viewMode.title}",
-                onClick = cycleViewMode,
-              )
-              BrowserTopBarActionButton(
-                icon = Icons.RoundedFilled.Refresh,
-                contentDescription = stringResource(R.string.youtube_refresh),
-                onClick = viewModel::refreshCurrent,
-              )
-            },
-            onSettingsClick = viewModel::openSettingsSheet,
-            subCategoryContent = {
-              val chipColors =
-                FilterChipDefaults.filterChipColors(
-                  containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
-                  selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                  selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                )
-              LazyRow(
-                state = chipRowState,
-                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
-                items(categories.size, key = { idx -> categories[idx].name }) { idx ->
-                  val category = categories[idx]
-                  val selected = uiState.activeSearchLabel.isBlank() && uiState.selectedCategory == category
-                  val label =
-                    when (category) {
-                      YouTubeFeedCategory.SUBSCRIPTIONS ->
-                        if (subscriptions.isNotEmpty()) "${category.title} (${subscriptions.size})" else category.title
-                      YouTubeFeedCategory.MUSIC -> category.title
-                      YouTubeFeedCategory.PLAYLIST ->
-                        if (playlists.isNotEmpty()) "${category.title} (${playlists.size})" else category.title
-                      YouTubeFeedCategory.SAVED ->
-                        if (savedVideos.isNotEmpty()) "${category.title} (${savedVideos.size})" else category.title
-                      YouTubeFeedCategory.HISTORY ->
-                        if (watchHistory.isNotEmpty()) "${category.title} (${watchHistory.size})" else category.title
-                      YouTubeFeedCategory.DOWNLOAD ->
-                        if (downloadedVideos.isNotEmpty()) "${category.title} (${downloadedVideos.size})" else category.title
+              },
+              trailingIcon = {
+                IconButton(
+                  onClick = {
+                    keyboardController?.hide()
+                    isSearching = false
+                    viewModel.updateSearchQuery("")
+                    if (uiState.activeSearchLabel.isNotBlank()) {
+                      viewModel.selectCategory(YouTubeFeedCategory.SUBSCRIPTIONS)
                     }
-                  val icon =
-                    when (category) {
-                      YouTubeFeedCategory.SUBSCRIPTIONS -> Icons.RoundedFilled.Subscriptions
-                      YouTubeFeedCategory.MUSIC -> Icons.RoundedFilled.Audiotrack
-                      YouTubeFeedCategory.PLAYLIST -> Icons.RoundedFilled.PlaylistPlay
-                      YouTubeFeedCategory.SAVED -> Icons.RoundedFilled.Bookmark
-                      YouTubeFeedCategory.HISTORY -> Icons.RoundedFilled.History
-                      YouTubeFeedCategory.DOWNLOAD -> Icons.RoundedFilled.Download
-                    }
-                  FilterChip(
-                    selected = selected,
-                    onClick = {
-                      isSearching = false
-                      viewModel.selectCategory(category)
-                      coroutineScope.launch { categoryPagerState.animateScrollToPage(idx) }
-                    },
-                    label = { Text(label) },
-                    leadingIcon = {
-                      Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                      )
-                    },
-                    colors = chipColors,
+                  },
+                ) {
+                  Icon(
+                    imageVector = Icons.RoundedFilled.Close,
+                    contentDescription = stringResource(R.string.generic_cancel),
                   )
                 }
-              }
-            },
-          )
+              },
+              shape = RoundedCornerShape(28.dp),
+              tonalElevation = 6.dp,
+            )
+          } else {
+            BrowserTopBar(
+              title = stringResource(R.string.ui_youtube),
+              isInSelectionMode = false,
+              selectedCount = 0,
+              totalCount = uiState.videos.size,
+              onBackClick = onExitYouTube,
+              onCancelSelection = {},
+              onSearchClick = { isSearching = true },
+              postSearchActions = {
+                BrowserTopBarActionButton(
+                  icon = viewModeIcon,
+                  contentDescription = "Layout: ${config.viewMode.title}",
+                  onClick = cycleViewMode,
+                )
+                BrowserTopBarActionButton(
+                  icon = Icons.RoundedFilled.Refresh,
+                  contentDescription = stringResource(R.string.youtube_refresh),
+                  onClick = viewModel::refreshCurrent,
+                )
+              },
+              onSettingsClick = viewModel::openSettingsSheet,
+              subCategoryContent = {
+                val chipColors =
+                  FilterChipDefaults.filterChipColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                  )
+                LazyRow(
+                  state = chipRowState,
+                  modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                  contentPadding = PaddingValues(horizontal = 16.dp),
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  items(categories.size, key = { idx -> categories[idx].name }) { idx ->
+                    val category = categories[idx]
+                    val selected = uiState.activeSearchLabel.isBlank() && uiState.selectedCategory == category
+                    val label =
+                      when (category) {
+                        YouTubeFeedCategory.SUBSCRIPTIONS ->
+                          if (subscriptions.isNotEmpty()) "${category.title} (${subscriptions.size})" else category.title
+                        YouTubeFeedCategory.MUSIC -> category.title
+                        YouTubeFeedCategory.PLAYLIST ->
+                          if (playlists.isNotEmpty()) "${category.title} (${playlists.size})" else category.title
+                        YouTubeFeedCategory.SAVED ->
+                          if (savedVideos.isNotEmpty()) "${category.title} (${savedVideos.size})" else category.title
+                        YouTubeFeedCategory.HISTORY ->
+                          if (watchHistory.isNotEmpty()) "${category.title} (${watchHistory.size})" else category.title
+                        YouTubeFeedCategory.DOWNLOAD ->
+                          if (downloadedVideos.isNotEmpty()) "${category.title} (${downloadedVideos.size})" else category.title
+                      }
+                    val icon =
+                      when (category) {
+                        YouTubeFeedCategory.SUBSCRIPTIONS -> Icons.RoundedFilled.Subscriptions
+                        YouTubeFeedCategory.MUSIC -> Icons.RoundedFilled.Audiotrack
+                        YouTubeFeedCategory.PLAYLIST -> Icons.RoundedFilled.PlaylistPlay
+                        YouTubeFeedCategory.SAVED -> Icons.RoundedFilled.Bookmark
+                        YouTubeFeedCategory.HISTORY -> Icons.RoundedFilled.History
+                        YouTubeFeedCategory.DOWNLOAD -> Icons.RoundedFilled.Download
+                      }
+                    FilterChip(
+                      selected = selected,
+                      onClick = {
+                        isSearching = false
+                        viewModel.selectCategory(category)
+                        coroutineScope.launch { categoryPagerState.animateScrollToPage(idx) }
+                      },
+                      label = { Text(label) },
+                      leadingIcon = {
+                        Icon(
+                          imageVector = icon,
+                          contentDescription = null,
+                          modifier = Modifier.size(16.dp),
+                        )
+                      },
+                      colors = chipColors,
+                    )
+                  }
+                }
+              },
+            )
+          }
         }
       },
     ) { padding ->
@@ -1110,7 +1180,7 @@ fun YouTubeTabScreen(
         TvRefreshContainer(
           isRefreshing = isPullRefreshing,
           onRefresh = viewModel::refreshCurrent,
-          modifier = Modifier.fillMaxSize().padding(bodyPadding).then(topBarSourceModifier),
+          modifier = Modifier.fillMaxSize().padding(bodyPadding).nestedScroll(topBarScrollConnection).then(topBarSourceModifier),
         ) {
           pagerOrSearchBody()
         }
@@ -1119,7 +1189,7 @@ fun YouTubeTabScreen(
           isRefreshing = isPullRefreshing,
           onRefresh = viewModel::refreshCurrent,
           state = pullRefreshState,
-          modifier = Modifier.fillMaxSize().padding(bodyPadding).then(topBarSourceModifier),
+          modifier = Modifier.fillMaxSize().padding(bodyPadding).nestedScroll(topBarScrollConnection).then(topBarSourceModifier),
           indicator = {
             PullToRefreshDefaults.Indicator(
               state = pullRefreshState,
