@@ -18,6 +18,7 @@ import app.video.player.data.youtube.SponsorBlockRepository
 import app.video.player.data.youtube.SponsorBlockSegmentDto
 import app.video.player.data.youtube.YouTubeAuthHelper
 import app.video.player.data.youtube.YouTubeBotCheckRequiredException
+import app.video.player.data.youtube.YouTubeChannelContentMode
 import app.video.player.data.youtube.YouTubeChannelSubscription
 import app.video.player.data.youtube.YouTubeComment
 import app.video.player.data.youtube.YouTubeDownloadHelper
@@ -86,6 +87,10 @@ data class YouTubeUiState(
   val relatedVideos: List<YouTubeVideoItem> = emptyList(),
   val selectedPlaylistId: String? = null,
   val isLoadingPlaylist: Boolean = false,
+  val channelContentMode: YouTubeChannelContentMode = YouTubeChannelContentMode.VIDEOS,
+  val channelPlaylists: List<YouTubePlaylist> = emptyList(),
+  val channelPlaylistsContinuationToken: String? = null,
+  val activeChannelPlaylist: YouTubePlaylist? = null,
 )
 
 class YouTubeViewModel(
@@ -269,6 +274,10 @@ class YouTubeViewModel(
         selectedCategory = category,
         activeSearchLabel = "",
         selectedSubscriptionChannelId = null,
+        channelContentMode = YouTubeChannelContentMode.VIDEOS,
+        channelPlaylists = emptyList(),
+        channelPlaylistsContinuationToken = null,
+        activeChannelPlaylist = null,
         selectedPlaylistId = if (category == YouTubeFeedCategory.PLAYLIST) it.selectedPlaylistId else null,
         isLoadingPlaylist = false,
         errorMessage = null,
@@ -336,8 +345,153 @@ class YouTubeViewModel(
   }
 
   fun selectSubscriptionChannelFilter(channelId: String?) {
-    _uiState.update { it.copy(selectedSubscriptionChannelId = channelId) }
-    loadSubscriptionsFeed(channelIdOverride = channelId)
+    if (channelId.isNullOrBlank()) {
+      _uiState.update {
+        it.copy(
+          selectedSubscriptionChannelId = null,
+          channelContentMode = YouTubeChannelContentMode.VIDEOS,
+          channelPlaylists = emptyList(),
+          channelPlaylistsContinuationToken = null,
+          activeChannelPlaylist = null,
+          errorMessage = null,
+        )
+      }
+      loadSubscriptionsFeed(channelIdOverride = null)
+      return
+    }
+    val mode = _uiState.value.channelContentMode
+    _uiState.update {
+      it.copy(
+        selectedSubscriptionChannelId = channelId,
+        channelPlaylists = emptyList(),
+        channelPlaylistsContinuationToken = null,
+        activeChannelPlaylist = null,
+        errorMessage = null,
+      )
+    }
+    if (mode == YouTubeChannelContentMode.PLAYLISTS) {
+      loadChannelPlaylists(channelId)
+    } else {
+      loadSubscriptionsFeed(channelIdOverride = channelId)
+    }
+  }
+
+  fun setChannelContentMode(mode: YouTubeChannelContentMode) {
+    val state = _uiState.value
+    val channelId = state.selectedSubscriptionChannelId ?: return
+    if (state.channelContentMode == mode && state.activeChannelPlaylist == null) return
+    _uiState.update {
+      it.copy(
+        channelContentMode = mode,
+        activeChannelPlaylist = null,
+        errorMessage = null,
+      )
+    }
+    if (mode == YouTubeChannelContentMode.PLAYLISTS) {
+      if (state.channelPlaylists.isEmpty()) {
+        loadChannelPlaylists(channelId)
+      }
+    } else {
+      loadSubscriptionsFeed(channelIdOverride = channelId)
+    }
+  }
+
+  private fun loadChannelPlaylists(channelId: String) {
+    feedJob?.cancel()
+    loadMoreJob?.cancel()
+    val sub = store.subscriptions.value.firstOrNull { it.channelId == channelId } ?: return
+    _uiState.update {
+      it.copy(
+        isLoading = true,
+        errorMessage = null,
+        channelPlaylistsContinuationToken = null,
+        isLoadingMore = false,
+      )
+    }
+    feedJob =
+      viewModelScope.launch {
+        repository
+          .fetchChannelPlaylistsPage(sub)
+          .onSuccess { page ->
+            _uiState.update {
+              it.copy(
+                channelPlaylists = page.playlists,
+                channelPlaylistsContinuationToken = page.continuationToken,
+                isLoading = false,
+                errorMessage = if (page.playlists.isEmpty()) "No public playlists found for ${sub.name}" else null,
+              )
+            }
+          }.onFailure { err ->
+            _uiState.update {
+              it.copy(
+                isLoading = false,
+                errorMessage = err.message ?: "Unable to load channel playlists",
+              )
+            }
+          }
+      }
+  }
+
+  fun loadMoreChannelPlaylists() {
+    val state = _uiState.value
+    val token = state.channelPlaylistsContinuationToken ?: return
+    val channelId = state.selectedSubscriptionChannelId ?: return
+    if (state.isLoading || state.isLoadingMore || state.activeSearchLabel.isNotBlank()) return
+    val sub = store.subscriptions.value.firstOrNull { it.channelId == channelId } ?: return
+    _uiState.update { it.copy(isLoadingMore = true) }
+    loadMoreJob =
+      viewModelScope.launch {
+        repository
+          .fetchChannelPlaylistsPage(sub, continuationToken = token)
+          .onSuccess { page ->
+            _uiState.update {
+              it.copy(
+                channelPlaylists = (it.channelPlaylists + page.playlists).distinctBy { pl -> pl.playlistId },
+                channelPlaylistsContinuationToken = page.continuationToken,
+                isLoadingMore = false,
+              )
+            }
+          }.onFailure {
+            _uiState.update { it.copy(isLoadingMore = false) }
+          }
+      }
+  }
+
+  fun openChannelPlaylist(playlist: YouTubePlaylist) {
+    _uiState.update {
+      it.copy(
+        activeChannelPlaylist = playlist,
+        isLoadingPlaylist = playlist.videos.isEmpty(),
+      )
+    }
+    viewModelScope.launch {
+      repository
+        .fetchPlaylistVideos(playlist.playlistId)
+        .onSuccess { videos ->
+          _uiState.update { state ->
+            val current = state.activeChannelPlaylist
+            if (current?.playlistId == playlist.playlistId) {
+              state.copy(
+                activeChannelPlaylist = current.copy(videos = videos),
+                isLoadingPlaylist = false,
+              )
+            } else {
+              state.copy(isLoadingPlaylist = false)
+            }
+          }
+        }.onFailure { err ->
+          _uiState.update {
+            it.copy(
+              isLoadingPlaylist = false,
+              statusBanner = "Unable to load playlist: ${err.message ?: "Unknown error"}",
+            )
+          }
+        }
+    }
+  }
+
+  fun closeChannelPlaylist() {
+    _uiState.update { it.copy(activeChannelPlaylist = null, isLoadingPlaylist = false) }
   }
 
   fun refreshCurrent() {
@@ -345,10 +499,20 @@ class YouTubeViewModel(
     if (state.activeSearchLabel.isNotBlank()) {
       search(state.activeSearchLabel)
     } else if (state.selectedCategory == YouTubeFeedCategory.SUBSCRIPTIONS) {
-      if (state.selectedSubscriptionChannelId == null && YouTubeAuthHelper.hasAuthenticatedSession()) {
-        syncAccountSubscriptions(silent = true, forceFeedReload = true)
-      } else {
-        loadSubscriptionsFeed(state.selectedSubscriptionChannelId)
+      val selectedCh = state.selectedSubscriptionChannelId
+      when {
+        selectedCh != null && state.channelContentMode == YouTubeChannelContentMode.PLAYLISTS -> {
+          val activePl = state.activeChannelPlaylist
+          if (activePl != null) {
+            openChannelPlaylist(activePl)
+          } else {
+            loadChannelPlaylists(selectedCh)
+          }
+        }
+        selectedCh == null && YouTubeAuthHelper.hasAuthenticatedSession() -> {
+          syncAccountSubscriptions(silent = true, forceFeedReload = true)
+        }
+        else -> loadSubscriptionsFeed(selectedCh)
       }
     } else {
       selectCategory(state.selectedCategory)
@@ -372,7 +536,9 @@ class YouTubeViewModel(
         isLoading = true,
         errorMessage = null,
         activeSearchLabel = q,
+        activeChannelPlaylist = null,
         channelContinuationToken = null,
+        channelPlaylistsContinuationToken = null,
         isLoadingMore = false,
       )
     }

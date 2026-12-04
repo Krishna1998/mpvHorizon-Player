@@ -221,6 +221,18 @@ data class YouTubeChannelVideosPage(
   val continuationToken: String? = null,
 )
 
+data class YouTubeChannelPlaylistsPage(
+  val playlists: List<YouTubePlaylist>,
+  val continuationToken: String? = null,
+)
+
+enum class YouTubeChannelContentMode(
+  val title: String,
+) {
+  VIDEOS("Video"),
+  PLAYLISTS("Playlist"),
+}
+
 @Serializable
 data class SponsorBlockSegmentDto(
   val category: String = "",

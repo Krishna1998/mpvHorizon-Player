@@ -581,6 +581,56 @@ class YouTubeRepository(
       }
     }
 
+  suspend fun fetchChannelPlaylistsPage(
+    channel: YouTubeChannelSubscription,
+    continuationToken: String? = null,
+  ): Result<YouTubeChannelPlaylistsPage> =
+    withContext(Dispatchers.IO) {
+      try {
+        val gl = activeGl()
+        val useAuth = YouTubeAuthHelper.hasAuthenticatedSession()
+        val clientJson = """{"clientName":"WEB","clientVersion":"2.20250312.04.00","hl":"en","gl":"$gl"}"""
+        val body =
+          if (continuationToken.isNullOrBlank()) {
+            """{"context":{"client":$clientJson},"browseId":"${jsonEscape(channel.channelId)}","params":"EglwbGF5bGlzdHPyBgQKAkIA"}"""
+          } else {
+            """{"context":{"client":$clientJson},"continuation":"${jsonEscape(continuationToken)}"}"""
+          }
+        var browseRoot = postInnerTube("browse", body, WEB_UA, useAuthCookies = useAuth)
+        var playlists =
+          browseRoot
+            ?.let { extractPlaylists(it, fallbackChannelName = channel.name, markAsAccount = true) }
+            .orEmpty()
+        var nextToken = browseRoot?.let(::extractContinuationToken)
+
+        // Some channel layouts expose custom tab params for "Playlists"; probe if initial params yielded none.
+        if (continuationToken.isNullOrBlank() && playlists.isEmpty() && browseRoot != null) {
+          val tabParams = extractChannelTabParams(browseRoot, "Playlists")
+          if (!tabParams.isNullOrBlank() && tabParams != "EglwbGF5bGlzdHPyBgQKAkIA") {
+            val fallbackBody =
+              """{"context":{"client":$clientJson},"browseId":"${jsonEscape(channel.channelId)}","params":"${jsonEscape(tabParams)}"}"""
+            val fallbackRoot = postInnerTube("browse", fallbackBody, WEB_UA, useAuthCookies = useAuth)
+            if (fallbackRoot != null) {
+              browseRoot = fallbackRoot
+              playlists = extractPlaylists(fallbackRoot, fallbackChannelName = channel.name, markAsAccount = true)
+              nextToken = extractContinuationToken(fallbackRoot)
+            }
+          }
+        }
+
+        if (browseRoot == null) {
+          Result.failure(IllegalStateException("Unable to load channel playlists"))
+        } else {
+          Result.success(YouTubeChannelPlaylistsPage(playlists = playlists, continuationToken = nextToken))
+        }
+      } catch (cancel: CancellationException) {
+        throw cancel
+      } catch (e: Exception) {
+        Log.w(TAG, "Channel playlists fetch failed for ${channel.channelId}: ${e.message}")
+        Result.failure(e)
+      }
+    }
+
   suspend fun resolveHandlesFromText(rawText: String): List<YouTubeChannelSubscription> =
     withContext(Dispatchers.IO) {
       val handleRegex = Regex("""https?://(?:www\.)?youtube\.com/(@[A-Za-z0-9_.-]+)""", RegexOption.IGNORE_CASE)
@@ -1860,7 +1910,51 @@ class YouTubeRepository(
     return out
   }
 
-  private fun extractAccountPlaylists(root: JsonElement): List<YouTubePlaylist> {
+  private fun extractAccountPlaylists(root: JsonElement): List<YouTubePlaylist> =
+    extractPlaylists(root, fallbackChannelName = "YouTube", markAsAccount = true)
+
+  private fun extractChannelTabParams(
+    root: JsonElement,
+    tabTitle: String,
+  ): String? {
+    fun walk(node: JsonElement): String? =
+      when (node) {
+        is JsonObject -> {
+          val tab = node["tabRenderer"]?.jsonObject
+          val title = tab?.get("title")?.jsonPrimitive?.contentOrNull?.trim()
+          if (title.equals(tabTitle, ignoreCase = true)) {
+            val params =
+              tab?.get("endpoint")
+                ?.jsonObject
+                ?.get("browseEndpoint")
+                ?.jsonObject
+                ?.get("params")
+                ?.jsonPrimitive
+                ?.contentOrNull
+                ?.trim()
+            if (!params.isNullOrBlank()) return params
+          }
+          for ((_, value) in node) {
+            walk(value)?.let { return it }
+          }
+          null
+        }
+        is JsonArray -> {
+          for (item in node) {
+            walk(item)?.let { return it }
+          }
+          null
+        }
+        else -> null
+      }
+    return walk(root)
+  }
+
+  private fun extractPlaylists(
+    root: JsonElement,
+    fallbackChannelName: String = "YouTube",
+    markAsAccount: Boolean = true,
+  ): List<YouTubePlaylist> {
     val out = linkedMapOf<String, YouTubePlaylist>()
 
     fun parseLegacyPlaylist(obj: JsonObject): YouTubePlaylist? {
@@ -1892,14 +1986,17 @@ class YouTubeRepository(
         extractRunText(obj["videoCountText"])
           ?: extractRunText(obj["videoCountShortText"])
           ?: ""
-      val channelName = extractRunText(obj["shortBylineText"]) ?: extractRunText(obj["longBylineText"]) ?: "YouTube"
+      val channelName =
+        extractRunText(obj["shortBylineText"])
+          ?: extractRunText(obj["longBylineText"])
+          ?: fallbackChannelName
       return YouTubePlaylist(
         playlistId = pid,
         title = title,
         thumbnailUrl = if (thumb.startsWith("//")) "https:$thumb" else thumb,
         channelName = channelName,
         videoCountText = count,
-        isFromAccount = true,
+        isFromAccount = markAsAccount,
       )
     }
 
@@ -1909,15 +2006,19 @@ class YouTubeRepository(
       val pid = obj["contentId"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() } ?: return null
       val lockupMeta = obj["metadata"]?.jsonObject?.get("lockupMetadataViewModel")?.jsonObject ?: return null
       val title = lockupMeta["title"]?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() } ?: return null
-      val thumb =
+      val collectionThumb =
         obj["contentImage"]
           ?.jsonObject
           ?.get("collectionThumbnailViewModel")
           ?.jsonObject
+      val primaryThumb =
+        collectionThumb
           ?.get("primaryThumbnail")
           ?.jsonObject
           ?.get("thumbnailViewModel")
           ?.jsonObject
+      val thumb =
+        primaryThumb
           ?.get("image")
           ?.jsonObject
           ?.get("sources")
@@ -1928,13 +2029,33 @@ class YouTubeRepository(
           ?.jsonPrimitive
           ?.contentOrNull
           .orEmpty()
+      val badgeText =
+        primaryThumb
+          ?.get("overlays")
+          ?.jsonArray
+          ?.firstNotNullOfOrNull { overlay ->
+            overlay.jsonObject["thumbnailOverlayBadgeViewModel"]
+              ?.jsonObject
+              ?.get("thumbnailBadges")
+              ?.jsonArray
+              ?.firstNotNullOfOrNull { badge ->
+                badge.jsonObject["thumbnailBadgeViewModel"]
+                  ?.jsonObject
+                  ?.get("text")
+                  ?.jsonPrimitive
+                  ?.contentOrNull
+                  ?.trim()
+                  ?.takeIf { it.isNotBlank() }
+              }
+          }
+          .orEmpty()
       return YouTubePlaylist(
         playlistId = pid,
         title = title,
         thumbnailUrl = if (thumb.startsWith("//")) "https:$thumb" else thumb,
-        channelName = "YouTube",
-        videoCountText = "",
-        isFromAccount = true,
+        channelName = fallbackChannelName,
+        videoCountText = badgeText,
+        isFromAccount = markAsAccount,
       )
     }
 

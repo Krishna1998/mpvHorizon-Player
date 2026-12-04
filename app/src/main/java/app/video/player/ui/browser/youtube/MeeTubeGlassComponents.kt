@@ -89,6 +89,7 @@ import app.video.player.data.youtube.SponsorBlockSegmentDto
 import app.video.player.data.youtube.YouTubeChannelSubscription
 import app.video.player.data.youtube.YouTubeComment
 import app.video.player.data.youtube.YouTubeFeedCategory
+import app.video.player.data.youtube.YouTubePlaylist
 import app.video.player.data.youtube.YouTubeQualityOption
 import app.video.player.data.youtube.YouTubeStreamResult
 import app.video.player.data.youtube.YouTubeTabConfig
@@ -410,6 +411,106 @@ internal fun MeeTubeVideoCard(
           modifier = Modifier.size(20.dp),
         )
       }
+    }
+  }
+}
+
+@Composable
+internal fun MeeTubePlaylistGridCard(
+  playlist: YouTubePlaylist,
+  onClick: () -> Unit,
+) {
+  Column(
+    modifier =
+      Modifier
+        .fillMaxWidth()
+        .clip(CompactVideoCardShape)
+        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.52f))
+        .border(
+          width = 0.75.dp,
+          color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
+          shape = CompactVideoCardShape,
+        ).clickable(onClick = onClick),
+  ) {
+    Box(
+      modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
+    ) {
+      val cover = playlist.thumbnailUrl.ifBlank { playlist.videos.firstOrNull()?.thumbnailUrl.orEmpty() }
+      if (cover.isNotBlank()) {
+        RemoteImage(
+          url = cover,
+          contentDescription = playlist.title,
+          contentScale = ContentScale.Crop,
+          maxDimensionPx = 512,
+          modifier = Modifier.fillMaxSize(),
+        )
+      } else {
+        Surface(
+          color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
+          modifier = Modifier.fillMaxSize(),
+        ) {
+          Box(contentAlignment = Alignment.Center) {
+            Icon(
+              imageVector = Icons.RoundedFilled.PlaylistPlay,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.size(34.dp),
+            )
+          }
+        }
+      }
+      Box(
+        modifier =
+          Modifier
+            .align(Alignment.BottomEnd)
+            .padding(8.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color.Black.copy(alpha = 0.72f))
+            .padding(horizontal = 7.dp, vertical = 3.dp),
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          Icon(
+            imageVector = Icons.RoundedFilled.PlaylistPlay,
+            contentDescription = null,
+            tint = Color.White,
+            modifier = Modifier.size(14.dp),
+          )
+          Text(
+            text = playlist.videoCountText.ifBlank { "Playlist" },
+            color = Color.White,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+          )
+        }
+      }
+    }
+
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp),
+      verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+      Text(
+        text = playlist.title,
+        style = MaterialTheme.typography.bodyMedium,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+      )
+      val meta =
+        listOf(
+          playlist.channelName,
+          playlist.videoCountText.takeIf { it.isNotBlank() } ?: "View full playlist",
+        ).filter { it.isNotBlank() }.joinToString(" • ")
+      Text(
+        text = meta,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
     }
   }
 }
