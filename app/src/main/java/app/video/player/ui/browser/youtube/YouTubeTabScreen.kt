@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -35,6 +36,8 @@ import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -67,9 +70,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -128,8 +134,37 @@ fun YouTubeTabScreen(
   var playlistPickerVideo by remember { mutableStateOf<YouTubeVideoItem?>(null) }
   val gridState = rememberLazyGridState()
   val listState = rememberLazyListState()
+  val chipRowState = rememberLazyListState()
+  val coroutineScope = rememberCoroutineScope()
+  val categories = remember { YouTubeFeedCategory.entries }
+  val categoryPagerState =
+    rememberPagerState(
+      initialPage = categories.indexOf(uiState.selectedCategory).coerceAtLeast(0),
+      pageCount = { categories.size },
+    )
   val searchFocusRequester = remember { FocusRequester() }
   val keyboardController = LocalSoftwareKeyboardController.current
+
+  LaunchedEffect(categoryPagerState, uiState.activeSearchLabel) {
+    if (uiState.activeSearchLabel.isNotBlank()) return@LaunchedEffect
+    snapshotFlow { categoryPagerState.settledPage }
+      .distinctUntilChanged()
+      .collect { page ->
+        val settledCategory = categories.getOrNull(page) ?: return@collect
+        if (settledCategory != uiState.selectedCategory && categoryPagerState.currentPage == page) {
+          isSearching = false
+          viewModel.selectCategory(settledCategory)
+        }
+      }
+  }
+
+  LaunchedEffect(uiState.selectedCategory, uiState.activeSearchLabel) {
+    val targetPage = categories.indexOf(uiState.selectedCategory).coerceAtLeast(0)
+    runCatching { chipRowState.animateScrollToItem(targetPage) }
+    if (uiState.activeSearchLabel.isBlank() && categoryPagerState.currentPage != targetPage) {
+      runCatching { categoryPagerState.animateScrollToPage(targetPage) }
+    }
+  }
 
   LaunchedEffect(uiState.selectedCategory, uiState.selectedSubscriptionChannelId, uiState.activeSearchLabel) {
     runCatching { gridState.scrollToItem(0) }
@@ -288,16 +323,15 @@ fun YouTubeTabScreen(
                   selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                   selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
-              Row(
-                modifier =
-                  Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+              LazyRow(
+                state = chipRowState,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
               ) {
-                YouTubeFeedCategory.entries.forEach { category ->
+                items(categories.size, key = { idx -> categories[idx].name }) { idx ->
+                  val category = categories[idx]
                   val selected = uiState.activeSearchLabel.isBlank() && uiState.selectedCategory == category
                   val label =
                     when (category) {
@@ -327,6 +361,7 @@ fun YouTubeTabScreen(
                     onClick = {
                       isSearching = false
                       viewModel.selectCategory(category)
+                      coroutineScope.launch { categoryPagerState.animateScrollToPage(idx) }
                     },
                     label = { Text(label) },
                     leadingIcon = {
@@ -780,13 +815,36 @@ fun YouTubeTabScreen(
           }
         }
       }
+      val pagerOrSearchBody: @Composable () -> Unit = {
+        if (uiState.activeSearchLabel.isNotBlank()) {
+          feedBody()
+        } else {
+          HorizontalPager(
+            state = categoryPagerState,
+            beyondViewportPageCount = 0,
+            modifier = Modifier.fillMaxSize(),
+          ) { pageIndex ->
+            val pageCategory = categories[pageIndex]
+            if (pageCategory == uiState.selectedCategory) {
+              feedBody()
+            } else {
+              Box(
+                modifier = Modifier.fillMaxSize().padding(top = contentTopClearance, bottom = bottomClearance),
+                contentAlignment = Alignment.Center,
+              ) {
+                CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
+              }
+            }
+          }
+        }
+      }
       if (isTelevision()) {
         TvRefreshContainer(
           isRefreshing = isPullRefreshing,
           onRefresh = viewModel::refreshCurrent,
           modifier = Modifier.fillMaxSize().padding(bodyPadding).then(topBarSourceModifier),
         ) {
-          feedBody()
+          pagerOrSearchBody()
         }
       } else {
         PullToRefreshBox(
@@ -802,7 +860,7 @@ fun YouTubeTabScreen(
             )
           },
         ) {
-          feedBody()
+          pagerOrSearchBody()
         }
       }
     }
