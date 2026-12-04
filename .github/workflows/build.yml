@@ -68,10 +68,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ./gradlew "assemble${GRADLE_FLAVOR}Release" -PexperimentalBuild=true --stacktrace --no-daemon --max-workers=2
+          bash scripts/run_gradle_with_retry.sh "assemble${GRADLE_FLAVOR}Release" -PexperimentalBuild=true --stacktrace --no-daemon --max-workers=2
 
       - name: Compile artwork regressions and performance capture
-        run: ./gradlew :app:compileStandardDebugAndroidTestKotlin :baselineprofile:compileStandardNonMinifiedReleaseKotlin -PtargetAbi=arm64-v8a --stacktrace --no-daemon --max-workers=2
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/run_gradle_with_retry.sh :app:compileStandardDebugAndroidTestKotlin :baselineprofile:compileStandardNonMinifiedReleaseKotlin -PtargetAbi=arm64-v8a --stacktrace --no-daemon --max-workers=2
 
       - name: Report APK contents
         run: |
