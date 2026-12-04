@@ -393,12 +393,15 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
         }
     }
 
+    val youTubeTabStore = koinInject<app.video.player.data.youtube.YouTubeTabStore>()
+    val youTubeConfig by youTubeTabStore.config.collectAsStateWithLifecycle()
     val targetPage = pagerState.targetPage.coerceIn(0, (visibleTabs.size - 1).coerceAtLeast(0))
     val selectedTab = activeAnimationTargetTab ?: visibleTabs.getOrNull(targetPage) ?: visibleTabs.firstOrNull() ?: MainTab.HOME
+    val isYouTubeFocusMode = selectedTab == MainTab.YOUTUBE && youTubeConfig.backButtonExitMode
     SideEffect {
       NavigationBarState.isHomeTabActive = (selectedTab == MainTab.HOME)
       NavigationBarState.isNavBarVisible =
-        backStack.lastOrNull() == MainScreen && showBottomNavigation && selectedTab != MainTab.YOUTUBE
+        backStack.lastOrNull() == MainScreen && showBottomNavigation && !isYouTubeFocusMode
     }
 
     LaunchedEffect(persistentSelectedTab) {
@@ -482,8 +485,13 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
       }
     }
     // Register before page content: selection, search and nested navigation handle Back first.
+    val activityContext = androidx.compose.ui.platform.LocalContext.current
     BackHandler(enabled = backStack.lastOrNull() == MainScreen && shouldReturnHome) {
-      onTabSelected(MainTab.HOME)
+      if (selectedTab == MainTab.YOUTUBE && youTubeConfig.backButtonExitMode) {
+        (activityContext as? android.app.Activity)?.finish()
+      } else {
+        onTabSelected(MainTab.HOME)
+      }
     }
     // TV: Back from page content first moves focus to the side rail (NuvioTV behaviour); once the
     // rail owns focus, Back falls through to the return-home handler above and then exits.
@@ -852,7 +860,7 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
           enabled = liquidGlassEnabled,
         ) {
           AnimatedVisibility(
-            visible = showBottomNavigation && isTopMainScreen && selectedTab != MainTab.YOUTUBE,
+            visible = showBottomNavigation && isTopMainScreen && !isYouTubeFocusMode,
             enter = if (navStyle == NavigationAnimStyle.None) EnterTransition.None else
               slideInVertically(
                 animationSpec = tween(duration, easing = FastOutSlowInEasing),

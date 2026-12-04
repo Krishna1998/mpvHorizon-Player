@@ -292,6 +292,7 @@ data class YouTubeTabConfig(
   val autoPlayNext: Boolean = true,
   val viewMode: YouTubeViewMode = YouTubeViewMode.GRID,
   val countryCode: String = "IN",
+  val backButtonExitMode: Boolean = true,
 ) {
   fun enabledCategories(): List<String> =
     buildList {
@@ -367,6 +368,7 @@ class YouTubeTabStore(
       .putBoolean(KEY_AUTO_PLAY_NEXT, updated.autoPlayNext)
       .putString(KEY_VIEW_MODE, updated.viewMode.name)
       .putString(KEY_COUNTRY_CODE, updated.countryCode)
+      .putBoolean(KEY_BACK_BUTTON_EXIT_MODE, updated.backButtonExitMode)
       .apply()
   }
 
@@ -725,6 +727,7 @@ class YouTubeTabStore(
         runCatching { YouTubeViewMode.valueOf(prefs.getString(KEY_VIEW_MODE, YouTubeViewMode.GRID.name).orEmpty()) }
           .getOrDefault(YouTubeViewMode.GRID),
       countryCode = prefs.getString(KEY_COUNTRY_CODE, "IN")?.ifBlank { "IN" } ?: "IN",
+      backButtonExitMode = prefs.getBoolean(KEY_BACK_BUTTON_EXIT_MODE, true),
     )
   }
 
@@ -759,6 +762,7 @@ class YouTubeTabStore(
     private const val KEY_VIEW_MODE = "view_mode"
     private const val KEY_VIEW_MODE_GRID_MIGRATED_V1 = "view_mode_grid_migrated_v1"
     private const val KEY_COUNTRY_CODE = "country_code"
+    private const val KEY_BACK_BUTTON_EXIT_MODE = "back_button_exit_mode"
     private const val KEY_HISTORY = "watch_history_json"
     private const val KEY_SAVED = "saved_videos_json"
     private const val KEY_SUBSCRIPTIONS = "subscriptions_json"

@@ -401,7 +401,7 @@ fun YouTubeTabScreen(
               isInSelectionMode = false,
               selectedCount = 0,
               totalCount = uiState.videos.size,
-              onBackClick = onExitYouTube,
+              onBackClick = onExitYouTube.takeIf { config.backButtonExitMode },
               onCancelSelection = {},
               onSearchClick = { isSearching = true },
               postSearchActions = {
@@ -1358,6 +1358,12 @@ fun YouTubeTabScreen(
           subtitle = "Queue related YouTube videos when starting playback",
           checked = config.autoPlayNext,
           onCheckedChange = { auto -> viewModel.updateConfig { it.copy(autoPlayNext = auto) } },
+        )
+        YouTubeToggleRow(
+          title = "YouTube back button & Back to close app",
+          subtitle = "Hides bottom bar, shows top-left ← to return Home, and system Back exits app",
+          checked = config.backButtonExitMode,
+          onCheckedChange = { enabled -> viewModel.updateConfig { it.copy(backButtonExitMode = enabled) } },
         )
 
         Text(
