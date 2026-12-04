@@ -1207,13 +1207,13 @@ fun PlayerControls(
               if (automaticQualityButton) add(PlayerButton.VIDEO_QUALITY)
             }
           val hasBottomActions =
-            automaticQualityButton ||
-              automaticAudioModeButton ||
-              (if (isPortrait) {
+            if (isPortrait) {
+              automaticQualityButton ||
+                automaticAudioModeButton ||
                 portraitBottomButtons.isNotEmpty()
-              } else {
-                bottomLeftButtons.isNotEmpty() || bottomRightButtons.isNotEmpty()
-              })
+            } else {
+              bottomLeftButtons.isNotEmpty() || bottomRightButtons.isNotEmpty()
+            }
           val controlsWidth =
             if (playerBounds.width > 0) with(density) { playerBounds.width.toDp() } else configuration.screenWidthDp.dp
 
@@ -2424,7 +2424,7 @@ fun PlayerControls(
           ) {
             PlayerButtonTheme {
               LandscapeActionGroup(
-                buttons = topRightButtons,
+                buttons = topRightButtons + automaticRightButtons,
                 endAligned = true,
                 fillWidth = false,
                 renderButton = renderLandscapeButton,
@@ -2484,7 +2484,7 @@ fun PlayerControls(
               PlayerButtonTheme {
                 LandscapeControlsRow(
                   leftButtons = bottomLeftButtons,
-                  rightButtons = bottomRightButtons + automaticRightButtons,
+                  rightButtons = bottomRightButtons,
                   playbackWidth = 0.dp,
                   renderButton = renderLandscapeButton,
                   playbackControls = {},

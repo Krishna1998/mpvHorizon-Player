@@ -187,7 +187,7 @@ class AppearancePreferences(
   val topRightControls =
     preferenceStore.getString(
       "top_right_controls",
-      "",
+      "AUDIO_MODE,VIDEO_QUALITY",
     )
 
   val bottomRightControls =
