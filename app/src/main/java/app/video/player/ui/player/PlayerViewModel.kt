@@ -2368,9 +2368,11 @@ fun restartFromBeginning() {
 
   init {
     syncAmbientParamsForStyle(_ambientStyle.value)
-    // Clean up any stale ambient shader files left in cacheDir from previous abnormal exits
-    appContext.cacheDir.listFiles { _, name -> name.startsWith("ambient_") && name.endsWith(".glsl") }
-      ?.forEach { runCatching { it.delete() } }
+    // Clean up any stale ambient shader files left in cacheDir off the main thread
+    viewModelScope.launch(Dispatchers.IO) {
+      appContext.cacheDir.listFiles { _, name -> name.startsWith("ambient_") && name.endsWith(".glsl") }
+        ?.forEach { runCatching { it.delete() } }
+    }
     // Immediately clear old lyrics when a track changes, even without a foreground Activity.
     // Allow mpv to finish publishing the next song's tags before the fallback lookup.
     viewModelScope.launch {

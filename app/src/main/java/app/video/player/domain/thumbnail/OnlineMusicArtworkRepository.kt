@@ -448,11 +448,8 @@ class OnlineMusicArtworkRepository(
     return null
   }
 
-  fun getCachedArtworkBitmap(
-    video: Video,
-    widthPx: Int = 0,
-    heightPx: Int = 0,
-  ): Bitmap? {
+  /** Memory-only lookup safe for Compose main-thread composition (never touches disk or ContentResolver). */
+  fun peekMemoryArtworkBitmap(video: Video): Bitmap? {
     if (!video.isAudio) return null
     val pathKey = video.path.ifBlank { video.uri.toString() }
     memoryCache.get(pathKey)?.let {
@@ -468,7 +465,18 @@ class OnlineMusicArtworkRepository(
         }
       }
     }
+    return null
+  }
 
+  fun getCachedArtworkBitmap(
+    video: Video,
+    widthPx: Int = 0,
+    heightPx: Int = 0,
+  ): Bitmap? {
+    if (!video.isAudio) return null
+    peekMemoryArtworkBitmap(video)?.let { return it }
+
+    val pathKey = video.path.ifBlank { video.uri.toString() }
     val fileToRead = getCachedArtworkFile(video) ?: return null
 
     val bitmap = decodeBitmapFromFile(fileToRead, widthPx, heightPx) ?: return null

@@ -151,11 +151,8 @@ class OnlineMoviePosterRepository(
     return null
   }
 
-  fun getCachedPosterBitmap(
-    video: Video,
-    widthPx: Int = 0,
-    heightPx: Int = 0,
-  ): Bitmap? {
+  /** Memory-only lookup safe for Compose main-thread composition (never touches disk). */
+  fun peekMemoryPosterBitmap(video: Video): Bitmap? {
     if (video.isAudio || !MovieClassifier.shouldFetchOnlinePoster(video)) return null
     val pathKey = video.path.ifBlank { video.uri.toString() }
     memoryCache.get(pathKey)?.let {
@@ -171,7 +168,18 @@ class OnlineMoviePosterRepository(
         }
       }
     }
+    return null
+  }
 
+  fun getCachedPosterBitmap(
+    video: Video,
+    widthPx: Int = 0,
+    heightPx: Int = 0,
+  ): Bitmap? {
+    if (video.isAudio || !MovieClassifier.shouldFetchOnlinePoster(video)) return null
+    peekMemoryPosterBitmap(video)?.let { return it }
+
+    val pathKey = video.path.ifBlank { video.uri.toString() }
     val fileToRead = getCachedPosterFile(video) ?: return null
 
     val bitmap = decodeBitmapFromFile(fileToRead, widthPx, heightPx) ?: return null

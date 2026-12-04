@@ -102,16 +102,20 @@ class ThumbnailRepository(
   private val networkRepository by lazy {
     KoinJavaComponent.get<NetworkRepository>(NetworkRepository::class.java)
   }
-  val onlinePosterRepository by lazy {
-    KoinJavaComponent.get<OnlineMoviePosterRepository>(
-      OnlineMoviePosterRepository::class.java,
-    )
-  }
-  val onlineMusicArtworkRepository by lazy {
-    KoinJavaComponent.get<OnlineMusicArtworkRepository>(
-      OnlineMusicArtworkRepository::class.java,
-    )
-  }
+  private val onlinePosterRepositoryDelegate =
+    lazy {
+      KoinJavaComponent.get<OnlineMoviePosterRepository>(
+        OnlineMoviePosterRepository::class.java,
+      )
+    }
+  val onlinePosterRepository by onlinePosterRepositoryDelegate
+  private val onlineMusicArtworkRepositoryDelegate =
+    lazy {
+      KoinJavaComponent.get<OnlineMusicArtworkRepository>(
+        OnlineMusicArtworkRepository::class.java,
+      )
+    }
+  val onlineMusicArtworkRepository by onlineMusicArtworkRepositoryDelegate
 
   private val repositoryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private val memoryCache = BitmapMemoryCache<String>(heapDivisor = 8, maxSizeMiB = 48)
@@ -660,13 +664,19 @@ class ThumbnailRepository(
         }
       }
     }
-    if (!video.isAudio && browserPreferences.autoFetchOnlinePosters.get()) {
-      onlinePosterRepository.getCachedPosterBitmap(video, widthPx, heightPx)?.let {
+    if (!video.isAudio &&
+      onlinePosterRepositoryDelegate.isInitialized() &&
+      browserPreferences.autoFetchOnlinePosters.get()
+    ) {
+      onlinePosterRepository.peekMemoryPosterBitmap(video)?.let {
         return it
       }
     }
-    if (video.isAudio && browserPreferences.autoFetchOnlineMusicArtwork.get()) {
-      onlineMusicArtworkRepository.getCachedArtworkBitmap(video, widthPx, heightPx)?.let {
+    if (video.isAudio &&
+      onlineMusicArtworkRepositoryDelegate.isInitialized() &&
+      browserPreferences.autoFetchOnlineMusicArtwork.get()
+    ) {
+      onlineMusicArtworkRepository.peekMemoryArtworkBitmap(video)?.let {
         return it
       }
     }
