@@ -306,6 +306,7 @@ object PlaybackSession : MPVLib.EventObserver {
   private var suspendedVideoTrack: SuspendedVideoTrack? = null
   private var audioModeSuspendedVideoTrack: Int? = null
   private var deferredVideoSelectionGeneration: Long? = null
+  private var pendingAudioToVideoKeyframeSyncGeneration: Long? = null
   private var pendingStopClearQueue = false
   private var supersededStopGeneration = 0L
   private var desiredPaused = true
@@ -752,6 +753,7 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
       suspendedVideoTrack = null
       audioModeSuspendedVideoTrack = null
       deferredVideoSelectionGeneration = null
+      pendingAudioToVideoKeyframeSyncGeneration = null
       desiredPaused = true
       loadedGeneration = 0L
       pendingPositionRestoreGeneration = 0L
@@ -983,18 +985,14 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
           }
           suspendedVideoTrack = null
           deferredVideoSelectionGeneration = null
+          pendingAudioToVideoKeyframeSyncGeneration = null
           MPVLib.setPropertyString("vid", "no")
         } else {
-          val restoreVid = audioModeSuspendedVideoTrack
-          audioModeSuspendedVideoTrack = null
+          pendingAudioToVideoKeyframeSyncGeneration = current.generation
           if (rendererOutputReady && current.surfaceAttached &&
             current.phase in setOf(PlaybackPhase.READY, PlaybackPhase.BACKGROUND)
           ) {
-            if (restoreVid != null && restoreVid > 0) {
-              MPVLib.setPropertyInt("vid", restoreVid)
-            } else {
-              MPVLib.setPropertyString("vid", "auto")
-            }
+            restoreVideoTrackFromAudioModeLocked(current.generation)
             deferredVideoSelectionGeneration = null
           } else {
             deferredVideoSelectionGeneration = current.generation
@@ -1265,6 +1263,7 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
       // A saved video-track id belongs to the outgoing file only. Never carry it into a new load.
       suspendedVideoTrack = null
       audioModeSuspendedVideoTrack = null
+      pendingAudioToVideoKeyframeSyncGeneration = null
       desiredPaused = positionRestoreOverride?.paused ?: false
 
       // Keep replacement/startup audio muted until mpv has restarted cleanly. FILE_LOADED can be
@@ -2612,8 +2611,26 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
     if (deferredVideoSelectionGeneration != current.generation) return
     if (current.currentItem?.preferAudioMode == true) return
     if (!rendererOutputReady || !current.surfaceAttached || loadedGeneration != current.generation) return
-    MPVLib.setPropertyString("vid", "auto")
+    restoreVideoTrackFromAudioModeLocked(current.generation)
     deferredVideoSelectionGeneration = null
+  }
+
+  private fun restoreVideoTrackFromAudioModeLocked(expectedGeneration: Long) {
+    val restoreVid = audioModeSuspendedVideoTrack
+    audioModeSuspendedVideoTrack = null
+    if (restoreVid != null && restoreVid > 0) {
+      MPVLib.setPropertyInt("vid", restoreVid)
+    } else {
+      MPVLib.setPropertyString("vid", "auto")
+    }
+    if (pendingAudioToVideoKeyframeSyncGeneration == expectedGeneration) {
+      pendingAudioToVideoKeyframeSyncGeneration = null
+      val pos = MPVLib.getPropertyDouble("time-pos")
+      val duration = MPVLib.getPropertyDouble("duration")
+      if (pos != null && pos.isFinite() && pos >= 0.0 && duration != null && duration.isFinite() && duration > 0.0) {
+        MPVLib.command("seek", String.format(java.util.Locale.US, "%.3f", pos), "absolute+exact")
+      }
+    }
   }
 
   /** Synchronous property writes plus readback confirm deselection before any vo/wid update. */

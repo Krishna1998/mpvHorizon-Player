@@ -673,6 +673,7 @@ internal fun MeeTubeWatchSheet(
   onLoadComments: () -> Unit,
   onToggleSave: () -> Unit,
   onToggleSubscribe: () -> Unit,
+  onAddToPlaylist: (() -> Unit)? = null,
   onOpenRelated: (YouTubeVideoItem) -> Unit,
 ) {
   var showDownloadPicker by remember(selected.videoId) { mutableStateOf(false) }
@@ -803,6 +804,14 @@ internal fun MeeTubeWatchSheet(
           highlighted = isSaved,
           onClick = onToggleSave,
         )
+        if (onAddToPlaylist != null) {
+          MeeTubeGlassPillButton(
+            text = "Playlist",
+            icon = Icons.RoundedFilled.PlaylistAdd,
+            highlighted = false,
+            onClick = onAddToPlaylist,
+          )
+        }
         if (downloadableQualities.isNotEmpty()) {
           MeeTubeGlassPillButton(
             text = "Download",

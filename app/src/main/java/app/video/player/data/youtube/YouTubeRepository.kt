@@ -63,6 +63,7 @@ enum class YouTubeFeedCategory(
 ) {
   SUBSCRIPTIONS("Subscriptions"),
   MUSIC("Music", searchFallbackQuery = "top music hits official video", browseParams = "4gINGgt5dG1hX2NoYXJ0cw%3D%3D"),
+  PLAYLIST("Playlist"),
   SAVED("Saved"),
   HISTORY("History"),
   DOWNLOAD("Download"),
@@ -273,6 +274,116 @@ class YouTubeRepository(
     cachedVisitorFetchedAtMs = 0L
     botGuardHelper.invalidate()
   }
+
+  suspend fun fetchMusicFeedPage(continuationToken: String? = null): Result<YouTubeChannelVideosPage> =
+    withContext(Dispatchers.IO) {
+      try {
+        if (!continuationToken.isNullOrBlank()) {
+          val page = searchPageInnerTube(query = null, continuationToken = continuationToken)
+          return@withContext if (page.videos.isNotEmpty() || page.continuationToken != null) {
+            Result.success(page)
+          } else {
+            Result.failure(IllegalStateException("No more music videos available"))
+          }
+        }
+
+        val gl = activeGl()
+        val countryLabel = YouTubeCountries.OPTIONS.firstOrNull { it.code.equals(gl, ignoreCase = true) }?.label.orEmpty()
+        val primaryQuery =
+          if (gl.equals("IN", ignoreCase = true)) {
+            "latest bollywood hindi punjabi songs official music video"
+          } else if (countryLabel.isNotBlank()) {
+            "latest official music video new songs $countryLabel"
+          } else {
+            "latest official music video trending songs"
+          }
+
+        val (chartItems, searchPage, extraSongsPage) =
+          coroutineScope {
+            val chartJob = async { runCatching { browseTrendingInnerTube(YouTubeFeedCategory.MUSIC.browseParams) }.getOrDefault(emptyList()) }
+            val primaryJob = async { runCatching { searchPageInnerTube(query = primaryQuery, continuationToken = null) }.getOrDefault(YouTubeChannelVideosPage(emptyList(), null)) }
+            val extraJob = async { runCatching { searchPageInnerTube(query = "top trending music hits official video", continuationToken = null) }.getOrDefault(YouTubeChannelVideosPage(emptyList(), null)) }
+            Triple(chartJob.await(), primaryJob.await(), extraJob.await())
+          }
+
+        val combined =
+          (chartItems + searchPage.videos + extraSongsPage.videos)
+            .distinctBy { it.videoId }
+        val nextToken = searchPage.continuationToken ?: extraSongsPage.continuationToken
+
+        if (combined.isNotEmpty()) {
+          Result.success(YouTubeChannelVideosPage(videos = combined, continuationToken = nextToken))
+        } else {
+          val piped = fetchPipedTrending()
+          if (piped.isNotEmpty()) {
+            Result.success(YouTubeChannelVideosPage(videos = piped, continuationToken = null))
+          } else {
+            Result.failure(IllegalStateException("No music videos returned"))
+          }
+        }
+      } catch (cancel: CancellationException) {
+        throw cancel
+      } catch (e: Exception) {
+        Log.w(TAG, "Music feed load failed: ${e.message}")
+        Result.failure(e)
+      }
+    }
+
+  suspend fun fetchAccountPlaylists(): Result<List<YouTubePlaylist>> =
+    withContext(Dispatchers.IO) {
+      if (!YouTubeAuthHelper.hasAuthenticatedSession()) {
+        return@withContext Result.failure(IllegalStateException("Not signed into YouTube"))
+      }
+      try {
+        val gl = activeGl()
+        val clientJson = """{"clientName":"WEB","clientVersion":"2.20250312.04.00","hl":"en","gl":"$gl"}"""
+        val collected = linkedMapOf<String, YouTubePlaylist>()
+        for (browseId in listOf("FEplaylist_aggregation", "FElibrary")) {
+          val root =
+            postInnerTube(
+              endpoint = "browse",
+              jsonBody = """{"context":{"client":$clientJson},"browseId":"$browseId"}""",
+              userAgent = WEB_UA,
+              useAuthCookies = true,
+            )
+          if (root != null) {
+            extractAccountPlaylists(root).forEach { playlist ->
+              collected.putIfAbsent(playlist.playlistId, playlist)
+            }
+          }
+          if (collected.isNotEmpty()) break
+        }
+        Result.success(collected.values.toList())
+      } catch (cancel: CancellationException) {
+        throw cancel
+      } catch (e: Exception) {
+        Result.failure(e)
+      }
+    }
+
+  suspend fun fetchPlaylistVideos(playlistId: String): Result<List<YouTubeVideoItem>> =
+    withContext(Dispatchers.IO) {
+      try {
+        val cleanId = playlistId.trim()
+        if (cleanId.isBlank()) return@withContext Result.success(emptyList())
+        val gl = activeGl()
+        val browseId = if (cleanId.startsWith("VL")) cleanId else "VL$cleanId"
+        val useAuth = YouTubeAuthHelper.hasAuthenticatedSession()
+        val clientJson = """{"clientName":"WEB","clientVersion":"2.20250312.04.00","hl":"en","gl":"$gl"}"""
+        val root =
+          postInnerTube(
+            endpoint = "browse",
+            jsonBody = """{"context":{"client":$clientJson},"browseId":"${jsonEscape(browseId)}"}""",
+            userAgent = WEB_UA,
+            useAuthCookies = useAuth,
+          ) ?: return@withContext Result.failure(IllegalStateException("Unable to load playlist videos"))
+        Result.success(extractVideoRenderers(root))
+      } catch (cancel: CancellationException) {
+        throw cancel
+      } catch (e: Exception) {
+        Result.failure(e)
+      }
+    }
 
   suspend fun fetchFeed(category: YouTubeFeedCategory): Result<List<YouTubeVideoItem>> =
     withContext(Dispatchers.IO) {
@@ -793,13 +904,26 @@ class YouTubeRepository(
     return extractVideoRenderers(root)
   }
 
-  private suspend fun searchInnerTube(query: String): List<YouTubeVideoItem> {
+  private suspend fun searchInnerTube(query: String): List<YouTubeVideoItem> =
+    searchPageInnerTube(query = query, continuationToken = null).videos
+
+  private suspend fun searchPageInnerTube(
+    query: String?,
+    continuationToken: String?,
+  ): YouTubeChannelVideosPage {
     val gl = activeGl()
-    val escaped = jsonEscape(query)
     val body =
-      """{"context":{"client":{"clientName":"WEB","clientVersion":"2.20241126.01.00","hl":"en","gl":"$gl"}},"query":"$escaped"}"""
-    val root = postInnerTube("search", body, WEB_UA) ?: return emptyList()
-    return extractVideoRenderers(root)
+      if (!continuationToken.isNullOrBlank()) {
+        """{"context":{"client":{"clientName":"WEB","clientVersion":"2.20241126.01.00","hl":"en","gl":"$gl"}},"continuation":"${jsonEscape(continuationToken)}"}"""
+      } else {
+        val escaped = jsonEscape(query.orEmpty())
+        """{"context":{"client":{"clientName":"WEB","clientVersion":"2.20241126.01.00","hl":"en","gl":"$gl"}},"query":"$escaped"}"""
+      }
+    val root = postInnerTube("search", body, WEB_UA) ?: return YouTubeChannelVideosPage(emptyList(), null)
+    return YouTubeChannelVideosPage(
+      videos = extractVideoRenderers(root),
+      continuationToken = extractContinuationToken(root),
+    )
   }
 
   suspend fun fetchVideoDetailsAndRelated(videoId: String): YouTubeNextMetadata =
@@ -1697,7 +1821,10 @@ class YouTubeRepository(
             if (key in AD_RENDERER_KEYS) continue
             val isShortsKey = insideShortsKey(key) || insideShortsContainer
             when {
-              (key == "videoRenderer" || key == "compactVideoRenderer" || key == "gridVideoRenderer") &&
+              (key == "videoRenderer" ||
+                key == "compactVideoRenderer" ||
+                key == "gridVideoRenderer" ||
+                key == "playlistVideoRenderer") &&
                 value is JsonObject -> {
                 parseVideoRenderer(
                   obj = value,
@@ -1731,6 +1858,105 @@ class YouTubeRepository(
 
     walk(root, insideShortsContainer = false)
     return out
+  }
+
+  private fun extractAccountPlaylists(root: JsonElement): List<YouTubePlaylist> {
+    val out = linkedMapOf<String, YouTubePlaylist>()
+
+    fun parseLegacyPlaylist(obj: JsonObject): YouTubePlaylist? {
+      val pid = obj["playlistId"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() } ?: return null
+      val title = extractRunText(obj["title"])?.takeIf { it.isNotBlank() } ?: return null
+      val thumb =
+        obj["thumbnails"]
+          ?.jsonArray
+          ?.firstOrNull()
+          ?.jsonObject
+          ?.get("thumbnails")
+          ?.jsonArray
+          ?.lastOrNull()
+          ?.jsonObject
+          ?.get("url")
+          ?.jsonPrimitive
+          ?.contentOrNull
+          ?: obj["thumbnail"]
+            ?.jsonObject
+            ?.get("thumbnails")
+            ?.jsonArray
+            ?.lastOrNull()
+            ?.jsonObject
+            ?.get("url")
+            ?.jsonPrimitive
+            ?.contentOrNull
+          ?: ""
+      val count =
+        extractRunText(obj["videoCountText"])
+          ?: extractRunText(obj["videoCountShortText"])
+          ?: ""
+      val channelName = extractRunText(obj["shortBylineText"]) ?: extractRunText(obj["longBylineText"]) ?: "YouTube"
+      return YouTubePlaylist(
+        playlistId = pid,
+        title = title,
+        thumbnailUrl = if (thumb.startsWith("//")) "https:$thumb" else thumb,
+        channelName = channelName,
+        videoCountText = count,
+        isFromAccount = true,
+      )
+    }
+
+    fun parsePlaylistLockup(obj: JsonObject): YouTubePlaylist? {
+      val contentType = obj["contentType"]?.jsonPrimitive?.contentOrNull.orEmpty()
+      if (contentType != "LOCKUP_CONTENT_TYPE_PLAYLIST" && contentType != "LOCKUP_CONTENT_TYPE_PODCAST") return null
+      val pid = obj["contentId"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() } ?: return null
+      val lockupMeta = obj["metadata"]?.jsonObject?.get("lockupMetadataViewModel")?.jsonObject ?: return null
+      val title = lockupMeta["title"]?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() } ?: return null
+      val thumb =
+        obj["contentImage"]
+          ?.jsonObject
+          ?.get("collectionThumbnailViewModel")
+          ?.jsonObject
+          ?.get("primaryThumbnail")
+          ?.jsonObject
+          ?.get("thumbnailViewModel")
+          ?.jsonObject
+          ?.get("image")
+          ?.jsonObject
+          ?.get("sources")
+          ?.jsonArray
+          ?.lastOrNull()
+          ?.jsonObject
+          ?.get("url")
+          ?.jsonPrimitive
+          ?.contentOrNull
+          .orEmpty()
+      return YouTubePlaylist(
+        playlistId = pid,
+        title = title,
+        thumbnailUrl = if (thumb.startsWith("//")) "https:$thumb" else thumb,
+        channelName = "YouTube",
+        videoCountText = "",
+        isFromAccount = true,
+      )
+    }
+
+    fun walk(node: JsonElement) {
+      when (node) {
+        is JsonObject -> {
+          for ((key, value) in node) {
+            when {
+              (key == "playlistRenderer" || key == "gridPlaylistRenderer" || key == "compactPlaylistRenderer") &&
+                value is JsonObject -> parseLegacyPlaylist(value)?.let { out.putIfAbsent(it.playlistId, it) }
+              key == "lockupViewModel" && value is JsonObject -> parsePlaylistLockup(value)?.let { out.putIfAbsent(it.playlistId, it) }
+              else -> walk(value)
+            }
+          }
+        }
+        is JsonArray -> node.forEach(::walk)
+        else -> Unit
+      }
+    }
+
+    walk(root)
+    return out.values.toList()
   }
 
   private fun extractChannelSubscriptions(root: JsonElement): List<YouTubeChannelSubscription> {

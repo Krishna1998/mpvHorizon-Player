@@ -22,6 +22,7 @@ import app.video.player.data.youtube.YouTubeChannelSubscription
 import app.video.player.data.youtube.YouTubeComment
 import app.video.player.data.youtube.YouTubeDownloadHelper
 import app.video.player.data.youtube.YouTubeFeedCategory
+import app.video.player.data.youtube.YouTubePlaylist
 import app.video.player.data.youtube.YouTubeQualityOption
 import app.video.player.data.youtube.YouTubeQualityPicker
 import app.video.player.data.youtube.YouTubeRepository
@@ -45,6 +46,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -82,6 +84,8 @@ data class YouTubeUiState(
   val isLoadingComments: Boolean = false,
   val commentsError: String? = null,
   val relatedVideos: List<YouTubeVideoItem> = emptyList(),
+  val selectedPlaylistId: String? = null,
+  val isLoadingPlaylist: Boolean = false,
 )
 
 class YouTubeViewModel(
@@ -99,6 +103,12 @@ class YouTubeViewModel(
   val history: StateFlow<List<YouTubeVideoItem>> = store.history
   val saved: StateFlow<List<YouTubeVideoItem>> = store.saved
   val subscriptions: StateFlow<List<YouTubeChannelSubscription>> = store.subscriptions
+  val customPlaylists: StateFlow<List<YouTubePlaylist>> = store.customPlaylists
+  val accountPlaylists: StateFlow<List<YouTubePlaylist>> = store.accountPlaylists
+  val playlists: StateFlow<List<YouTubePlaylist>> =
+    combine(store.customPlaylists, store.accountPlaylists) { custom, account ->
+      custom + account
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
   val youtubeDownloads: StateFlow<List<AppDownload>> =
     downloadManager.downloads
       .map { list ->
@@ -168,6 +178,7 @@ class YouTubeViewModel(
     resolveMissingAvatars(store.subscriptions.value.map { it.channelId })
     if (YouTubeAuthHelper.hasAuthenticatedSession()) {
       syncAccountSubscriptions(silent = true)
+      syncAccountPlaylists(silent = true)
     }
     refreshWatchProgress()
     viewModelScope.launch {
@@ -258,6 +269,8 @@ class YouTubeViewModel(
         selectedCategory = category,
         activeSearchLabel = "",
         selectedSubscriptionChannelId = null,
+        selectedPlaylistId = if (category == YouTubeFeedCategory.PLAYLIST) it.selectedPlaylistId else null,
+        isLoadingPlaylist = false,
         errorMessage = null,
         channelContinuationToken = null,
         isLoadingMore = false,
@@ -266,6 +279,14 @@ class YouTubeViewModel(
     when (category) {
       YouTubeFeedCategory.SUBSCRIPTIONS -> loadSubscriptionsFeed()
       YouTubeFeedCategory.MUSIC -> loadMusicFeed()
+      YouTubeFeedCategory.PLAYLIST -> {
+        feedJob?.cancel()
+        rawFeedVideos = emptyList()
+        _uiState.update { it.copy(videos = emptyList(), isLoading = false, errorMessage = null) }
+        if (YouTubeAuthHelper.hasAuthenticatedSession() && store.accountPlaylists.value.isEmpty()) {
+          syncAccountPlaylists(silent = true)
+        }
+      }
       YouTubeFeedCategory.SAVED -> {
         feedJob?.cancel()
         rawFeedVideos = store.saved.value
@@ -391,13 +412,14 @@ class YouTubeViewModel(
       viewModelScope.launch {
         repository.regionCode = store.config.value.countryCode
         repository
-          .fetchFeed(YouTubeFeedCategory.MUSIC)
-          .onSuccess { items ->
+          .fetchMusicFeedPage()
+          .onSuccess { page ->
             applyResolvedFeed(
-              items = items,
+              items = page.videos,
               emptyMessage = "No music tracks found for ${store.config.value.countryCode}",
               shortsHiddenMessage = "No full-length music videos found (Shorts are hidden in YouTube Options)",
             )
+            _uiState.update { it.copy(channelContinuationToken = page.continuationToken) }
           }.onFailure { err ->
             _uiState.update {
               it.copy(
@@ -558,9 +580,33 @@ class YouTubeViewModel(
 
   fun loadMoreChannelVideos() {
     val state = _uiState.value
-    val channelId = state.selectedSubscriptionChannelId ?: return
     val token = state.channelContinuationToken ?: return
     if (state.isLoading || state.isLoadingMore || state.activeSearchLabel.isNotBlank()) return
+
+    if (state.selectedCategory == YouTubeFeedCategory.MUSIC) {
+      _uiState.update { it.copy(isLoadingMore = true) }
+      loadMoreJob =
+        viewModelScope.launch {
+          repository
+            .fetchMusicFeedPage(continuationToken = token)
+            .onSuccess { page ->
+              rawFeedVideos = (rawFeedVideos + page.videos).distinctBy { it.videoId }
+              val filtered = filterShorts(rawFeedVideos)
+              _uiState.update {
+                it.copy(
+                  videos = filtered,
+                  channelContinuationToken = page.continuationToken,
+                  isLoadingMore = false,
+                )
+              }
+            }.onFailure {
+              _uiState.update { it.copy(isLoadingMore = false) }
+            }
+        }
+      return
+    }
+
+    val channelId = state.selectedSubscriptionChannelId ?: return
     val sub = store.subscriptions.value.firstOrNull { it.channelId == channelId } ?: return
 
     _uiState.update { it.copy(isLoadingMore = true) }
@@ -759,6 +805,7 @@ class YouTubeViewModel(
     }
     if (hasSession) {
       syncAccountSubscriptions(silent = retryCurrentVideo && selected != null)
+      syncAccountPlaylists(silent = true)
     }
     if (retryCurrentVideo && selected != null) {
       openVideoSheet(selected)
@@ -768,12 +815,150 @@ class YouTubeViewModel(
   fun signOutYouTubeSession() {
     YouTubeAuthHelper.clearYouTubeCookies()
     repository.invalidateSessionCaches()
+    store.clearAccountPlaylists()
     _uiState.update {
       it.copy(
         hasYouTubeSession = false,
         statusBanner = "Signed out of YouTube WebView session",
       )
     }
+  }
+
+  fun syncAccountPlaylists(silent: Boolean = false) {
+    if (!YouTubeAuthHelper.hasAuthenticatedSession()) {
+      if (!silent) {
+        _uiState.update { it.copy(statusBanner = "Sign into YouTube in settings to sync account playlists") }
+      }
+      return
+    }
+    viewModelScope.launch {
+      if (!silent) {
+        _uiState.update { it.copy(isLoadingPlaylist = true, statusBanner = "Syncing playlists from YouTube Account...") }
+      }
+      repository
+        .fetchAccountPlaylists()
+        .onSuccess { fetched ->
+          store.setAccountPlaylists(fetched)
+          _uiState.update {
+            it.copy(
+              isLoadingPlaylist = false,
+              statusBanner =
+                if (silent) it.statusBanner
+                else "Synced ${fetched.size} playlist(s) from YouTube Account",
+            )
+          }
+        }.onFailure { err ->
+          _uiState.update {
+            it.copy(
+              isLoadingPlaylist = false,
+              statusBanner = if (silent) it.statusBanner else "Playlist sync failed: ${err.message ?: "Unable to load playlists"}",
+            )
+          }
+        }
+    }
+  }
+
+  fun openPlaylist(playlist: YouTubePlaylist) {
+    _uiState.update { it.copy(selectedPlaylistId = playlist.playlistId, isLoadingPlaylist = playlist.isFromAccount && playlist.videos.isEmpty()) }
+    if (playlist.isFromAccount) {
+      viewModelScope.launch {
+        repository
+          .fetchPlaylistVideos(playlist.playlistId)
+          .onSuccess { videos ->
+            store.updateAccountPlaylistVideos(playlist.playlistId, videos)
+            _uiState.update { it.copy(isLoadingPlaylist = false) }
+          }.onFailure { err ->
+            _uiState.update {
+              it.copy(
+                isLoadingPlaylist = false,
+                statusBanner = "Unable to load playlist: ${err.message ?: "Unknown error"}",
+              )
+            }
+          }
+      }
+    }
+  }
+
+  fun closePlaylist() {
+    _uiState.update { it.copy(selectedPlaylistId = null, isLoadingPlaylist = false) }
+  }
+
+  fun createCustomPlaylist(
+    title: String,
+    initialVideo: YouTubeVideoItem? = null,
+  ) {
+    val created = store.createCustomPlaylist(title, initialVideo) ?: return
+    _uiState.update {
+      it.copy(
+        statusBanner =
+          if (initialVideo != null) {
+            "Created \"${created.title}\" and added video"
+          } else {
+            "Created playlist \"${created.title}\""
+          },
+      )
+    }
+  }
+
+  fun deleteCustomPlaylist(playlistId: String) {
+    store.deleteCustomPlaylist(playlistId)
+    if (_uiState.value.selectedPlaylistId == playlistId) {
+      closePlaylist()
+    }
+  }
+
+  fun toggleVideoInCustomPlaylist(
+    playlistId: String,
+    video: YouTubeVideoItem,
+  ) {
+    val added = store.toggleVideoInCustomPlaylist(playlistId, video)
+    val playlistTitle = store.customPlaylists.value.firstOrNull { it.playlistId == playlistId }?.title ?: "Playlist"
+    _uiState.update {
+      it.copy(
+        statusBanner = if (added) "Added to \"$playlistTitle\"" else "Removed from \"$playlistTitle\"",
+      )
+    }
+  }
+
+  fun playPlaylist(
+    playlist: YouTubePlaylist,
+    startIndex: Int = 0,
+  ) {
+    val videos = playlist.videos
+    if (videos.isEmpty()) return
+    val idx = startIndex.coerceIn(videos.indices)
+    val app = getApplication<Application>()
+    val items =
+      videos.map { vid ->
+        val url = "https://www.youtube.com/watch?v=${vid.videoId}"
+        PlaybackItem(
+          stableId = "youtube:${vid.videoId}",
+          originalUri = url,
+          playableUri = url,
+          title = vid.title,
+          artist = vid.channelName,
+          mimeType = "video/*",
+          artworkUri = vid.thumbnailUrl,
+          durationSeconds = vid.durationSeconds.takeIf { it > 0 },
+        )
+      }
+    val token = PreparedPlaybackLaunchStore.stage(items = items, currentIndex = idx, isExplicitQueue = true)
+    val target = videos[idx]
+    val canonicalUrl = "https://www.youtube.com/watch?v=${target.videoId}"
+    val intent =
+      Intent(Intent.ACTION_VIEW, Uri.parse(canonicalUrl)).apply {
+        setClass(app, PlayerActivity::class.java)
+        putExtra("internal_launch", true)
+        putExtra("launch_source", "youtube_tab")
+        putExtra(PlayerActivity.EXTRA_PREPARED_PLAYBACK_QUEUE, true)
+        putExtra(PlayerActivity.EXTRA_PREPARED_PLAYBACK_TOKEN, token)
+        putExtra("title", target.title)
+        putExtra("filename", "${target.title}.mp4")
+        putExtra("playlist_index", idx)
+        setDataAndType(Uri.parse(canonicalUrl), "video/*")
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+    app.startActivity(intent)
   }
 
   fun openVideoSheet(video: YouTubeVideoItem) {

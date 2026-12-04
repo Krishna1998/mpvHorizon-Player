@@ -52,6 +52,18 @@ data class YouTubeChannelSubscription(
 )
 
 @Serializable
+data class YouTubePlaylist(
+  val playlistId: String,
+  val title: String,
+  val videos: List<YouTubeVideoItem> = emptyList(),
+  val thumbnailUrl: String = "",
+  val channelName: String = "",
+  val videoCountText: String = "",
+  val isFromAccount: Boolean = false,
+  val updatedEpochMs: Long = System.currentTimeMillis(),
+)
+
+@Serializable
 data class NewPipeSubscriptionEntry(
   val service_id: Int = 0,
   val url: String,
@@ -264,7 +276,7 @@ data class YouTubeTabConfig(
   /** -1 = Auto (network-aware), 0 = Audio Only, 360..2160 = fixed target height */
   val preferredQualityHeight: Int = -1,
   val askQualityOnPlay: Boolean = true,
-  val showShorts: Boolean = true,
+  val showShorts: Boolean = false,
   val autoPlayNext: Boolean = true,
   val viewMode: YouTubeViewMode = YouTubeViewMode.CARD,
   val countryCode: String = "IN",
@@ -312,6 +324,12 @@ class YouTubeTabStore(
 
   private val _subscriptions = MutableStateFlow(loadList<YouTubeChannelSubscription>(KEY_SUBSCRIPTIONS))
   val subscriptions: StateFlow<List<YouTubeChannelSubscription>> = _subscriptions.asStateFlow()
+
+  private val _customPlaylists = MutableStateFlow(loadList<YouTubePlaylist>(KEY_CUSTOM_PLAYLISTS))
+  val customPlaylists: StateFlow<List<YouTubePlaylist>> = _customPlaylists.asStateFlow()
+
+  private val _accountPlaylists = MutableStateFlow(loadList<YouTubePlaylist>(KEY_ACCOUNT_PLAYLISTS))
+  val accountPlaylists: StateFlow<List<YouTubePlaylist>> = _accountPlaylists.asStateFlow()
 
   fun loadCachedSubscriptionsFeed(): List<YouTubeVideoItem> = loadList(KEY_CACHED_SUB_FEED)
 
@@ -369,6 +387,117 @@ class YouTubeTabStore(
       next
     }
     return added
+  }
+
+  fun createCustomPlaylist(
+    title: String,
+    initialVideo: YouTubeVideoItem? = null,
+  ): YouTubePlaylist? {
+    val cleanTitle = title.trim()
+    if (cleanTitle.isBlank()) return null
+    val created =
+      YouTubePlaylist(
+        playlistId = "local_${System.currentTimeMillis()}",
+        title = cleanTitle,
+        videos = listOfNotNull(initialVideo),
+        thumbnailUrl = initialVideo?.thumbnailUrl.orEmpty(),
+        channelName = "Custom Playlist",
+        videoCountText = if (initialVideo != null) "1 video" else "0 videos",
+        isFromAccount = false,
+      )
+    _customPlaylists.update { current ->
+      val next = listOf(created) + current
+      saveList(KEY_CUSTOM_PLAYLISTS, next)
+      next
+    }
+    return created
+  }
+
+  fun deleteCustomPlaylist(playlistId: String) {
+    _customPlaylists.update { current ->
+      val next = current.filterNot { it.playlistId == playlistId }
+      saveList(KEY_CUSTOM_PLAYLISTS, next)
+      next
+    }
+  }
+
+  fun toggleVideoInCustomPlaylist(
+    playlistId: String,
+    video: YouTubeVideoItem,
+  ): Boolean {
+    var added = false
+    _customPlaylists.update { current ->
+      val next =
+        current.map { playlist ->
+          if (playlist.playlistId != playlistId) {
+            playlist
+          } else {
+            val exists = playlist.videos.any { it.videoId == video.videoId }
+            val updatedVideos =
+              if (exists) {
+                added = false
+                playlist.videos.filterNot { it.videoId == video.videoId }
+              } else {
+                added = true
+                playlist.videos + video
+              }
+            playlist.copy(
+              videos = updatedVideos,
+              thumbnailUrl = updatedVideos.firstOrNull()?.thumbnailUrl ?: playlist.thumbnailUrl,
+              videoCountText = if (updatedVideos.size == 1) "1 video" else "${updatedVideos.size} videos",
+              updatedEpochMs = System.currentTimeMillis(),
+            )
+          }
+        }
+      saveList(KEY_CUSTOM_PLAYLISTS, next)
+      next
+    }
+    return added
+  }
+
+  fun setAccountPlaylists(playlists: List<YouTubePlaylist>) {
+    val existingById = _accountPlaylists.value.associateBy { it.playlistId }
+    val merged =
+      playlists.map { incoming ->
+        val cachedVideos = existingById[incoming.playlistId]?.videos.orEmpty()
+        incoming.copy(
+          videos = incoming.videos.ifEmpty { cachedVideos },
+          isFromAccount = true,
+        )
+      }
+    _accountPlaylists.value = merged
+    saveList(KEY_ACCOUNT_PLAYLISTS, merged)
+  }
+
+  fun updateAccountPlaylistVideos(
+    playlistId: String,
+    videos: List<YouTubeVideoItem>,
+  ) {
+    _accountPlaylists.update { current ->
+      val next =
+        current.map { playlist ->
+          if (playlist.playlistId != playlistId) {
+            playlist
+          } else {
+            playlist.copy(
+              videos = videos,
+              thumbnailUrl = playlist.thumbnailUrl.ifBlank { videos.firstOrNull()?.thumbnailUrl.orEmpty() },
+              videoCountText =
+                playlist.videoCountText.ifBlank {
+                  if (videos.size == 1) "1 video" else "${videos.size} videos"
+                },
+              updatedEpochMs = System.currentTimeMillis(),
+            )
+          }
+        }
+      saveList(KEY_ACCOUNT_PLAYLISTS, next)
+      next
+    }
+  }
+
+  fun clearAccountPlaylists() {
+    _accountPlaylists.value = emptyList()
+    prefs.edit().remove(KEY_ACCOUNT_PLAYLISTS).apply()
   }
 
   fun toggleSubscription(
@@ -553,8 +682,15 @@ class YouTubeTabStore(
     return out
   }
 
-  private fun loadConfig(): YouTubeTabConfig =
-    YouTubeTabConfig(
+  private fun loadConfig(): YouTubeTabConfig {
+    if (!prefs.getBoolean(KEY_SHORTS_DEFAULT_MIGRATED_V2, false)) {
+      prefs
+        .edit()
+        .putBoolean(KEY_SHOW_SHORTS, false)
+        .putBoolean(KEY_SHORTS_DEFAULT_MIGRATED_V2, true)
+        .apply()
+    }
+    return YouTubeTabConfig(
       sponsorBlockEnabled = prefs.getBoolean(KEY_SB_ENABLED, true),
       sponsorBlockAutoSkip = prefs.getBoolean(KEY_SB_AUTO_SKIP, true),
       skipSponsor = prefs.getBoolean(KEY_SB_SPONSOR, true),
@@ -564,13 +700,14 @@ class YouTubeTabStore(
       skipNonMusic = prefs.getBoolean(KEY_SB_NON_MUSIC, true),
       preferredQualityHeight = prefs.getInt(KEY_PREFERRED_QUALITY, -1),
       askQualityOnPlay = prefs.getBoolean(KEY_OPEN_DETAILS_ON_TAP, true),
-      showShorts = prefs.getBoolean(KEY_SHOW_SHORTS, true),
+      showShorts = prefs.getBoolean(KEY_SHOW_SHORTS, false),
       autoPlayNext = prefs.getBoolean(KEY_AUTO_PLAY_NEXT, true),
       viewMode =
         runCatching { YouTubeViewMode.valueOf(prefs.getString(KEY_VIEW_MODE, YouTubeViewMode.CARD.name).orEmpty()) }
           .getOrDefault(YouTubeViewMode.CARD),
       countryCode = prefs.getString(KEY_COUNTRY_CODE, "IN")?.ifBlank { "IN" } ?: "IN",
     )
+  }
 
   private inline fun <reified T> loadList(key: String): List<T> {
     val raw = prefs.getString(key, null).orEmpty()
@@ -598,6 +735,7 @@ class YouTubeTabStore(
     private const val KEY_PREFERRED_QUALITY = "preferred_quality_height"
     private const val KEY_OPEN_DETAILS_ON_TAP = "open_details_on_tap"
     private const val KEY_SHOW_SHORTS = "show_shorts"
+    private const val KEY_SHORTS_DEFAULT_MIGRATED_V2 = "shorts_default_migrated_v2"
     private const val KEY_AUTO_PLAY_NEXT = "auto_play_next"
     private const val KEY_VIEW_MODE = "view_mode"
     private const val KEY_COUNTRY_CODE = "country_code"
@@ -605,6 +743,8 @@ class YouTubeTabStore(
     private const val KEY_SAVED = "saved_videos_json"
     private const val KEY_SUBSCRIPTIONS = "subscriptions_json"
     private const val KEY_CACHED_SUB_FEED = "cached_sub_feed_json"
+    private const val KEY_CUSTOM_PLAYLISTS = "custom_playlists_json"
+    private const val KEY_ACCOUNT_PLAYLISTS = "account_playlists_json"
   }
 }
 

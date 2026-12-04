@@ -94,6 +94,22 @@ internal object PlaybackModeSwitcher {
       return true
     }
 
+    val isLiveYouTubeStream =
+      item.stableId.startsWith("youtube:") &&
+        ((item.durationSeconds ?: 0) <= 0 || (PlaybackSession.getPropertyDouble("duration") ?: 0.0) <= 0.0)
+    if (isLiveYouTubeStream) {
+      val updatedItem = item.copy(preferAudioMode = false)
+      PlaybackSession.updateCurrentPlaybackItem { updatedItem }
+      if (host is PlayerActivity && host.reloadPlaybackItemAtCurrentPosition(updatedItem)) {
+        return true
+      }
+      reloadFromDetachedSession(updatedItem)
+      if (host !is PlayerActivity) {
+        openVideoPlayerActivity(context, inAppSheet)
+      }
+      return true
+    }
+
     PlaybackSession.setPreferAudioMode(false)
     if (host !is PlayerActivity) {
       openVideoPlayerActivity(context, inAppSheet)
