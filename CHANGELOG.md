@@ -2,6 +2,11 @@
 
 These notes are written in plain English and focus on what changed for real use.
 
+## 1.3.1
+
+### 🎛️ Player Controls Fix
+- **Top-Right Audio Mode & Video Quality Controls:** Moved the **Audio Mode** (`MusicVideo`) and **Video Quality** (`HD`) quick actions out of the bottom-right control group and set them as defaults in `top_right_controls` (`AppearancePreferences` + `PlayerControls`), keeping bottom-right playback controls uncluttered.
+
 ## 1.3.0
 
 ### 📺 Native Ad-Free YouTube Experience
