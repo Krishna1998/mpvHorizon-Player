@@ -77,6 +77,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
@@ -176,6 +177,7 @@ fun YouTubeTabScreen(
     }
   }
 
+  val lastScrollUptimeMs = remember { longArrayOf(0L) }
   var isTopBarVisible by rememberSaveable { mutableStateOf(true) }
   var topBarHeightPx by remember { mutableIntStateOf(0) }
   val scrollDeltaThresholdPx = with(LocalDensity.current) { 20.dp.toPx() }
@@ -183,12 +185,25 @@ fun YouTubeTabScreen(
     remember(scrollDeltaThresholdPx) {
       var accumulatedDelta = 0f
       object : NestedScrollConnection {
+        override fun onPreScroll(
+          available: Offset,
+          source: NestedScrollSource,
+        ): Offset {
+          if (kotlin.math.abs(available.y) > 0.5f) {
+            lastScrollUptimeMs[0] = android.os.SystemClock.uptimeMillis()
+          }
+          return Offset.Zero
+        }
+
         override fun onPostScroll(
           consumed: Offset,
           available: Offset,
           source: NestedScrollSource,
         ): Offset {
           val dy = consumed.y
+          if (kotlin.math.abs(dy) > 0.5f || kotlin.math.abs(available.y) > 0.5f) {
+            lastScrollUptimeMs[0] = android.os.SystemClock.uptimeMillis()
+          }
           when {
             dy < -1f -> {
               accumulatedDelta = if (accumulatedDelta < 0f) accumulatedDelta + dy else dy
@@ -209,6 +224,29 @@ fun YouTubeTabScreen(
         }
       }
     }
+
+  LaunchedEffect(isTopBarVisible, isSearching) {
+    if (isTopBarVisible || isSearching) return@LaunchedEffect
+    while (true) {
+      val nowMs = android.os.SystemClock.uptimeMillis()
+      val isScrollingNow =
+        gridState.isScrollInProgress ||
+          listState.isScrollInProgress ||
+          categoryPagerState.isScrollInProgress
+      if (isScrollingNow) {
+        lastScrollUptimeMs[0] = nowMs
+        delay(200L)
+        continue
+      }
+      val elapsedMs = nowMs - lastScrollUptimeMs[0]
+      val remainingMs = 1500L - elapsedMs
+      if (remainingMs <= 0L) {
+        isTopBarVisible = true
+        break
+      }
+      delay(remainingMs.coerceAtLeast(50L))
+    }
+  }
 
   LaunchedEffect(
     uiState.selectedCategory,
