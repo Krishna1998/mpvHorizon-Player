@@ -200,11 +200,29 @@ class YouTubeStreamProxy(
     )
   }
 
-  private fun isLikelyHlsPlaylistUrl(url: String): Boolean =
-    url.contains(".m3u8", ignoreCase = true) ||
-      url.contains("hls_variant", ignoreCase = true) ||
-      url.contains("hls_playlist", ignoreCase = true) ||
-      url.contains("playlist_type", ignoreCase = true)
+  private fun isLikelyHlsSegmentUrl(url: String): Boolean {
+    val path = url.substringBefore('?').substringBefore('#').lowercase()
+    return path.endsWith(".ts") ||
+      path.endsWith(".m4s") ||
+      path.endsWith(".mp4") ||
+      path.endsWith(".m4a") ||
+      path.endsWith(".aac") ||
+      path.endsWith(".webm") ||
+      path.endsWith(".cmfv") ||
+      path.endsWith(".cmfa") ||
+      path.endsWith(".cmft") ||
+      path.contains("/file/seg") ||
+      path.contains("/sq/")
+  }
+
+  private fun isLikelyHlsPlaylistUrl(url: String): Boolean {
+    if (isLikelyHlsSegmentUrl(url)) return false
+    val path = url.substringBefore('?').substringBefore('#').lowercase()
+    return path.endsWith(".m3u8") ||
+      path.endsWith(".m3u") ||
+      path.contains("/api/manifest/hls_variant") ||
+      path.contains("/api/manifest/hls_playlist")
+  }
 
   private fun registerHlsUrl(
     url: String,
@@ -222,11 +240,17 @@ class YouTubeStreamProxy(
             hlsByToken[generated] = HlsEntry(url = url, userAgent = cleanUa, useAuthCookies = useAuthCookies)
           }
       }
+    val path = url.substringBefore('?').substringBefore('#').lowercase()
     val ext =
       when {
-        isPlaylistHint || isLikelyHlsPlaylistUrl(url) -> "m3u8"
-        url.contains(".m4s", ignoreCase = true) || url.contains(".mp4", ignoreCase = true) -> "mp4"
-        url.contains(".aac", ignoreCase = true) -> "aac"
+        isPlaylistHint -> "m3u8"
+        isLikelyHlsSegmentUrl(url) ->
+          when {
+            path.endsWith(".m4s") || path.endsWith(".mp4") || path.contains(".cmf") -> "mp4"
+            path.endsWith(".aac") || path.endsWith(".m4a") -> "aac"
+            else -> "ts"
+          }
+        isLikelyHlsPlaylistUrl(url) -> "m3u8"
         else -> "ts"
       }
     val port = ensureStarted()
@@ -436,11 +460,17 @@ class YouTubeStreamProxy(
     useAuthCookies: Boolean,
   ): String {
     val out = StringBuilder(playlistText.length + 256)
+    var expectingVariantPlaylistUrl = false
     playlistText.lineSequence().forEach { rawLine ->
       val trimmed = rawLine.trim()
       when {
         trimmed.isEmpty() -> out.append('\n')
         trimmed.startsWith("#") -> {
+          if (trimmed.startsWith("#EXT-X-STREAM-INF", ignoreCase = true)) {
+            expectingVariantPlaylistUrl = true
+          } else if (trimmed.startsWith("#EXTINF", ignoreCase = true)) {
+            expectingVariantPlaylistUrl = false
+          }
           val isAttrPlaylist =
             trimmed.startsWith("#EXT-X-MEDIA", ignoreCase = true) ||
               trimmed.startsWith("#EXT-X-I-FRAME-STREAM-INF", ignoreCase = true)
@@ -463,13 +493,15 @@ class YouTubeStreamProxy(
           out.append(replaced).append('\n')
         }
         else -> {
+          val isVariantPlaylist = expectingVariantPlaylistUrl
+          expectingVariantPlaylistUrl = false
           val resolved = baseUrl.resolve(trimmed)?.toString()
           if (resolved != null) {
             out.append(
               registerHlsUrl(
                 url = resolved,
                 userAgent = userAgent,
-                isPlaylistHint = isLikelyHlsPlaylistUrl(trimmed) || isLikelyHlsPlaylistUrl(resolved),
+                isPlaylistHint = isVariantPlaylist || isLikelyHlsPlaylistUrl(resolved),
                 useAuthCookies = useAuthCookies,
               ),
             ).append('\n')
