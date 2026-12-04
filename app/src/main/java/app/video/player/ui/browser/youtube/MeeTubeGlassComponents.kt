@@ -287,6 +287,9 @@ internal fun MeeTubeChannelAvatar(
   }
 }
 
+private val CompactVideoCardShape = RoundedCornerShape(16.dp)
+private val RegularVideoCardShape = RoundedCornerShape(18.dp)
+
 @Composable
 internal fun MeeTubeVideoCard(
   video: YouTubeVideoItem,
@@ -298,7 +301,7 @@ internal fun MeeTubeVideoCard(
   onMoreClick: () -> Unit,
   onToggleSave: () -> Unit,
 ) {
-  val cardShape = RoundedCornerShape(if (compact) 16.dp else 18.dp)
+  val cardShape = if (compact) CompactVideoCardShape else RegularVideoCardShape
   Column(
     modifier =
       Modifier
@@ -315,8 +318,7 @@ internal fun MeeTubeVideoCard(
       modifier =
         Modifier
           .fillMaxWidth()
-          .aspectRatio(16f / 9f)
-          .clip(RoundedCornerShape(topStart = if (compact) 16.dp else 18.dp, topEnd = if (compact) 16.dp else 18.dp)),
+          .aspectRatio(16f / 9f),
     ) {
       RemoteImage(
         url = video.thumbnailUrl,

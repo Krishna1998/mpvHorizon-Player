@@ -278,7 +278,7 @@ data class YouTubeTabConfig(
   val askQualityOnPlay: Boolean = true,
   val showShorts: Boolean = false,
   val autoPlayNext: Boolean = true,
-  val viewMode: YouTubeViewMode = YouTubeViewMode.CARD,
+  val viewMode: YouTubeViewMode = YouTubeViewMode.GRID,
   val countryCode: String = "IN",
 ) {
   fun enabledCategories(): List<String> =
@@ -690,6 +690,13 @@ class YouTubeTabStore(
         .putBoolean(KEY_SHORTS_DEFAULT_MIGRATED_V2, true)
         .apply()
     }
+    if (!prefs.getBoolean(KEY_VIEW_MODE_GRID_MIGRATED_V1, false)) {
+      prefs
+        .edit()
+        .putString(KEY_VIEW_MODE, YouTubeViewMode.GRID.name)
+        .putBoolean(KEY_VIEW_MODE_GRID_MIGRATED_V1, true)
+        .apply()
+    }
     return YouTubeTabConfig(
       sponsorBlockEnabled = prefs.getBoolean(KEY_SB_ENABLED, true),
       sponsorBlockAutoSkip = prefs.getBoolean(KEY_SB_AUTO_SKIP, true),
@@ -703,8 +710,8 @@ class YouTubeTabStore(
       showShorts = prefs.getBoolean(KEY_SHOW_SHORTS, false),
       autoPlayNext = prefs.getBoolean(KEY_AUTO_PLAY_NEXT, true),
       viewMode =
-        runCatching { YouTubeViewMode.valueOf(prefs.getString(KEY_VIEW_MODE, YouTubeViewMode.CARD.name).orEmpty()) }
-          .getOrDefault(YouTubeViewMode.CARD),
+        runCatching { YouTubeViewMode.valueOf(prefs.getString(KEY_VIEW_MODE, YouTubeViewMode.GRID.name).orEmpty()) }
+          .getOrDefault(YouTubeViewMode.GRID),
       countryCode = prefs.getString(KEY_COUNTRY_CODE, "IN")?.ifBlank { "IN" } ?: "IN",
     )
   }
@@ -738,6 +745,7 @@ class YouTubeTabStore(
     private const val KEY_SHORTS_DEFAULT_MIGRATED_V2 = "shorts_default_migrated_v2"
     private const val KEY_AUTO_PLAY_NEXT = "auto_play_next"
     private const val KEY_VIEW_MODE = "view_mode"
+    private const val KEY_VIEW_MODE_GRID_MIGRATED_V1 = "view_mode_grid_migrated_v1"
     private const val KEY_COUNTRY_CODE = "country_code"
     private const val KEY_HISTORY = "watch_history_json"
     private const val KEY_SAVED = "saved_videos_json"

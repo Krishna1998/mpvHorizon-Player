@@ -50,9 +50,10 @@ internal fun NavigationGlassSurface(
     return
   }
 
-  val blurStyle = remember(surfaceColor) {
+  val isTablet = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600
+  val blurStyle = remember(surfaceColor, isTablet) {
     HazeBlurStyle {
-      blurRadius(28.dp)
+      blurRadius(if (isTablet) 16.dp else 28.dp)
       backgroundColor(Color.Black.copy(alpha = 0.45f))
       colorEffects(listOf(HazeColorEffect.tint(Color.Transparent)))
       noiseFactor(0f)

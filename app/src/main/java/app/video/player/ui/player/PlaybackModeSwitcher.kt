@@ -13,8 +13,14 @@ import android.app.Activity
 import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import app.video.player.data.youtube.YouTubeStreamProxy
 import org.koin.core.context.GlobalContext
+
+internal data class PendingVideoReload(
+  val item: PlaybackItem,
+  val restoreOverride: PlaybackPositionRestoreOverride,
+)
 
 /**
  * Coordinates switching the active playback session between Video UI / video decoding and
@@ -22,7 +28,16 @@ import org.koin.core.context.GlobalContext
  * `MiniPlayer`.
  */
 internal object PlaybackModeSwitcher {
+  @Volatile private var pendingVideoReload: PendingVideoReload? = null
+
+  fun consumePendingVideoReload(): PendingVideoReload? {
+    val current = pendingVideoReload ?: return null
+    pendingVideoReload = null
+    return current
+  }
+
   fun switchToAudioMode(host: PlayerHost?): Boolean {
+    pendingVideoReload = null
     val session = PlaybackSession.state.value
     val item = session.currentItem ?: return false
     if (item.audiobook != null) return false
@@ -83,14 +98,25 @@ internal object PlaybackModeSwitcher {
           preferredYoutubeVideoQualityLabel = targetVideoQuality.label,
           preferAudioMode = false,
         )
-      PlaybackSession.updateCurrentPlaybackItem { updatedItem }
-      if (host is PlayerActivity && host.reloadPlaybackItemAtCurrentPosition(updatedItem)) {
+      if (host is PlayerActivity) {
+        PlaybackSession.updateCurrentPlaybackItem { updatedItem }
+        if (!host.reloadPlaybackItemAtCurrentPosition(updatedItem)) {
+          reloadFromDetachedSession(updatedItem)
+        }
         return true
       }
-      reloadFromDetachedSession(updatedItem)
-      if (host !is PlayerActivity) {
-        openVideoPlayerActivity(context, inAppSheet)
-      }
+      val restoreOverride = captureRestoreOverride(updatedItem, session)
+      // Mark handoff BEFORE changing currentItem to VIDEO so MediaPlaybackService does not
+      // treat this transition as background video playback and stop PlaybackSession prematurely.
+      MediaPlaybackService.prepareForActivityHandoff()
+      PlaybackSession.updateCurrentPlaybackItem { updatedItem }
+      pendingVideoReload =
+        if (session.phase in setOf(PlaybackPhase.READY, PlaybackPhase.BACKGROUND)) {
+          PendingVideoReload(updatedItem, restoreOverride)
+        } else {
+          null
+        }
+      openVideoPlayerActivity(context, inAppSheet, updatedItem)
       return true
     }
 
@@ -99,26 +125,41 @@ internal object PlaybackModeSwitcher {
         ((item.durationSeconds ?: 0) <= 0 || (PlaybackSession.getPropertyDouble("duration") ?: 0.0) <= 0.0)
     if (isLiveYouTubeStream) {
       val updatedItem = item.copy(preferAudioMode = false)
-      PlaybackSession.updateCurrentPlaybackItem { updatedItem }
-      if (host is PlayerActivity && host.reloadPlaybackItemAtCurrentPosition(updatedItem)) {
+      if (host is PlayerActivity) {
+        PlaybackSession.updateCurrentPlaybackItem { updatedItem }
+        if (!host.reloadPlaybackItemAtCurrentPosition(updatedItem)) {
+          reloadFromDetachedSession(updatedItem)
+        }
         return true
       }
-      reloadFromDetachedSession(updatedItem)
-      if (host !is PlayerActivity) {
-        openVideoPlayerActivity(context, inAppSheet)
-      }
+      val restoreOverride = captureRestoreOverride(updatedItem, session)
+      MediaPlaybackService.prepareForActivityHandoff()
+      PlaybackSession.updateCurrentPlaybackItem { updatedItem }
+      pendingVideoReload =
+        if (session.phase in setOf(PlaybackPhase.READY, PlaybackPhase.BACKGROUND)) {
+          PendingVideoReload(updatedItem, restoreOverride)
+        } else {
+          null
+        }
+      openVideoPlayerActivity(context, inAppSheet, updatedItem)
       return true
     }
 
-    PlaybackSession.setPreferAudioMode(false)
+    pendingVideoReload = null
     if (host !is PlayerActivity) {
-      openVideoPlayerActivity(context, inAppSheet)
+      MediaPlaybackService.prepareForActivityHandoff()
+    }
+    val updatedItem = PlaybackSession.setPreferAudioMode(false) ?: item.copy(preferAudioMode = false)
+    if (host !is PlayerActivity) {
+      openVideoPlayerActivity(context, inAppSheet, updatedItem)
     }
     return true
   }
 
-  private fun reloadFromDetachedSession(item: PlaybackItem) {
-    val session = PlaybackSession.state.value
+  private fun captureRestoreOverride(
+    item: PlaybackItem,
+    session: PlaybackSessionState,
+  ): PlaybackPositionRestoreOverride {
     val duration = PlaybackSession.getPropertyDouble("duration")
     val isLiveItem = item.stableId.startsWith("youtube:") && (item.durationSeconds ?: 0) <= 0
     val position =
@@ -128,21 +169,34 @@ internal object PlaybackModeSwitcher {
         null
       }
     val paused = PlaybackSession.getPropertyBoolean("pause") ?: session.paused
+    return PlaybackPositionRestoreOverride(positionSeconds = position, paused = paused)
+  }
+
+  private fun reloadFromDetachedSession(item: PlaybackItem) {
+    val session = PlaybackSession.state.value
     PlaybackSession.load(
       item = item,
       restoreSavedPosition = false,
-      positionRestoreOverride = PlaybackPositionRestoreOverride(positionSeconds = position, paused = paused),
+      positionRestoreOverride = captureRestoreOverride(item, session),
     )
   }
 
   private fun openVideoPlayerActivity(
     context: Context,
     inAppSheet: InAppMusicSheetState?,
+    item: PlaybackItem? = null,
   ) {
     inAppSheet?.dismiss()
+    val fallbackUri = item?.let { it.originalUri.ifBlank { it.playableUri } }?.takeIf { it.isNotBlank() }
     val intent =
       Intent(context, PlayerActivity::class.java).apply {
         action = MediaPlaybackService.ACTION_OPEN_PLAYER
+        if (fallbackUri != null) {
+          data = Uri.parse(fallbackUri)
+          putExtra("uri", fallbackUri)
+        }
+        item?.title?.takeIf { it.isNotBlank() }?.let { putExtra("title", it) }
+        item?.mimeType?.takeIf { it.isNotBlank() }?.let { putExtra("mimeType", it) }
         putExtra("is_audio", false)
         putExtra("internal_launch", true)
         putExtra("launch_source", "mini_player")

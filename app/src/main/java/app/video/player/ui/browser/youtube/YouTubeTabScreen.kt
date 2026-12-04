@@ -650,12 +650,17 @@ fun YouTubeTabScreen(
           else -> {
             val isSubscriptionsTab =
               uiState.activeSearchLabel.isBlank() && uiState.selectedCategory == YouTubeFeedCategory.SUBSCRIPTIONS
+            val isTablet = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600
+            val savedVideoIds =
+              remember(savedVideos) {
+                savedVideos.mapTo(HashSet(savedVideos.size.coerceAtLeast(1))) { it.videoId }
+              }
 
             when (config.viewMode) {
               YouTubeViewMode.GRID -> {
                 LazyVerticalGrid(
                   state = gridState,
-                  columns = GridCells.Adaptive(minSize = 210.dp),
+                  columns = GridCells.Adaptive(minSize = if (isTablet) 245.dp else 210.dp),
                   modifier = Modifier.fillMaxSize(),
                   contentPadding =
                     PaddingValues(
@@ -684,7 +689,7 @@ fun YouTubeTabScreen(
                     )
                   }
                   gridItems(uiState.videos, key = { it.videoId }, contentType = { "yt_grid_card" }) { video ->
-                    val isSaved = savedVideos.any { it.videoId == video.videoId }
+                    val isSaved = video.videoId in savedVideoIds
                     MeeTubeVideoCard(
                       video = video,
                       isSaved = isSaved,
@@ -737,7 +742,7 @@ fun YouTubeTabScreen(
                     )
                   }
                   items(uiState.videos, key = { it.videoId }, contentType = { "yt_list_row" }) { video ->
-                    val isSaved = savedVideos.any { it.videoId == video.videoId }
+                    val isSaved = video.videoId in savedVideoIds
                     MeeTubeVideoListRow(
                       video = video,
                       isSaved = isSaved,
@@ -789,7 +794,7 @@ fun YouTubeTabScreen(
                     )
                   }
                   items(uiState.videos, key = { it.videoId }, contentType = { "yt_list_row" }) { video ->
-                    val isSaved = savedVideos.any { it.videoId == video.videoId }
+                    val isSaved = video.videoId in savedVideoIds
                     MeeTubeVideoCard(
                       video = video,
                       isSaved = isSaved,

@@ -2831,7 +2831,17 @@ class PlayerActivity :
 
   private fun attachToCurrentPlaybackSessionIfRequested(sourceIntent: Intent = intent): Boolean {
     if (sourceIntent.action != MediaPlaybackService.ACTION_OPEN_PLAYER) return false
-    return attachToPlaybackSession(sourceIntent)
+    val attached = attachToPlaybackSession(sourceIntent)
+    val pendingReload = PlaybackModeSwitcher.consumePendingVideoReload()
+    if (attached && pendingReload != null) {
+      reloadItemAtCurrentPosition(
+        item = pendingReload.item,
+        ytdlFormat = null,
+        errorContext = "Playback mode switch",
+        positionRestoreOverride = pendingReload.restoreOverride,
+      )
+    }
+    return attached
   }
 
   private fun hasAttachableNotificationSession(): Boolean {
@@ -4478,21 +4488,24 @@ class PlayerActivity :
     item: PlaybackItem,
     ytdlFormat: String? = null,
     errorContext: String,
+    positionRestoreOverride: PlaybackPositionRestoreOverride? = null,
   ): Boolean {
     val session = PlaybackSession.state.value
-    val duration = PlaybackSession.getPropertyDouble("duration")
-    val isLiveItem = item.stableId.startsWith("youtube:") && (item.durationSeconds ?: 0) <= 0
-    val position =
-      if (!isLiveItem && duration != null && duration > 0.0) {
-        PlaybackSession.getPropertyDouble("time-pos")
-      } else {
-        null
-      }
     val restoreOverride =
-      PlaybackPositionRestoreOverride(
-        positionSeconds = position,
-        paused = PlaybackSession.getPropertyBoolean("pause") ?: session.paused,
-      )
+      positionRestoreOverride ?: run {
+        val duration = PlaybackSession.getPropertyDouble("duration")
+        val isLiveItem = item.stableId.startsWith("youtube:") && (item.durationSeconds ?: 0) <= 0
+        val position =
+          if (!isLiveItem && duration != null && duration > 0.0) {
+            PlaybackSession.getPropertyDouble("time-pos")
+          } else {
+            null
+          }
+        PlaybackPositionRestoreOverride(
+          positionSeconds = position,
+          paused = PlaybackSession.getPropertyBoolean("pause") ?: session.paused,
+        )
+      }
 
     if (!beginMediaRequest()) return false
     val requestGeneration = mediaRequestGeneration

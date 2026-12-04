@@ -9,13 +9,46 @@
 
 package app.video.player.utils.device
 
+import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.os.Build
 
 object DeviceFormFactor {
   @Volatile private var cachedTelevisionFeature: Boolean? = null
   @Volatile private var cachedPictureInPictureFeature: Boolean? = null
+
+  fun isTablet(context: Context): Boolean =
+    !isTelevision(context) && context.resources.configuration.smallestScreenWidthDp >= 600
+
+  /** Request the highest refresh rate mode matching current physical resolution (e.g., 90/120Hz tablets). */
+  fun preferHighestDisplayRefreshRate(activity: Activity) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+    val display =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        activity.display
+      } else {
+        @Suppress("DEPRECATION")
+        activity.windowManager.defaultDisplay
+      } ?: return
+    val currentMode = display.mode ?: return
+    val bestMode =
+      display.supportedModes
+        .asSequence()
+        .filter {
+          it.physicalWidth == currentMode.physicalWidth &&
+            it.physicalHeight == currentMode.physicalHeight
+        }
+        .maxByOrNull { it.refreshRate }
+        ?: return
+    if (bestMode.modeId != currentMode.modeId && bestMode.refreshRate > currentMode.refreshRate + 0.5f) {
+      activity.window.attributes =
+        activity.window.attributes.apply {
+          preferredDisplayModeId = bestMode.modeId
+        }
+    }
+  }
 
   // TV PiP is reserved for communication, smart-home, health and ticker use cases,
   // not media playback. Ignore a restored phone PiP preference on a television.

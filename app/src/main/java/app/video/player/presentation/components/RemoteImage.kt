@@ -82,15 +82,16 @@ fun RemoteImage(
 
   val imageBitmap = remember(bitmap) { bitmap?.asImageBitmap() }
   val wasInitiallyInMemory = remember(url, maxDimensionPx) { imageBitmap != null }
-  val animatedAlpha by androidx.compose.animation.core.animateFloatAsState(
-    targetValue = if (imageBitmap != null) alpha else 0f,
-    animationSpec = if (wasInitiallyInMemory) {
-      androidx.compose.animation.core.snap()
+  val animatedAlpha =
+    if (wasInitiallyInMemory) {
+      if (imageBitmap != null) alpha else 0f
     } else {
-      androidx.compose.animation.core.tween(durationMillis = 180)
-    },
-    label = "remote_image_fade",
-  )
+      androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (imageBitmap != null) alpha else 0f,
+        animationSpec = androidx.compose.animation.core.tween(durationMillis = 160),
+        label = "remote_image_fade",
+      ).value
+    }
   if (imageBitmap != null) {
     Image(
       bitmap = imageBitmap,
@@ -115,9 +116,13 @@ internal object RemoteImageLoader {
   private val inFlight = ConcurrentHashMap<ImageKey, Deferred<Bitmap?>>()
   private val inFlightDownloads = ConcurrentHashMap<String, Deferred<File?>>()
   private val failedAt = LruCache<String, Long>(256)
-  private val memoryCache = BitmapMemoryCache<ImageKey>(heapDivisor = 32, maxSizeMiB = 16)
-  private val decodeSemaphore by lazy { Semaphore(if (DevicePerformance.isLowEnd) 1 else 2) }
-  private val transferSemaphore = Semaphore(3)
+  private val memoryCache =
+    BitmapMemoryCache<ImageKey>(
+      heapDivisor = if (DevicePerformance.isLowEnd) 32 else 16,
+      maxSizeMiB = if (DevicePerformance.isLowEnd) 16 else 48,
+    )
+  private val decodeSemaphore by lazy { Semaphore(if (DevicePerformance.isLowEnd) 1 else 4) }
+  private val transferSemaphore = Semaphore(if (DevicePerformance.isLowEnd) 3 else 6)
   private val downloadsSinceMaintenance = AtomicInteger()
 
   fun getFromMemory(url: String, maxDimensionPx: Int = MAX_IMAGE_DIMENSION): Bitmap? {

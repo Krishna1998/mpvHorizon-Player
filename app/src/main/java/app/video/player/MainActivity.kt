@@ -176,6 +176,7 @@ open class MainActivity : AppCompatActivity() {
     openUpdateSheet = intent.getBooleanExtra("open_update_sheet", false)
     intent.removeExtra("open_update_sheet")
 
+    DeviceFormFactor.preferHighestDisplayRefreshRate(this)
     if (DeviceFormFactor.isTelevision(this)) {
       requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
     }

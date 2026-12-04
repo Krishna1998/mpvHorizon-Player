@@ -408,9 +408,10 @@ internal fun Modifier.fullDockedTopBarSurface(
     isDark -> Color(0xFF0D0F14).copy(alpha = 0.68f)
     else -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.78f)
   }
-  val blurStyle = remember(blurFallbackBg) {
+  val isTablet = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600
+  val blurStyle = remember(blurFallbackBg, isTablet) {
     HazeBlurStyle {
-      blurRadius(28.dp)
+      blurRadius(if (isTablet) 16.dp else 28.dp)
       backgroundColor(blurFallbackBg)
       colorEffects(listOf(HazeColorEffect.tint(Color.Transparent)))
       noiseFactor(0f)

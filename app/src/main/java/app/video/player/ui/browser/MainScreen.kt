@@ -633,7 +633,7 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
                     },
                   ),
               key = { page -> visibleTabs.getOrNull(page)?.name ?: "removed-tab-$page" },
-              beyondViewportPageCount = if (adjacentTabsWarm) (visibleTabs.size - 1).coerceAtLeast(1) else 0,
+              beyondViewportPageCount = if (adjacentTabsWarm) 1 else 0,
               userScrollEnabled = false,
               activePageFocusRequester = tvContentFocusRequester.takeIf { isTelevision },
             ) { page ->
@@ -1238,9 +1238,10 @@ internal fun ExpressivePillNavigationBar(
     isDarkTheme -> Color(0xFF0D0F14).copy(alpha = 0.68f)
     else -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.78f)
   }
-  val fullDockedBlurStyle = remember(fullDockedBlurBg) {
+  val isTablet = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600
+  val fullDockedBlurStyle = remember(fullDockedBlurBg, isTablet) {
     HazeBlurStyle {
-      blurRadius(28.dp)
+      blurRadius(if (isTablet) 16.dp else 28.dp)
       backgroundColor(fullDockedBlurBg)
       colorEffects(listOf(HazeColorEffect.tint(Color.Transparent)))
       noiseFactor(0f)
