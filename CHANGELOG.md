@@ -2,6 +2,22 @@
 
 These notes are written in plain English and focus on what changed for real use.
 
+## 1.3.0
+
+### 📺 Native Ad-Free YouTube Experience
+- **Dedicated YouTube Tab:** Added a complete ad-free YouTube browser tab with swipeable categories (**Subscriptions**, **Music**, **Playlist**, **Saved**, **History**, **Download**), default **Grid** layout (switchable across **Grid**, **List**, and **Card**), country selector, Shorts filter (`OFF` by default), and pull-to-refresh.
+- **Channel-Specific Subscriptions & Playlists:** Added an avatar strip for subscribed channels (with automatic account subscription sync, OPML/JSON import-export, and paginated channel uploads) plus a channel-specific **Video / Playlist** switcher to browse and play a channel's public playlists directly.
+- **Playlists, Music, Watch Details & Downloads:** Added paginated YouTube **Music** discovery, custom and synced account **Playlists**, Watch Details sheet with expandable descriptions, chapters, comments, manual quality selection up to **4K (2160p)** via bounded loopback HTTP proxying (`6 MiB` chunks), YouTube VTT subtitles, live HLS variants, BotGuard/WebView verification support, **SponsorBlock** auto-skip, and public folder downloads (`Download/HorizonPlayer/YouTube`).
+
+### 🔄 Seamless Video ↔ Audio Switching & Playback Reliability
+- **Instant Mode Switching:** Added seamless **Video ↔ Audio** mode switching directly inside the video player, `InAppMusicPlayer`, and floating `MiniPlayer` (using distinct **MusicCast** and **MusicVideo** icons).
+- **Reliable Handoff & Resume Sync:** Fixed `MediaPlaybackService` handoff teardown when expanding from MiniPlayer back into video, added keyframe resync on `Surface` reattachment and Home/Recents return so inter-frame VP9/H.264 playback never freezes on a black screen, preserved external adaptive audio across forward/backward seeks, and prevented `MainActivity` / `MediaPlaybackBinder` leaks.
+
+### ⚡ Tablet Smoothness, Navigation & Memory Optimizations
+- **High-Refresh & Big-Screen UI:** Enabled highest matching display refresh-rate selection (`MainActivity`), tuned tablet grid columns (`245.dp`), lighter tablet frosted blur radius (`16.dp`), single adjacent tab preloading, expanded remote image memory cache (`48 MiB`), and extended top bar frosted blur across sub-category strips.
+- **Main-Thread IO Fixes:** Removed synchronous disk/ContentResolver lookups from `ThumbnailRepository.peekThumbnailFromMemory()` and moved stale shader cleanup in `PlayerViewModel` to background I/O.
+- **Streamlined Navigation Tabs:** Merged **Movies / Videos** alongside **YouTube** customization and drag-to-reorder in Bottom Navigation preferences.
+
 ## 1.2.1
 
 ### ⚙️ Settings & Android 17 Frosted Depth
