@@ -2,6 +2,11 @@
 
 These notes are written in plain English and focus on what changed for real use.
 
+## Unreleased
+
+### 📺 YouTube Navigation & Controls
+- **Auto-Reveal Top Bar When Scrolling Stops:** Updated the auto-hiding YouTube top bar so that after scrolling down hides it, it automatically slides back into view ~1.5 seconds after scrolling and flinging stop (while still revealing immediately when swiping down).
+
 ## 1.3.3
 
 ### 📺 YouTube Navigation & Controls
