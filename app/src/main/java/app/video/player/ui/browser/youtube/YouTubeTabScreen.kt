@@ -235,11 +235,11 @@ fun YouTubeTabScreen(
           categoryPagerState.isScrollInProgress
       if (isScrollingNow) {
         lastScrollUptimeMs[0] = nowMs
-        delay(200L)
+        delay(100L)
         continue
       }
       val elapsedMs = nowMs - lastScrollUptimeMs[0]
-      val remainingMs = 1500L - elapsedMs
+      val remainingMs = 500L - elapsedMs
       if (remainingMs <= 0L) {
         isTopBarVisible = true
         break
