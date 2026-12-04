@@ -2,7 +2,7 @@
 
 These notes are written in plain English and focus on what changed for real use.
 
-## Unreleased
+## 1.3.3
 
 ### 📺 YouTube Navigation & Controls
 - **YouTube Back Button & Exit Toggle:** Added a **YouTube back button & Back to close app** switch inside **YouTube Options** (`ON` by default). When enabled, entering the YouTube tab hides the bottom navigation bar, shows the top-left `←` button to return Home, and closes the app when pressing system Back from the YouTube root; turning it `OFF` restores the bottom navigation bar and standard tab Back behavior.
