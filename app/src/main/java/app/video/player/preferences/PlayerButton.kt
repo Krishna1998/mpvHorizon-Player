@@ -45,8 +45,8 @@ enum class PlayerButton(
   VERTICAL_FLIP(Icons.RoundedFilled.Flip),
   AB_LOOP(Icons.RoundedFilled.Repeat),
   CUSTOM_SKIP(Icons.RoundedFilled.FastForward),
-  BACKGROUND_PLAYBACK(Icons.RoundedFilled.Headset),
-  AUDIO_MODE(Icons.RoundedFilled.Headset),
+  BACKGROUND_PLAYBACK(Icons.RoundedFilled.MusicCast),
+  AUDIO_MODE(Icons.RoundedFilled.MusicVideo),
   AMBIENT_MODE(Icons.RoundedFilled.BlurOff),
   POST_PROCESSING(Icons.RoundedFilled.PostProcessing),   // lens aperture + sparkle
   BATTERY_SAVER(Icons.RoundedFilled.Bolt),

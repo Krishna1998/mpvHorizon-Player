@@ -1428,7 +1428,7 @@ fun RenderPlayerButton(
         initial = PlaybackSession.isVideoBackgroundPlaybackEnabled(),
       )
       ControlsButton(
-        icon = Icons.RoundedFilled.Headset,
+        icon = button.icon,
         onClick = { activity.toggleBackgroundPlayback() },
         color =
           if (backgroundPlaybackEnabled) {

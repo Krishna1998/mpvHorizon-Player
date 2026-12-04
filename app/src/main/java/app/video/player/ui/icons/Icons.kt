@@ -173,6 +173,8 @@ object Icons {
     val MoreVert by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.More_vert) }
     val MenuBook by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Menu_book) }
     val Movie by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Movie) }
+    val MusicCast by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Music_cast) }
+    val MusicVideo by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Music_video) }
     val Mystery by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Mystery) }
     val Notifications by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Notifications) }
     val NotInterested by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Block) }
@@ -417,6 +419,8 @@ object Icons {
     val MoreVert get() = Shared.MoreVert
     val MenuBook get() = Shared.MenuBook
     val Movie get() = Shared.Movie
+    val MusicCast get() = Shared.MusicCast
+    val MusicVideo get() = Shared.MusicVideo
     val Mystery get() = Shared.Mystery
     val Notifications get() = Shared.Notifications
     val NotInterested get() = Shared.NotInterested
