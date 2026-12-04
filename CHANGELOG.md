@@ -2,6 +2,13 @@
 
 These notes are written in plain English and focus on what changed for real use.
 
+## 1.3.2
+
+### 📺 YouTube Layout & Browsing Improvements
+- **2-Column Phone Grid Fix:** Fixed YouTube **Grid** view on phones by using a 2-column grid (`GridCells.Fixed(2)`) below `600dp` width while preserving adaptive multi-column grids (`245.dp`) on tablets.
+- **Auto-Hiding Top Bar & Hidden Bottom Navigation:** Hid the bottom navigation bar while inside the YouTube tab (with `← YouTube` back navigation + system Back return to Home) and added a smooth scroll-collapsible top bar that hides when scrolling down and reveals when swiping down.
+- **Cleaner Header Space:** Removed `• Ad-Free` header text and country/SponsorBlock status pills (`IN` / `SB ON`) from the feed header while keeping channel-specific **`Video` / `Playlist`** filter pills.
+
 ## 1.3.1
 
 ### 🎛️ Player Controls Fix
