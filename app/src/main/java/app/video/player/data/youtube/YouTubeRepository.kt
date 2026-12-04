@@ -34,6 +34,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.CookieJar
+import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -48,6 +49,7 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.roundToInt
 
 class YouTubeBotCheckRequiredException(
   val videoId: String,
@@ -97,6 +99,13 @@ class YouTubeRepository(
     private val OG_IMAGE_REGEX = Regex("""<meta\s+(?:property|name)="og:image"\s+content="([^"]+)"""")
     private val CHANNEL_AVATAR_REGEX = Regex(""""avatar":\{"thumbnails":\[\{"url":"([^"]+)"""")
     private val YT_AVATAR_SIZE_REGEX = Regex("""=s\d+-""")
+    private val HLS_RESOLUTION_REGEX = Regex("""RESOLUTION=(\d+)x(\d+)""")
+    private val HLS_FPS_REGEX = Regex("""FRAME-RATE=([0-9.]+)""")
+    private val HLS_BANDWIDTH_REGEX = Regex("""BANDWIDTH=(\d+)""")
+    private val HLS_CODECS_REGEX = Regex("""CODECS="([^"]+)"""")
+    private val HLS_AUDIO_GROUP_REGEX = Regex("""AUDIO="([^"]+)"""")
+    private val HLS_MEDIA_GROUP_REGEX = Regex("""GROUP-ID="([^"]+)"""")
+    private val HLS_MEDIA_URI_REGEX = Regex("""URI="([^"]+)"""")
 
     private val AD_RENDERER_KEYS =
       setOf(
@@ -1083,7 +1092,7 @@ class YouTubeRepository(
     // Probe tail byte ranges in parallel: YouTube PoToken-gates adaptive streams past ~10s (HTTP 403)
     // while ANDROID progressive muxed formats (itag=18) allow full-file seeking to the last byte.
     // For live streams or HLS-only responses, verify the HLS manifest/variant is actually reachable.
-    val (adaptiveAudioOk, adaptiveVideoOk, muxedOk, hlsOk) =
+    val (adaptiveAudioOk, adaptiveVideoOk, muxedOk, hlsProbe) =
       coroutineScope {
         val topAdaptiveVideo = adaptiveVideoFormats.firstOrNull()
         val topMuxed = muxedFormats.firstOrNull()
@@ -1118,12 +1127,12 @@ class YouTubeRepository(
         val hlsCheck =
           async {
             if (!hlsUrl.isNullOrBlank()) {
-              isHlsManifestPlayable(hlsUrl, userAgent, useAuthCookies = sendSessionAuth)
+              probeHlsManifest(hlsUrl, userAgent, useAuthCookies = sendSessionAuth)
             } else {
-              false
+              HlsProbeResult.UNPLAYABLE
             }
           }
-        listOf(audioCheck.await(), videoCheck.await(), muxCheck.await(), hlsCheck.await())
+        HlsCheckedTuple(audioCheck.await(), videoCheck.await(), muxCheck.await(), hlsCheck.await())
       }
 
     val options = mutableListOf<YouTubeQualityOption>()
@@ -1184,17 +1193,14 @@ class YouTubeRepository(
       }
     }
 
-    if (hlsOk && !hlsUrl.isNullOrBlank()) {
-      options.add(
-        YouTubeQualityOption(
-          label = if (isLive) "Live HLS" else "Auto (HLS)",
-          height = if (isLive) 2160 else 1,
-          videoUrl = hlsUrl,
-          audioUrl = null,
-          userAgent = userAgent,
-          isHls = true,
-          useAuthCookies = sendSessionAuth,
-        ),
+    if (hlsProbe.playable && !hlsUrl.isNullOrBlank()) {
+      appendHlsQualityOptions(
+        options = options,
+        hlsProbe = hlsProbe,
+        masterHlsUrl = hlsUrl,
+        isLive = isLive,
+        userAgent = userAgent,
+        useAuthCookies = sendSessionAuth,
       )
     }
 
@@ -1388,11 +1394,165 @@ class YouTubeRepository(
     }
   }
 
-  private suspend fun isHlsManifestPlayable(
+  private data class HlsVariant(
+    val height: Int,
+    val fps: Int,
+    val bandwidth: Long,
+    val url: String,
+    val codecs: String?,
+    val inlineManifest: String?,
+  )
+
+  private data class HlsProbeResult(
+    val playable: Boolean,
+    val variants: List<HlsVariant> = emptyList(),
+  ) {
+    companion object {
+      val UNPLAYABLE = HlsProbeResult(playable = false)
+    }
+  }
+
+  private data class HlsCheckedTuple(
+    val audioOk: Boolean,
+    val videoOk: Boolean,
+    val muxOk: Boolean,
+    val hls: HlsProbeResult,
+  )
+
+  private fun appendHlsQualityOptions(
+    options: MutableList<YouTubeQualityOption>,
+    hlsProbe: HlsProbeResult,
+    masterHlsUrl: String,
+    isLive: Boolean,
+    userAgent: String?,
+    useAuthCookies: Boolean,
+  ) {
+    val expandVariants =
+      (isLive || options.none { !it.isAudioOnly && !it.isHls }) && hlsProbe.variants.isNotEmpty()
+    if (expandVariants) {
+      hlsProbe.variants.forEach { variant ->
+        val label = if (variant.fps > 30) "${variant.height}p${variant.fps}" else "${variant.height}p"
+        options.add(
+          YouTubeQualityOption(
+            label = label,
+            height = variant.height,
+            videoUrl = variant.url,
+            audioUrl = null,
+            mimeType = variant.codecs?.let { "video/mp4; codecs=\"$it\"" },
+            userAgent = userAgent,
+            isHls = true,
+            useAuthCookies = useAuthCookies,
+            inlineHlsManifest = variant.inlineManifest,
+          ),
+        )
+      }
+      options.add(
+        YouTubeQualityOption(
+          label = if (isLive) "Auto (Live HLS)" else "Auto (HLS)",
+          height = 1,
+          videoUrl = masterHlsUrl,
+          audioUrl = null,
+          userAgent = userAgent,
+          isHls = true,
+          useAuthCookies = useAuthCookies,
+        ),
+      )
+    } else {
+      options.add(
+        YouTubeQualityOption(
+          label = if (isLive) "Live HLS" else "Auto (HLS)",
+          height = if (isLive) 2160 else 1,
+          videoUrl = masterHlsUrl,
+          audioUrl = null,
+          userAgent = userAgent,
+          isHls = true,
+          useAuthCookies = useAuthCookies,
+        ),
+      )
+    }
+  }
+
+  private fun parseHlsMasterQualities(
+    masterBody: String,
+    masterBaseUrl: HttpUrl,
+  ): List<HlsVariant> {
+    val audioMediaByGroup = linkedMapOf<String, MutableList<String>>()
+    val lines = masterBody.lineSequence().map { it.trim() }.toList()
+
+    for (line in lines) {
+      if (!line.startsWith("#EXT-X-MEDIA:", ignoreCase = true)) continue
+      if (!line.contains("TYPE=AUDIO", ignoreCase = true)) continue
+      val groupId = HLS_MEDIA_GROUP_REGEX.find(line)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() } ?: continue
+      val resolvedLine =
+        HLS_MEDIA_URI_REGEX.replace(line) { match ->
+          val resolved = masterBaseUrl.resolve(match.groupValues[1])?.toString() ?: match.groupValues[1]
+          """URI="$resolved""""
+        }
+      audioMediaByGroup.getOrPut(groupId) { mutableListOf() }.add(resolvedLine)
+    }
+
+    val bestByResolution = linkedMapOf<Pair<Int, Boolean>, HlsVariant>()
+    var pendingStreamInf: String? = null
+    for (line in lines) {
+      if (line.isEmpty()) continue
+      if (line.startsWith("#")) {
+        if (line.startsWith("#EXT-X-STREAM-INF:", ignoreCase = true)) {
+          pendingStreamInf = line
+        }
+        continue
+      }
+      val streamInf = pendingStreamInf ?: continue
+      pendingStreamInf = null
+      val resolvedUrl = masterBaseUrl.resolve(line)?.toString() ?: continue
+      val resMatch = HLS_RESOLUTION_REGEX.find(streamInf) ?: continue
+      val w = resMatch.groupValues[1].toIntOrNull() ?: 0
+      val h = resMatch.groupValues[2].toIntOrNull() ?: 0
+      val height = if (w > 0 && h > 0) minOf(w, h) else h
+      if (height < 144) continue
+      val fps = HLS_FPS_REGEX.find(streamInf)?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.roundToInt() ?: 30
+      val bandwidth = HLS_BANDWIDTH_REGEX.find(streamInf)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
+      val codecs = HLS_CODECS_REGEX.find(streamInf)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+      val audioGroup = HLS_AUDIO_GROUP_REGEX.find(streamInf)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+      val mediaLines = audioGroup?.let { audioMediaByGroup[it] }.orEmpty()
+      val inlineManifest =
+        if (mediaLines.isNotEmpty()) {
+          buildString {
+            appendLine("#EXTM3U")
+            appendLine("#EXT-X-INDEPENDENT-SEGMENTS")
+            mediaLines.forEach(::appendLine)
+            appendLine(streamInf)
+            appendLine(resolvedUrl)
+          }
+        } else {
+          null
+        }
+      val key = height to (fps > 30)
+      val existing = bestByResolution[key]
+      if (existing == null || bandwidth > existing.bandwidth) {
+        bestByResolution[key] =
+          HlsVariant(
+            height = height,
+            fps = fps,
+            bandwidth = bandwidth,
+            url = resolvedUrl,
+            codecs = codecs,
+            inlineManifest = inlineManifest,
+          )
+      }
+    }
+
+    return bestByResolution.values.sortedWith(
+      compareByDescending<HlsVariant> { it.height }
+        .thenByDescending { it.fps }
+        .thenByDescending { it.bandwidth },
+    )
+  }
+
+  private suspend fun probeHlsManifest(
     url: String,
     userAgent: String,
     useAuthCookies: Boolean = false,
-  ): Boolean {
+  ): HlsProbeResult {
     return try {
       val httpClient = if (useAuthCookies) client else cookieFreeClient
       val req =
@@ -1410,15 +1570,18 @@ class YouTubeRepository(
           }
           val text = resp.body.string().takeIf { it.contains("#EXTM3U") } ?: return@use null
           resp.request.url to text
-        } ?: return false
+        } ?: return HlsProbeResult.UNPLAYABLE
+
+      val parsedVariants = parseHlsMasterQualities(masterBody, masterFinalUrl)
 
       val firstVariantUrl =
-        masterBody
-          .lineSequence()
-          .map { it.trim() }
-          .firstOrNull { it.isNotEmpty() && !it.startsWith("#") }
-          ?.let { line -> masterFinalUrl.resolve(line)?.toString() }
-          ?: return true
+        parsedVariants.firstOrNull()?.url
+          ?: masterBody
+            .lineSequence()
+            .map { it.trim() }
+            .firstOrNull { it.isNotEmpty() && !it.startsWith("#") }
+            ?.let { line -> masterFinalUrl.resolve(line)?.toString() }
+          ?: return HlsProbeResult(playable = true, variants = parsedVariants)
 
       val variantReq =
         Request
@@ -1435,7 +1598,7 @@ class YouTubeRepository(
           }
           val text = resp.body.string().takeIf { it.contains("#EXTM3U") } ?: return@use null
           resp.request.url to text
-        } ?: return false
+        } ?: return HlsProbeResult.UNPLAYABLE
 
       val firstSegmentUrl =
         variantBody
@@ -1443,7 +1606,7 @@ class YouTubeRepository(
           .map { it.trim() }
           .firstOrNull { it.isNotEmpty() && !it.startsWith("#") }
           ?.let { line -> variantFinalUrl.resolve(line)?.toString() }
-          ?: return true
+          ?: return HlsProbeResult(playable = true, variants = parsedVariants)
 
       val segmentReq =
         Request
@@ -1456,15 +1619,15 @@ class YouTubeRepository(
       httpClient.newCall(segmentReq).awaitResponse().use { resp ->
         if (!resp.isSuccessful) {
           Log.w(TAG, "HLS segment probe returned HTTP ${resp.code}")
-          return@use false
+          return@use HlsProbeResult.UNPLAYABLE
         }
-        true
+        HlsProbeResult(playable = true, variants = parsedVariants)
       }
     } catch (cancel: CancellationException) {
       throw cancel
     } catch (e: Exception) {
       Log.w(TAG, "HLS probe failed: ${e.message}")
-      false
+      HlsProbeResult.UNPLAYABLE
     }
   }
 
@@ -2050,7 +2213,7 @@ class YouTubeRepository(
                 .filter { !it["url"]?.jsonPrimitive?.contentOrNull.isNullOrBlank() }
                 .sortedByDescending { parseQualityHeight(it["qualityLabel"]?.jsonPrimitive?.contentOrNull) }
 
-            val (adaptiveAudioOk, adaptiveVideoOk, muxedOk, hlsOk) =
+            val (adaptiveAudioOk, adaptiveVideoOk, muxedOk, hlsProbe) =
               coroutineScope {
                 val topVideo = adaptiveVideos.firstOrNull()
                 val topMuxed = muxedStreams.firstOrNull()
@@ -2072,12 +2235,12 @@ class YouTubeRepository(
                 val hOk =
                   async {
                     if (!hlsUrl.isNullOrBlank()) {
-                      isHlsManifestPlayable(hlsUrl, WEB_UA, useAuthCookies = false)
+                      probeHlsManifest(hlsUrl, WEB_UA, useAuthCookies = false)
                     } else {
-                      false
+                      HlsProbeResult.UNPLAYABLE
                     }
                   }
-                listOf(aOk.await(), vOk.await(), mOk.await(), hOk.await())
+                HlsCheckedTuple(aOk.await(), vOk.await(), mOk.await(), hOk.await())
               }
 
             val options = mutableListOf<YouTubeQualityOption>()
@@ -2126,16 +2289,14 @@ class YouTubeRepository(
               }
             }
 
-            if (hlsOk && !hlsUrl.isNullOrBlank()) {
-              options.add(
-                YouTubeQualityOption(
-                  label = if (isLive) "Live HLS" else "Auto (HLS)",
-                  height = if (isLive) 2160 else 1,
-                  videoUrl = hlsUrl,
-                  audioUrl = null,
-                  userAgent = WEB_UA,
-                  isHls = true,
-                ),
+            if (hlsProbe.playable && !hlsUrl.isNullOrBlank()) {
+              appendHlsQualityOptions(
+                options = options,
+                hlsProbe = hlsProbe,
+                masterHlsUrl = hlsUrl,
+                isLive = isLive,
+                userAgent = WEB_UA,
+                useAuthCookies = false,
               )
             }
 
@@ -2250,16 +2411,18 @@ class YouTubeRepository(
                   ),
                 )
               }
-            if (!hls.isNullOrBlank() && isHlsManifestPlayable(hls, WEB_UA, useAuthCookies = false)) {
-              options.add(
-                YouTubeQualityOption(
-                  label = if (isLive) "Live HLS" else "Auto (HLS)",
-                  height = if (isLive) 2160 else 1,
-                  videoUrl = hls,
+            if (!hls.isNullOrBlank()) {
+              val hlsProbe = probeHlsManifest(hls, WEB_UA, useAuthCookies = false)
+              if (hlsProbe.playable) {
+                appendHlsQualityOptions(
+                  options = options,
+                  hlsProbe = hlsProbe,
+                  masterHlsUrl = hls,
+                  isLive = isLive,
                   userAgent = WEB_UA,
-                  isHls = true,
-                ),
-              )
+                  useAuthCookies = false,
+                )
+              }
             }
             if (bestAudio != null) {
               options.add(YouTubeQualityOption("Audio Only", 0, bestAudio, mimeType = "audio/mp4", isAudioOnly = true))

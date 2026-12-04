@@ -79,6 +79,7 @@ data class YouTubeQualityOption(
   val useAuthCookies: Boolean = false,
   val videoContentLength: Long = -1L,
   val audioContentLength: Long = -1L,
+  val inlineHlsManifest: String? = null,
 )
 
 @Serializable

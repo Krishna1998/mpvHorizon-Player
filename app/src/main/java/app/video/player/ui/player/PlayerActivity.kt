@@ -4453,8 +4453,9 @@ class PlayerActivity :
   ): Boolean {
     val session = PlaybackSession.state.value
     val duration = PlaybackSession.getPropertyDouble("duration")
+    val isLiveItem = item.stableId.startsWith("youtube:") && (item.durationSeconds ?: 0) <= 0
     val position =
-      if (duration != null && duration > 0.0) {
+      if (!isLiveItem && duration != null && duration > 0.0) {
         PlaybackSession.getPropertyDouble("time-pos")
       } else {
         null

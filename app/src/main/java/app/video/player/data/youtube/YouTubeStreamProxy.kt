@@ -16,6 +16,7 @@ import app.video.player.data.network.proxy.HttpByteRange
 import fi.iki.elonen.NanoHTTPD
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response as OkHttpResponse
@@ -55,6 +56,7 @@ class YouTubeStreamProxy(
     val url: String,
     val userAgent: String?,
     val useAuthCookies: Boolean = false,
+    val inlinePlaylist: String? = null,
   )
 
   private data class RegisteredStream(
@@ -95,7 +97,11 @@ class YouTubeStreamProxy(
     url: String,
     userAgent: String?,
     useAuthCookies: Boolean,
-  ): String = "${if (useAuthCookies) '1' else '0'}|${userAgent.orEmpty()}|$url"
+    inlinePlaylist: String? = null,
+  ): String {
+    val inlineSuffix = inlinePlaylist?.let { "|inline:${it.hashCode()}" }.orEmpty()
+    return "${if (useAuthCookies) '1' else '0'}|${userAgent.orEmpty()}|$url$inlineSuffix"
+  }
 
   private val streams = ConcurrentHashMap<String, RegisteredStream>()
   private val hlsLock = Any()
@@ -104,7 +110,14 @@ class YouTubeStreamProxy(
     object : LinkedHashMap<String, HlsEntry>(256, 0.75f, true) {
       override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, HlsEntry>?): Boolean {
         if (size > MAX_HLS_ENTRIES && eldest != null) {
-          hlsTokenByKey.remove(hlsCacheKey(eldest.value.url, eldest.value.userAgent, eldest.value.useAuthCookies))
+          hlsTokenByKey.remove(
+            hlsCacheKey(
+              eldest.value.url,
+              eldest.value.userAgent,
+              eldest.value.useAuthCookies,
+              eldest.value.inlinePlaylist,
+            ),
+          )
           return true
         }
         return false
@@ -166,6 +179,7 @@ class YouTubeStreamProxy(
             userAgent = quality.userAgent,
             isPlaylistHint = true,
             useAuthCookies = quality.useAuthCookies,
+            inlinePlaylist = quality.inlineHlsManifest,
           )
         !quality.isHls && quality.videoUrl.startsWith("http", ignoreCase = true) && !quality.videoUrl.startsWith("http://127.0.0.1") ->
           registerStream(
@@ -229,15 +243,22 @@ class YouTubeStreamProxy(
     userAgent: String?,
     isPlaylistHint: Boolean = false,
     useAuthCookies: Boolean = false,
+    inlinePlaylist: String? = null,
   ): String {
     val cleanUa = userAgent?.takeIf { it.isNotBlank() }
-    val key = hlsCacheKey(url, cleanUa, useAuthCookies)
+    val key = hlsCacheKey(url, cleanUa, useAuthCookies, inlinePlaylist)
     val token =
       synchronized(hlsLock) {
         hlsTokenByKey[key]?.takeIf { hlsByToken.containsKey(it) }
           ?: UUID.randomUUID().toString().replace("-", "").also { generated ->
             hlsTokenByKey[key] = generated
-            hlsByToken[generated] = HlsEntry(url = url, userAgent = cleanUa, useAuthCookies = useAuthCookies)
+            hlsByToken[generated] =
+              HlsEntry(
+                url = url,
+                userAgent = cleanUa,
+                useAuthCookies = useAuthCookies,
+                inlinePlaylist = inlinePlaylist,
+              )
           }
       }
     val path = url.substringBefore('?').substringBefore('#').lowercase()
@@ -369,6 +390,28 @@ class YouTubeStreamProxy(
         ?: return textResponse(Response.Status.NOT_FOUND, "HLS entry expired", headOnly).apply { addHeader("Connection", "close") }
 
     return try {
+      val inlineManifest = entry.inlinePlaylist
+      if (inlineManifest != null) {
+        val baseUrl = entry.url.toHttpUrlOrNull()
+        val rewritten =
+          if (baseUrl != null) {
+            rewriteHlsPlaylist(inlineManifest, baseUrl, entry.userAgent, entry.useAuthCookies)
+          } else {
+            inlineManifest
+          }
+        if (headOnly) {
+          val byteLen = rewritten.toByteArray(Charsets.UTF_8).size.toLong()
+          return HeadResponse(Response.Status.OK, "application/vnd.apple.mpegurl", byteLen).apply {
+            addHeader("Cache-Control", "no-store")
+            addHeader("Connection", "close")
+          }
+        }
+        return newFixedLengthResponse(Response.Status.OK, "application/vnd.apple.mpegurl", rewritten).apply {
+          addHeader("Cache-Control", "no-store")
+          addHeader("Connection", "close")
+        }
+      }
+
       val uriLooksPlaylist = session.uri.endsWith(".m3u8", ignoreCase = true)
       val builder = Request.Builder().url(entry.url)
       entry.userAgent?.let { builder.header("User-Agent", it) }
