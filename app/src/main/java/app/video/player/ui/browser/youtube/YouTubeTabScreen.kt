@@ -446,7 +446,7 @@ fun YouTubeTabScreen(
               if (config.viewMode == YouTubeViewMode.GRID) {
                 LazyVerticalGrid(
                   state = gridState,
-                  columns = GridCells.Adaptive(minSize = if (isTablet) 245.dp else 210.dp),
+                  columns = if (isTablet) GridCells.Adaptive(minSize = 245.dp) else GridCells.Fixed(2),
                   modifier = Modifier.fillMaxSize(),
                   contentPadding =
                     PaddingValues(
@@ -915,7 +915,7 @@ fun YouTubeTabScreen(
               YouTubeViewMode.GRID -> {
                 LazyVerticalGrid(
                   state = gridState,
-                  columns = GridCells.Adaptive(minSize = if (isTablet) 245.dp else 210.dp),
+                  columns = if (isTablet) GridCells.Adaptive(minSize = 245.dp) else GridCells.Fixed(2),
                   modifier = Modifier.fillMaxSize(),
                   contentPadding =
                     PaddingValues(
