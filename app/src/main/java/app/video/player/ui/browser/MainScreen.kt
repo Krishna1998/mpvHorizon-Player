@@ -323,7 +323,6 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
       }
     }
     SideEffect {
-      NavigationBarState.isNavBarVisible = backStack.lastOrNull() == MainScreen && showBottomNavigation
       NavigationBarState.dockBackdrop = liquidLayerBackdrop
       NavigationBarState.navigationBarBottomSpacing =
         if (bottomNavBarStyle.isFullDockedBar) 0.dp else NavigationBarState.floatingBarSpacing
@@ -398,6 +397,8 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
     val selectedTab = activeAnimationTargetTab ?: visibleTabs.getOrNull(targetPage) ?: visibleTabs.firstOrNull() ?: MainTab.HOME
     SideEffect {
       NavigationBarState.isHomeTabActive = (selectedTab == MainTab.HOME)
+      NavigationBarState.isNavBarVisible =
+        backStack.lastOrNull() == MainScreen && showBottomNavigation && selectedTab != MainTab.YOUTUBE
     }
 
     LaunchedEffect(persistentSelectedTab) {
@@ -822,7 +823,9 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
                     )
                   }
                 }
-                MainTab.YOUTUBE -> app.video.player.ui.browser.youtube.YouTubeTabScreen()
+                MainTab.YOUTUBE -> app.video.player.ui.browser.youtube.YouTubeTabScreen(
+                  onExitYouTube = { onTabSelected(MainTab.HOME) },
+                )
                 MainTab.PROFILE -> app.video.player.ui.browser.profile.ProfileScreen.Content()
               }
             }
@@ -849,7 +852,7 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
           enabled = liquidGlassEnabled,
         ) {
           AnimatedVisibility(
-            visible = showBottomNavigation && isTopMainScreen,
+            visible = showBottomNavigation && isTopMainScreen && selectedTab != MainTab.YOUTUBE,
             enter = if (navStyle == NavigationAnimStyle.None) EnterTransition.None else
               slideInVertically(
                 animationSpec = tween(duration, easing = FastOutSlowInEasing),

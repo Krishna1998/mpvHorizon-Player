@@ -120,6 +120,7 @@ import app.video.player.ui.utils.NavigationBackHandler as BackHandler
 fun YouTubeTabScreen(
   viewModel: YouTubeViewModel = viewModel(),
   modifier: Modifier = Modifier,
+  onExitYouTube: (() -> Unit)? = null,
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val config by viewModel.config.collectAsStateWithLifecycle()
@@ -331,6 +332,7 @@ fun YouTubeTabScreen(
             isInSelectionMode = false,
             selectedCount = 0,
             totalCount = uiState.videos.size,
+            onBackClick = onExitYouTube,
             onCancelSelection = {},
             onSearchClick = { isSearching = true },
             postSearchActions = {
@@ -1423,28 +1425,21 @@ private fun FeedHeaderPreamble(
     val showChannelModeToggle =
       isSubscriptionsTab && !selectedSubscriptionChannelId.isNullOrBlank() && activeSearchLabel.isBlank()
 
-    Row(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
-      horizontalArrangement = Arrangement.SpaceBetween,
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
+    if (activeSearchLabel.isNotBlank() || showChannelModeToggle) {
       Row(
-        modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp).horizontalScroll(rememberScrollState()),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        Text(
-          text =
-            if (activeSearchLabel.isNotBlank()) {
-              "Search: $activeSearchLabel"
-            } else {
-              "${selectedCategory.title} • Ad-Free"
-            },
-          style = MaterialTheme.typography.labelLarge,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
+        if (activeSearchLabel.isNotBlank()) {
+          Text(
+            text = "Search: $activeSearchLabel",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
         if (showChannelModeToggle) {
           YouTubeChannelContentMode.entries.forEach { mode ->
             MeeTubeGlassPillButton(
@@ -1455,19 +1450,6 @@ private fun FeedHeaderPreamble(
             )
           }
         }
-      }
-      Spacer(Modifier.width(6.dp))
-      Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        MeeTubeGlassPillButton(
-          text = config.countryCode,
-          onClick = onOpenSettings,
-          modifier = Modifier.height(30.dp),
-        )
-        MeeTubeGlassPillButton(
-          text = if (config.sponsorBlockEnabled) "SB ON" else "SB OFF",
-          onClick = onOpenSettings,
-          modifier = Modifier.height(30.dp),
-        )
       }
     }
   }
@@ -1585,29 +1567,6 @@ private fun YouTubePlaylistsOverviewContent(
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (!statusBanner.isNullOrBlank()) {
           YouTubeStatusBanner(banner = statusBanner, onDismiss = onDismissBanner)
-        }
-        Row(
-          modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Text(
-            text = "Playlist • Ad-Free",
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-          Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            MeeTubeGlassPillButton(
-              text = config.countryCode,
-              onClick = onOpenSettings,
-              modifier = Modifier.height(30.dp),
-            )
-            MeeTubeGlassPillButton(
-              text = if (config.sponsorBlockEnabled) "SB ON" else "SB OFF",
-              onClick = onOpenSettings,
-              modifier = Modifier.height(30.dp),
-            )
-          }
         }
         Row(
           modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
