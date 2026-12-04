@@ -2615,6 +2615,16 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
     deferredVideoSelectionGeneration = null
   }
 
+  private fun syncVideoKeyframeAfterTrackEnableLocked() {
+    val current = _state.value
+    val pos = MPVLib.getPropertyDouble("time-pos") ?: return
+    val duration = MPVLib.getPropertyDouble("duration") ?: return
+    if (!pos.isFinite() || pos <= 0.5 || !duration.isFinite() || duration <= 0.0) return
+    val hasExternalAudio = !current.currentItem?.externalAudioUrl.isNullOrBlank()
+    val flags = if (hasExternalAudio) "absolute+exact" else "absolute+keyframes"
+    MPVLib.command("seek", String.format(java.util.Locale.US, "%.3f", pos), flags)
+  }
+
   private fun restoreVideoTrackFromAudioModeLocked(expectedGeneration: Long) {
     val restoreVid = audioModeSuspendedVideoTrack
     audioModeSuspendedVideoTrack = null
@@ -2623,13 +2633,11 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
     } else {
       MPVLib.setPropertyString("vid", "auto")
     }
-    if (pendingAudioToVideoKeyframeSyncGeneration == expectedGeneration) {
+    if (pendingAudioToVideoKeyframeSyncGeneration == expectedGeneration ||
+      loadedGeneration == expectedGeneration
+    ) {
       pendingAudioToVideoKeyframeSyncGeneration = null
-      val pos = MPVLib.getPropertyDouble("time-pos")
-      val duration = MPVLib.getPropertyDouble("duration")
-      if (pos != null && pos.isFinite() && pos >= 0.0 && duration != null && duration.isFinite() && duration > 0.0) {
-        MPVLib.command("seek", String.format(java.util.Locale.US, "%.3f", pos), "absolute+exact")
-      }
+      syncVideoKeyframeAfterTrackEnableLocked()
     }
   }
 
@@ -2673,6 +2681,9 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
       .onSuccess {
         suspendedVideoTrack = null
         deferredVideoSelectionGeneration = null
+        // Re-enabling vid mid-GOP leaves inter-frame decoders (VP9/H264) black until the next
+        // keyframe (~5s). Sync cleanly to a keyframe so the video frame draws immediately.
+        syncVideoKeyframeAfterTrackEnableLocked()
         Log.d(TAG, "Restored video track ${suspended.id} after Surface reattachment")
       }.onFailure { error ->
         Log.w(TAG, "Failed to restore video track ${suspended.id} after Surface reattachment", error)

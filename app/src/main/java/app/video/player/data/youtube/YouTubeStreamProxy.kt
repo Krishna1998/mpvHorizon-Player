@@ -43,7 +43,7 @@ class YouTubeStreamProxy(
 ) : NanoHTTPD("127.0.0.1", 0) {
   companion object {
     private const val TAG = "YouTubeStreamProxy"
-    private const val CHUNK_SIZE_BYTES = 2L * 1024L * 1024L
+    private const val CHUNK_SIZE_BYTES = 6L * 1024L * 1024L
     private const val PROBE_END_BYTE = 65_535L
     private const val MAX_CHUNK_RETRIES = 2
     private const val STREAM_TTL_MS = 6L * 60L * 60L * 1000L
