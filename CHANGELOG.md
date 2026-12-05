@@ -2,6 +2,11 @@
 
 These notes are written in plain English and focus on what changed for real use.
 
+## 1.4.2
+
+### 📺 YouTube Watch Sheet Polish
+- **Share Button in Video Watch Sheet:** Replaced the **Ad-Free Stream** / SponsorBlock status pill in `MeeTubeWatchSheet` with a direct **Share** pill button alongside **Save**, **Playlist**, and **Download**, letting you share YouTube video links straight from the Watch Details sheet (while SponsorBlock auto-skip continues running seamlessly during playback).
+
 ## 1.4.1
 
 ### 🐛 UI Bug Fixes
