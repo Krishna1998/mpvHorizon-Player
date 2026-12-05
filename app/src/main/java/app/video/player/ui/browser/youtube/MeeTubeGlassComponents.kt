@@ -20,7 +20,6 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
@@ -89,6 +88,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -100,7 +100,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import app.video.player.R
-import app.video.player.data.youtube.SponsorBlockSegmentDto
 import app.video.player.data.youtube.YouTubeChannelSubscription
 import app.video.player.data.youtube.YouTubeComment
 import app.video.player.data.youtube.YouTubeFeedCategory
@@ -118,6 +117,7 @@ import app.video.player.ui.icons.AppIcon
 import app.video.player.ui.icons.Icon
 import app.video.player.ui.icons.Icons
 import app.video.player.ui.liquidglass.playerGlassSurface
+import app.video.player.ui.player.controls.sharePlaybackItem
 import com.kyant.backdrop.Backdrop
 import com.kyant.shapes.Capsule
 import kotlin.math.absoluteValue
@@ -818,7 +818,6 @@ internal fun MeeTubeWatchSheet(
   resolveError: String?,
   requiresBotVerification: Boolean,
   resolvedStream: YouTubeStreamResult?,
-  sponsorSegments: List<SponsorBlockSegmentDto>,
   config: YouTubeTabConfig,
   resolveAutoQualityOption: (List<YouTubeQualityOption>) -> YouTubeQualityOption?,
   onDismiss: () -> Unit,
@@ -834,6 +833,7 @@ internal fun MeeTubeWatchSheet(
 ) {
   var showDownloadPicker by remember(selected.videoId) { mutableStateOf(false) }
   val reduceMotion = AppMotion.shouldReduceMotion()
+  val context = LocalContext.current
 
   val isCompactPhone = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 600
   ModalBottomSheet(
@@ -990,55 +990,19 @@ internal fun MeeTubeWatchSheet(
             onClick = { showDownloadPicker = !showDownloadPicker },
           )
         }
-        val sbActive = sponsorSegments.isNotEmpty()
-        val sbContainerColor by animateColorAsState(
-          targetValue = if (sbActive) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-          animationSpec = AppMotion.spatial(AppMotion.Effect.Color, AppMotion.Effect.Color),
-          label = "sponsorBadgeBg",
-        )
-        val sbBorderColor by animateColorAsState(
-          targetValue = if (sbActive) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant,
-          animationSpec = AppMotion.spatial(AppMotion.Effect.Color, AppMotion.Effect.Color),
-          label = "sponsorBadgeBorder",
-        )
-        val sbContentColor by animateColorAsState(
-          targetValue = if (sbActive) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-          animationSpec = AppMotion.spatial(AppMotion.Effect.Color, AppMotion.Effect.Color),
-          label = "sponsorBadgeContent",
-        )
-        Surface(
-          shape = Capsule(),
-          color = sbContainerColor,
-          modifier =
-            Modifier
-              .height(38.dp)
-              .animateContentSize()
-              .border(0.75.dp, sbBorderColor, Capsule()),
-        ) {
-          Row(
-            modifier = Modifier.padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-          ) {
-            Icon(
-              imageVector = Icons.RoundedFilled.Bolt,
-              contentDescription = null,
-              tint = sbContentColor,
-              modifier = Modifier.size(16.dp),
+        MeeTubeGlassPillButton(
+          text = "Share",
+          icon = Icons.RoundedFilled.Share,
+          highlighted = false,
+          onClick = {
+            sharePlaybackItem(
+              context = context,
+              item = null,
+              fallbackUri = "https://www.youtube.com/watch?v=${selected.videoId}",
+              fallbackTitle = selected.title,
             )
-            Text(
-              text =
-                when {
-                  !config.sponsorBlockEnabled -> "SponsorBlock OFF"
-                  sponsorSegments.isNotEmpty() -> "SponsorBlock: ${sponsorSegments.size} skipped"
-                  else -> "Ad-Free Stream"
-                },
-              style = MaterialTheme.typography.labelLarge,
-              fontWeight = FontWeight.SemiBold,
-              color = if (sbActive) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSurface,
-            )
-          }
-        }
+          },
+        )
       }
 
       AnimatedVisibility(

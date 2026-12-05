@@ -1335,7 +1335,6 @@ fun YouTubeTabScreen(
       resolveError = uiState.resolveError,
       requiresBotVerification = uiState.requiresBotVerification,
       resolvedStream = uiState.resolvedStream,
-      sponsorSegments = uiState.sponsorSegments,
       config = config,
       resolveAutoQualityOption = viewModel::resolveAutoQualityOption,
       onDismiss = viewModel::closeVideoSheet,
