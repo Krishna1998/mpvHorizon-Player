@@ -2,6 +2,12 @@
 
 These notes are written in plain English and focus on what changed for real use.
 
+## 1.4.1
+
+### 🐛 UI Bug Fixes
+- **Removed Duplicate Landscape Share & Download Buttons:** Fixed the landscape player bottom-right row re-adding automatic unconfigured buttons (such as **Share** and **Download**) that were already shown in the top-right bar, keeping each quick action in a single place.
+- **Cleaner Floating Disc MiniPlayer:** Removed the extra floating **Switch to Video** circle button next to the compact circular disc `MiniPlayer`, leaving just the clean spinning artwork disc (while keeping Video ↔ Audio switching inside the player controls and `InAppMusicPlayer`).
+
 ## 1.4.0
 
 ### 🎵 YouTube Music Hub
