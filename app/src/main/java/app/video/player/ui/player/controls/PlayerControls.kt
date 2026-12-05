@@ -2319,7 +2319,7 @@ fun PlayerControls(
               PlayerButtonTheme {
                 LandscapeControlsRow(
                   leftButtons = bottomLeftButtons,
-                  rightButtons = bottomRightButtons + automaticRightButtons,
+                  rightButtons = bottomRightButtons,
                   playbackWidth = landscapePlaybackWidth,
                   renderButton = renderLandscapeButton,
                   playbackControls = playbackControls,
