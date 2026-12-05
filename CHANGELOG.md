@@ -2,9 +2,18 @@
 
 These notes are written in plain English and focus on what changed for real use.
 
-## Unreleased
+## 1.4.0
 
-### 📺 YouTube Navigation & Controls
+### 🎵 YouTube Music Hub
+- **Full YouTube Music Browsing:** Added a dedicated InnerTube-powered **YouTube Music** experience inside the YouTube **Music** category with **Quick Picks**, **Liked Music** from your signed-in account, mood & genre filter chips, artist/album/playlist collection views, categorized Music Search, and continuous paginated loading.
+
+### ⚡ Faster Stream Loading & Smooth Animations
+- **Faster Ad-Free Stream Resolution:** Eliminated duplicate `/next` metadata requests, pre-warmed `visitorData` (and reused it across InnerTube responses), and decoupled **SponsorBlock**, descriptions, related videos, and caption fallbacks so **Play** and quality chips appear much sooner.
+- **Smooth Track & Sheet Transitions:** Added smooth Next/Previous track transitions across the Audio Player, Video Player (both portrait and landscape title pills), and `MiniPlayer` (artwork crossfades + sliding titles), plus crisp transitions across the **YouTube** tab, **YouTube Music** hub navigation, `MeeTubeWatchSheet`, and floating `MiniPlayer` badges.
+
+### 🔄 Playback, Navigation & Reliability
+- **YouTube Playlist & Audio Handoff Fixes:** Fixed playlist music playback transitions into the `MiniPlayer` and `InAppMusicPlayer` sheet, plus Home Audio & Recently Played card audio-mode playback.
+- **Smart Reopen to YouTube Tab:** When closing and reopening the app while background YouTube video or music playback is active, Horizon Player now opens directly to the **YouTube** tab (and **Music** category for audio tracks) instead of resetting to Home.
 - **Auto-Reveal Top Bar When Scrolling Stops:** Updated the auto-hiding YouTube top bar so that after scrolling down hides it, it automatically slides back into view ~0.5 seconds after scrolling and flinging stop (while still revealing immediately when swiping down).
 
 ## 1.3.3
