@@ -11,7 +11,7 @@ fi
 if grep -qE "was not found in any of the following sources|Could not resolve|Could not GET|Could not HEAD|Connection reset|timed out" "$log_file"; then
   echo "::warning::Transient Gradle resolution failure detected; retrying once with --refresh-dependencies..."
   sleep 5
-  exec ./gradlew "$@" --refresh-dependencies
+  exec ./gradlew "$@" --refresh-dependencies --info
 fi
 
 exit 1
