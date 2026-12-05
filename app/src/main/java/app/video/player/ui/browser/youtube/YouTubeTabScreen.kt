@@ -326,6 +326,7 @@ fun YouTubeTabScreen(
   val handleYouTubeBack =
     isSearching ||
       uiState.activeSearchLabel.isNotBlank() ||
+      uiState.activeMusicCollection != null ||
       uiState.activeChannelPlaylist != null ||
       uiState.selectedPlaylistId != null ||
       uiState.selectedSubscriptionChannelId != null ||
@@ -333,10 +334,19 @@ fun YouTubeTabScreen(
 
   BackHandler(enabled = handleYouTubeBack) {
     when {
+      uiState.activeMusicCollection != null -> {
+        viewModel.closeMusicCollection()
+      }
       isSearching || uiState.activeSearchLabel.isNotBlank() -> {
         isSearching = false
         viewModel.updateSearchQuery("")
-        viewModel.selectCategory(YouTubeFeedCategory.SUBSCRIPTIONS)
+        val returnCat =
+          if (uiState.selectedCategory == YouTubeFeedCategory.MUSIC) {
+            YouTubeFeedCategory.MUSIC
+          } else {
+            YouTubeFeedCategory.SUBSCRIPTIONS
+          }
+        viewModel.selectCategory(returnCat)
       }
       uiState.activeChannelPlaylist != null -> {
         viewModel.closeChannelPlaylist()
@@ -397,6 +407,9 @@ fun YouTubeTabScreen(
               },
         ) {
           if (isSearching) {
+            val isMusicSearch = uiState.selectedCategory == YouTubeFeedCategory.MUSIC
+            val searchPlaceholder =
+              if (isMusicSearch) "Search YouTube Music" else stringResource(R.string.youtube_search_hint)
             InlineSearchBar(
               query = uiState.searchQuery,
               onQueryChange = viewModel::updateSearchQuery,
@@ -406,11 +419,11 @@ fun YouTubeTabScreen(
               },
               modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
               inputFieldModifier = Modifier.focusRequester(searchFocusRequester),
-              placeholder = { Text(stringResource(R.string.youtube_search_hint)) },
+              placeholder = { Text(searchPlaceholder) },
               leadingIcon = {
                 Icon(
                   imageVector = Icons.RoundedFilled.Search,
-                  contentDescription = stringResource(R.string.youtube_search_hint),
+                  contentDescription = searchPlaceholder,
                 )
               },
               trailingIcon = {
@@ -420,7 +433,9 @@ fun YouTubeTabScreen(
                     isSearching = false
                     viewModel.updateSearchQuery("")
                     if (uiState.activeSearchLabel.isNotBlank()) {
-                      viewModel.selectCategory(YouTubeFeedCategory.SUBSCRIPTIONS)
+                      viewModel.selectCategory(
+                        if (isMusicSearch) YouTubeFeedCategory.MUSIC else YouTubeFeedCategory.SUBSCRIPTIONS,
+                      )
                     }
                   },
                 ) {
@@ -443,16 +458,13 @@ fun YouTubeTabScreen(
               onCancelSelection = {},
               onSearchClick = { isSearching = true },
               postSearchActions = {
-                BrowserTopBarActionButton(
-                  icon = viewModeIcon,
-                  contentDescription = "Layout: ${config.viewMode.title}",
-                  onClick = cycleViewMode,
-                )
-                BrowserTopBarActionButton(
-                  icon = Icons.RoundedFilled.Refresh,
-                  contentDescription = stringResource(R.string.youtube_refresh),
-                  onClick = viewModel::refreshCurrent,
-                )
+                if (uiState.selectedCategory != YouTubeFeedCategory.MUSIC) {
+                  BrowserTopBarActionButton(
+                    icon = viewModeIcon,
+                    contentDescription = "Layout: ${config.viewMode.title}",
+                    onClick = cycleViewMode,
+                  )
+                }
               },
               onSettingsClick = viewModel::openSettingsSheet,
               subCategoryContent = {
@@ -465,7 +477,7 @@ fun YouTubeTabScreen(
                 LazyRow(
                   state = chipRowState,
                   modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                  contentPadding = PaddingValues(horizontal = 16.dp),
+                  contentPadding = PaddingValues(horizontal = if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 600) 12.dp else 16.dp),
                   horizontalArrangement = Arrangement.spacedBy(8.dp),
                   verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -523,7 +535,9 @@ fun YouTubeTabScreen(
       val contentTopClearance = padding.calculateTopPadding()
       val bodyPadding = padding.withoutTop()
 
-      val isPullRefreshing = uiState.isLoading && (uiState.videos.isNotEmpty() || uiState.channelPlaylists.isNotEmpty())
+      val isPullRefreshing =
+        uiState.isLoading &&
+          (uiState.videos.isNotEmpty() || uiState.channelPlaylists.isNotEmpty() || uiState.musicHome != null)
       val pullRefreshState = rememberPullToRefreshState()
       val isChannelPlaylistsMode =
         uiState.activeSearchLabel.isBlank() &&
@@ -532,6 +546,28 @@ fun YouTubeTabScreen(
           uiState.channelContentMode == YouTubeChannelContentMode.PLAYLISTS
       val feedBody: @Composable () -> Unit = {
         when {
+          uiState.selectedCategory == YouTubeFeedCategory.MUSIC -> {
+            YouTubeMusicHubContent(
+              uiState = uiState,
+              listState = listState,
+              contentTopClearance = contentTopClearance,
+              bottomClearance = bottomClearance,
+              onDismissBanner = viewModel::dismissStatusBanner,
+              onSelectChip = viewModel::selectMusicChip,
+              onSelectSearchFilter = viewModel::selectMusicSearchFilter,
+              onPlayTracks = { tracks, startIndex, shuffle ->
+                viewModel.playMusicTracks(tracks = tracks, startIndex = startIndex, shuffle = shuffle)
+              },
+              onOpenCollection = viewModel::openMusicCollection,
+              onOpenLikedMusic = viewModel::openLikedMusicCollection,
+              onCloseCollection = viewModel::closeMusicCollection,
+              onLoadMoreHome = viewModel::loadMoreMusicHome,
+              onLoadMoreSearch = viewModel::loadMoreMusicSearch,
+              onLoadMoreCollectionTracks = viewModel::loadMoreMusicCollectionTracks,
+              onOpenTrackMenu = viewModel::openVideoSheet,
+              onRefresh = viewModel::refreshCurrent,
+            )
+          }
           isChannelPlaylistsMode -> {
             val activeChannelPlaylist = uiState.activeChannelPlaylist
             if (activeChannelPlaylist != null) {
@@ -553,20 +589,21 @@ fun YouTubeTabScreen(
               )
             } else {
               val isTablet = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600
+              val horizontalPad = if (isTablet) 14.dp else 12.dp
               if (config.viewMode == YouTubeViewMode.GRID) {
                 LazyVerticalGrid(
                   state = gridState,
-                  columns = if (isTablet) GridCells.Adaptive(minSize = 245.dp) else GridCells.Fixed(2),
+                  columns = GridCells.Adaptive(minSize = if (isTablet) 245.dp else 160.dp),
                   modifier = Modifier.fillMaxSize(),
                   contentPadding =
                     PaddingValues(
-                      start = 14.dp,
-                      end = 14.dp,
+                      start = horizontalPad,
+                      end = horizontalPad,
                       top = contentTopClearance + 8.dp,
                       bottom = bottomClearance,
                     ),
-                  horizontalArrangement = Arrangement.spacedBy(12.dp),
-                  verticalArrangement = Arrangement.spacedBy(12.dp),
+                  horizontalArrangement = Arrangement.spacedBy(if (isTablet) 12.dp else 10.dp),
+                  verticalArrangement = Arrangement.spacedBy(if (isTablet) 12.dp else 10.dp),
                 ) {
                   item(span = { GridItemSpan(maxLineSpan) }, key = "feed_header") {
                     FeedHeaderPreamble(
@@ -1016,6 +1053,7 @@ fun YouTubeTabScreen(
             val isSubscriptionsTab =
               uiState.activeSearchLabel.isBlank() && uiState.selectedCategory == YouTubeFeedCategory.SUBSCRIPTIONS
             val isTablet = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600
+            val horizontalPad = if (isTablet) 14.dp else 12.dp
             val savedVideoIds =
               remember(savedVideos) {
                 savedVideos.mapTo(HashSet(savedVideos.size.coerceAtLeast(1))) { it.videoId }
@@ -1025,17 +1063,17 @@ fun YouTubeTabScreen(
               YouTubeViewMode.GRID -> {
                 LazyVerticalGrid(
                   state = gridState,
-                  columns = if (isTablet) GridCells.Adaptive(minSize = 245.dp) else GridCells.Fixed(2),
+                  columns = if (isTablet) GridCells.Adaptive(minSize = 245.dp) else GridCells.Fixed(1),
                   modifier = Modifier.fillMaxSize(),
                   contentPadding =
                     PaddingValues(
-                      start = 14.dp,
-                      end = 14.dp,
+                      start = horizontalPad,
+                      end = horizontalPad,
                       top = contentTopClearance + 8.dp,
                       bottom = bottomClearance,
                     ),
-                  horizontalArrangement = Arrangement.spacedBy(12.dp),
-                  verticalArrangement = Arrangement.spacedBy(12.dp),
+                  horizontalArrangement = Arrangement.spacedBy(if (isTablet) 12.dp else 10.dp),
+                  verticalArrangement = Arrangement.spacedBy(if (isTablet) 12.dp else 14.dp),
                 ) {
                   item(span = { GridItemSpan(maxLineSpan) }, key = "feed_header") {
                     FeedHeaderPreamble(
@@ -1060,7 +1098,7 @@ fun YouTubeTabScreen(
                     MeeTubeVideoCard(
                       video = video,
                       isSaved = isSaved,
-                      compact = true,
+                      compact = isTablet,
                       channelAvatarUrl = uiState.channelAvatars[video.channelId],
                       watchProgress = uiState.watchProgress[video.videoId],
                       onClick = { viewModel.onVideoCardClick(video) },
@@ -1270,8 +1308,14 @@ fun YouTubeTabScreen(
       onVerifyClick = { viewModel.openVerificationDialog(selected.videoId) },
       onPlayQuality = { video, option ->
         val qualities = uiState.resolvedStream?.qualities.orEmpty()
+        val defaultOption = viewModel.resolveAutoQualityOption(qualities)
         viewModel.closeVideoSheet()
-        viewModel.launchPlayback(video, option, qualities)
+        viewModel.launchPlayback(
+          video = video,
+          quality = option,
+          availableQualities = qualities,
+          rememberSelection = option != defaultOption,
+        )
       },
       onDownloadQuality = viewModel::downloadVideoQuality,
       onLoadComments = { viewModel.loadComments() },
@@ -1384,6 +1428,86 @@ fun YouTubeTabScreen(
             )
           }
         }
+
+        Text(
+          text = "Default Stream Quality",
+          style = MaterialTheme.typography.labelLarge,
+          color = MaterialTheme.colorScheme.primary,
+        )
+        Row(
+          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          val qualityPresets =
+            remember {
+              listOf(
+                -1 to "Auto",
+                360 to "360p",
+                480 to "480p",
+                720 to "720p",
+                1080 to "1080p",
+                1440 to "1440p",
+                2160 to "4K",
+                0 to "Audio Only",
+              )
+            }
+          qualityPresets.forEach { (height, label) ->
+            FilterChip(
+              selected = config.preferredQualityHeight == height,
+              onClick = { viewModel.updateConfig { it.copy(preferredQualityHeight = height) } },
+              label = { Text(label) },
+            )
+          }
+        }
+        YouTubeToggleRow(
+          title = "Remember selected quality",
+          subtitle = "Automatically save your quality choice when switching quality in the player",
+          checked = config.rememberQuality,
+          onCheckedChange = { remember -> viewModel.updateConfig { it.copy(rememberQuality = remember) } },
+        )
+        YouTubeToggleRow(
+          title = "Auto-show video subtitles",
+          subtitle = "Automatically display captions when a YouTube video has subtitles",
+          checked = config.autoShowSubtitles,
+          onCheckedChange = { show -> viewModel.updateConfig { it.copy(autoShowSubtitles = show) } },
+        )
+        YouTubeToggleRow(
+          title = "Sync lyrics for YouTube video & music",
+          subtitle = "Automatically fetch and sync lyrics for YouTube songs and music videos",
+          checked = config.autoSyncLyrics,
+          onCheckedChange = { sync -> viewModel.updateConfig { it.copy(autoSyncLyrics = sync) } },
+        )
+
+        Text(
+          text = "When YouTube Video Goes to Background",
+          style = MaterialTheme.typography.labelLarge,
+          color = MaterialTheme.colorScheme.primary,
+        )
+        Row(
+          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          app.video.player.data.youtube.YouTubeBackgroundBehavior.entries.forEach { behavior ->
+            FilterChip(
+              selected = config.videoBackgroundBehavior == behavior,
+              onClick = { viewModel.updateConfig { it.copy(videoBackgroundBehavior = behavior) } },
+              label = { Text(behavior.label) },
+            )
+          }
+        }
+        Text(
+          text =
+            when (config.videoBackgroundBehavior) {
+              app.video.player.data.youtube.YouTubeBackgroundBehavior.BACKGROUND_AUDIO ->
+                "Audio continues playing when you switch apps or go to Recents."
+              app.video.player.data.youtube.YouTubeBackgroundBehavior.PIP ->
+                "Enters floating Picture-in-Picture window when leaving the player."
+              app.video.player.data.youtube.YouTubeBackgroundBehavior.PAUSE ->
+                "Pauses playback when leaving YouTube video mode."
+            },
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
 
         YouTubeToggleRow(
           title = "Open Watch Details & Description on tap",
@@ -1570,7 +1694,7 @@ private fun FeedHeaderPreamble(
 }
 
 @Composable
-private fun YouTubeStatusBanner(
+internal fun YouTubeStatusBanner(
   banner: String,
   onDismiss: () -> Unit,
 ) {
@@ -1630,7 +1754,7 @@ private fun YouTubeToggleRow(
 }
 
 @Composable
-private fun ChannelLoadMoreFooter(
+internal fun ChannelLoadMoreFooter(
   isLoadingMore: Boolean,
   label: String = "Load more videos",
   onLoadMore: () -> Unit,
@@ -1759,11 +1883,12 @@ private fun YouTubePlaylistRowCard(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+      val isNarrowPhone = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 400
       Box(
         modifier =
           Modifier
-            .width(116.dp)
-            .height(66.dp)
+            .width(if (isNarrowPhone) 100.dp else 116.dp)
+            .height(if (isNarrowPhone) 58.dp else 66.dp)
             .clip(RoundedCornerShape(10.dp)),
         contentAlignment = Alignment.Center,
       ) {

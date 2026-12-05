@@ -184,7 +184,8 @@ fun MiniPlayer(modifier: Modifier = Modifier) {
     }
   val canSwitchToVideo = currentItem?.hasAvailableVideoSource(tracks) == true
 
-  val isMiniPlayerAllowed = isAudioOnlyItem
+  // Allow audio items as well as videos continuing in detached background playback.
+  val isMiniPlayerAllowed = isAudioOnlyItem || isServiceRunning
 
   // A full-player collapse lands here before the service flips to foreground; showing the mini
   // player only after that would make it pop out and slide back in under the finished morph.
@@ -364,8 +365,9 @@ private fun MiniPlayerContent(
     ?: audiobook?.book?.coverUri?.takeIf { it.isNotBlank() }
   val artwork =
     rememberMiniPlayerArtwork(
-      pathOrUri = if (isAudioOnlyItem) coverArtPath else null,
-      artworkUri = if (isAudioOnlyItem) effectiveArtworkUri else null,
+      pathOrUri = if (!isVideoMode) coverArtPath else null,
+      artworkUri = if (!isVideoMode) effectiveArtworkUri else null,
+      isAudio = isAudioOnlyItem,
       title = currentItem?.title,
       artist = currentItem?.artist,
     )
@@ -944,7 +946,7 @@ private fun MiniPlayerContent(
             )
           } else {
             Icon(
-              imageVector = Icons.RoundedFilled.Audiotrack,
+              imageVector = if (isAudioOnlyItem) Icons.RoundedFilled.Audiotrack else Icons.RoundedFilled.Videocam,
               contentDescription = null,
               tint = MaterialTheme.colorScheme.primary,
               modifier = Modifier.size(24.dp),
@@ -977,12 +979,25 @@ private fun MiniPlayerContent(
               val timeInfo = "$posText / $durText"
               if (author != null) "$author • $timeInfo" else timeInfo
             }
+            !isAudioOnlyItem -> {
+              val backgroundLabel = stringResource(R.string.btn_label_background_playback)
+              val stateLabel = stringResource(if (isPlaying) R.string.notification_playing else R.string.downloads_paused)
+              "$backgroundLabel • $stateLabel"
+            }
             else -> stringResource(if (isPlaying) R.string.notification_playing else R.string.downloads_paused)
           }
           Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
           ) {
+            if (!isAudioOnlyItem) {
+              Icon(
+                imageVector = Icons.RoundedFilled.Videocam,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(14.dp),
+              )
+            }
             if (isLoopASet || isLoopBSet) {
               val loopDescription = stringResource(R.string.btn_label_ab_loop)
               AbLoopIcon(
@@ -1149,6 +1164,7 @@ private data class MiniPlayerArtwork(
 private fun rememberMiniPlayerArtwork(
   pathOrUri: String?,
   artworkUri: String?,
+  isAudio: Boolean = true,
   title: String? = null,
   artist: String? = null,
 ): MiniPlayerArtwork? {
@@ -1156,15 +1172,17 @@ private fun rememberMiniPlayerArtwork(
   val repository = koinInject<app.video.player.domain.thumbnail.ThumbnailRepository>()
   val revision by repository.cacheRevision.collectAsState()
   val generator by koinInject<app.video.player.preferences.BrowserPreferences>().thumbnailGenerator.collectAsState()
-  var artwork by remember(pathOrUri, artworkUri, title, artist, generator, revision) { mutableStateOf<MiniPlayerArtwork?>(null) }
+  var artwork by remember(pathOrUri, artworkUri, isAudio, title, artist, generator, revision) {
+    mutableStateOf<MiniPlayerArtwork?>(null)
+  }
 
-  LaunchedEffect(pathOrUri, artworkUri, title, artist, generator, revision) {
+  LaunchedEffect(pathOrUri, artworkUri, isAudio, title, artist, generator, revision) {
     if (pathOrUri.isNullOrBlank() && artworkUri.isNullOrBlank()) {
       artwork = null
       return@LaunchedEffect
     }
     artwork = withContext(Dispatchers.IO) {
-      val replaceEmbedded = repository.browserPreferences.replaceEmbeddedWithOnlineMusicArtwork.get()
+      val replaceEmbedded = isAudio && repository.browserPreferences.replaceEmbeddedWithOnlineMusicArtwork.get()
       if (replaceEmbedded) {
         val cached = repository.onlineMusicArtworkRepository.getCachedArtworkBitmap(pathOrUri, title, artist, 480, 480)
         if (cached != null) {
@@ -1183,7 +1201,7 @@ private fun rememberMiniPlayerArtwork(
         val repoArt = repository.getArtwork(
           source = pathOrUri,
           artworkUri = artworkUri,
-          isAudio = true,
+          isAudio = isAudio,
           widthPx = 480,
           heightPx = 480,
           title = title,
@@ -1223,20 +1241,26 @@ private fun rememberMiniPlayerArtwork(
 
       if (localEmbedded != null) return@withContext localEmbedded
 
-      val cached = repository.onlineMusicArtworkRepository.getCachedArtworkBitmap(pathOrUri, title, artist, 480, 480)
-      if (cached != null) {
-        return@withContext MiniPlayerArtwork(bitmap = cached)
+      if (isAudio) {
+        val cached = repository.onlineMusicArtworkRepository.getCachedArtworkBitmap(pathOrUri, title, artist, 480, 480)
+        if (cached != null) {
+          return@withContext MiniPlayerArtwork(bitmap = cached)
+        }
       }
       null
     }
   }
 
-  LaunchedEffect(pathOrUri, title, artist) {
+  LaunchedEffect(pathOrUri, artworkUri, isAudio, title, artist) {
     if (!pathOrUri.isNullOrBlank()) {
       repository.thumbnailReadyKeys.collect {
         val cached = withContext(Dispatchers.IO) {
-          repository.onlineMusicArtworkRepository.getCachedArtworkBitmap(pathOrUri, title, artist, 480, 480)
-            ?: repository.getArtwork(pathOrUri, artworkUri, isAudio = true, widthPx = 480, heightPx = 480, title = title, artist = artist)
+          val online = if (isAudio) {
+            repository.onlineMusicArtworkRepository.getCachedArtworkBitmap(pathOrUri, title, artist, 480, 480)
+          } else {
+            null
+          }
+          online ?: repository.getArtwork(pathOrUri, artworkUri, isAudio = isAudio, widthPx = 480, heightPx = 480, title = title, artist = artist)
         }
         if (cached != null) {
           artwork = MiniPlayerArtwork(bitmap = cached)

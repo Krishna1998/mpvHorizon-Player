@@ -65,18 +65,55 @@ data class PlaybackSubtitleTrack(
  */
 object MediaUtils {
   fun shouldPlayInMiniPlayerOnly(isAudio: Boolean): Boolean {
-    if (!isAudio) return false
-    if (userScriptRuntimeNeedsReload()) return false
-    val audioPreferences =
-      runCatching { org.koin.core.context.GlobalContext.get().get<app.video.player.preferences.AudioPreferences>() }.getOrNull()
-    if (audioPreferences?.miniPlayerTrackSwitching?.get() != true) return false
-    val sessionState = PlaybackSession.state.value
-    val isServiceActive = MediaPlaybackService.isForegroundActive()
-    val isMiniPlayerVisible = NavigationBarState.isMiniPlayerVisible
-    val isSessionActive =
-      sessionState.phase == PlaybackPhase.READY ||
-        sessionState.phase == PlaybackPhase.BACKGROUND
-    return isServiceActive || isMiniPlayerVisible || isSessionActive
+    // Tapping a song or playlist track should always open the full player rather than getting
+    // trapped switching tracks inside the mini player via the removed miniPlayerTrackSwitching pref.
+    return false
+  }
+
+  fun playAudioQueue(
+    context: Context,
+    queueItems: List<PlaybackItem>,
+    startIndex: Int = 0,
+    launchSource: String = "youtube_music",
+    startPositionSeconds: Double? = null,
+  ) {
+    if (queueItems.isEmpty()) return
+    val selectedIndex = startIndex.coerceIn(queueItems.indices)
+    val selectedItem = queueItems[selectedIndex]
+    if (PlaybackSession.isInitialized &&
+      PlaybackSession.state.value.currentItem?.stableId != selectedItem.stableId
+    ) {
+      PlaybackSession.stop(clearQueue = false)
+    }
+    val token = PreparedPlaybackLaunchStore.stage(queueItems, selectedIndex, isExplicitQueue = true)
+    val launchIntent =
+      Intent(context, PlayerActivity::class.java)
+        .setAction(Intent.ACTION_VIEW)
+        .setDataAndType(Uri.parse(selectedItem.originalUri), "audio/*")
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        .apply {
+          if (context !is android.app.Activity) {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          }
+        }
+        .putExtra("internal_launch", true)
+        .putExtra("is_audio", true)
+        .putExtra("media_library_audio", true)
+        .putExtra("launch_source", launchSource)
+        .putExtra("title", selectedItem.title)
+        .putExtra(PlayerActivity.EXTRA_PREPARED_PLAYBACK_QUEUE, true)
+        .putExtra(PlayerActivity.EXTRA_PREPARED_PLAYBACK_TOKEN, token)
+        .putExtra("playlist_index", selectedIndex)
+        .apply {
+          startPositionSeconds?.takeIf { it.isFinite() && it > 0 }?.let {
+            putExtra(PlayerActivity.EXTRA_START_POSITION_SECONDS, it)
+          }
+        }
+    if (context is android.app.Activity) {
+      startPlayerActivity(context, launchIntent, isAudio = true)
+    } else {
+      context.startActivity(launchIntent)
+    }
   }
 
   fun playInMiniPlayer(
@@ -87,22 +124,37 @@ object MediaUtils {
   ) {
     if (queueItems.isEmpty()) return
     val selectedIndex = startIndex.coerceIn(queueItems.indices)
-    if (userScriptRuntimeNeedsReload()) {
+    if (!PlaybackSession.isInitialized || userScriptRuntimeNeedsReload()) {
       val token = PreparedPlaybackLaunchStore.stage(queueItems, selectedIndex, isExplicitQueue = true)
-      context.startActivity(Intent(context, PlayerActivity::class.java)
-        .setAction(Intent.ACTION_VIEW)
-        .setData(Uri.parse(queueItems[selectedIndex].originalUri))
-        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        .putExtra("internal_launch", true)
-        .putExtra("is_audio", true)
-        .putExtra(PlayerActivity.EXTRA_PREPARED_PLAYBACK_QUEUE, true)
-        .putExtra(PlayerActivity.EXTRA_PREPARED_PLAYBACK_TOKEN, token)
-        .putExtra("playlist_index", selectedIndex)
-        .apply {
-          startPositionSeconds?.takeIf { it.isFinite() && it > 0 }?.let {
-            putExtra(PlayerActivity.EXTRA_START_POSITION_SECONDS, it)
+      val selectedItem = queueItems[selectedIndex]
+      val launchIntent =
+        Intent(context, PlayerActivity::class.java)
+          .setAction(Intent.ACTION_VIEW)
+          .setDataAndType(Uri.parse(selectedItem.originalUri), "audio/*")
+          .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+          .apply {
+            if (context !is android.app.Activity) {
+              addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
           }
-        })
+          .putExtra("internal_launch", true)
+          .putExtra("is_audio", true)
+          .putExtra("media_library_audio", true)
+          .putExtra("launch_source", if (selectedItem.stableId.startsWith("youtube:")) "youtube_music" else "mini_player")
+          .putExtra("title", selectedItem.title)
+          .putExtra(PlayerActivity.EXTRA_PREPARED_PLAYBACK_QUEUE, true)
+          .putExtra(PlayerActivity.EXTRA_PREPARED_PLAYBACK_TOKEN, token)
+          .putExtra("playlist_index", selectedIndex)
+          .apply {
+            startPositionSeconds?.takeIf { it.isFinite() && it > 0 }?.let {
+              putExtra(PlayerActivity.EXTRA_START_POSITION_SECONDS, it)
+            }
+          }
+      if (context is android.app.Activity) {
+        startPlayerActivity(context, launchIntent, isAudio = true)
+      } else {
+        context.startActivity(launchIntent)
+      }
       return
     }
     PlaybackSession.replaceQueue(queueItems, selectedIndex, isExplicitQueue = true)
@@ -274,6 +326,31 @@ object MediaUtils {
       isAudio ||
         videoSource?.isAudio == true ||
         (localPath?.let { File(it).extension.lowercase() in FileTypeUtils.AUDIO_EXTENSIONS } ?: false)
+
+    if (isAudioMedia && playlist.isEmpty() && HttpUtils.isYouTubeUrl(playbackUri)) {
+      val videoId = HttpUtils.extractYouTubeVideoId(playbackUri)
+      val ytItem =
+        PlaybackItem(
+          stableId = videoId?.let { "youtube:$it" } ?: playbackUri.toString(),
+          originalUri = playbackUri.toString(),
+          playableUri = playbackUri.toString(),
+          title = title ?: videoSource?.title?.takeIf { it.isNotBlank() } ?: videoSource?.displayName,
+          artist = playlistArtists.firstOrNull() ?: videoSource?.artist?.takeIf { it.isNotBlank() },
+          mimeType = "audio/*",
+          artworkUri = posterUrl ?: videoSource?.artworkUrl ?: playlistArtworkUrls.firstOrNull(),
+          durationSeconds = playlistDurationsSeconds.firstOrNull()?.takeIf { it > 0 }
+            ?: videoSource?.let { (it.duration / 1000L).toInt().takeIf { d -> d > 0 } },
+          preferAudioMode = true,
+        )
+      playAudioQueue(
+        context = context,
+        queueItems = listOf(ytItem),
+        startIndex = 0,
+        launchSource = launchSource ?: "youtube_music",
+        startPositionSeconds = startPositionSeconds,
+      )
+      return
+    }
 
     val resolvedPosterUrl = posterUrl ?: runCatching {
       if (videoSource != null && !isAudioMedia) {

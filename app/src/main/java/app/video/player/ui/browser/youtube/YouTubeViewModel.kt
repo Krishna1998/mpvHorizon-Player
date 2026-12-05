@@ -20,9 +20,17 @@ import app.video.player.data.youtube.YouTubeAuthHelper
 import app.video.player.data.youtube.YouTubeBotCheckRequiredException
 import app.video.player.data.youtube.YouTubeChannelContentMode
 import app.video.player.data.youtube.YouTubeChannelSubscription
+import app.video.player.data.youtube.YouTubeChapterParser
 import app.video.player.data.youtube.YouTubeComment
 import app.video.player.data.youtube.YouTubeDownloadHelper
 import app.video.player.data.youtube.YouTubeFeedCategory
+import app.video.player.data.youtube.YouTubeMusicChip
+import app.video.player.data.youtube.YouTubeMusicCollection
+import app.video.player.data.youtube.YouTubeMusicCollectionDetail
+import app.video.player.data.youtube.YouTubeMusicHomeData
+import app.video.player.data.youtube.YouTubeMusicSearchData
+import app.video.player.data.youtube.YouTubeMusicSearchFilter
+import app.video.player.data.youtube.YouTubeMusicShelfItem
 import app.video.player.data.youtube.YouTubePlaylist
 import app.video.player.data.youtube.YouTubeQualityOption
 import app.video.player.data.youtube.YouTubeQualityPicker
@@ -37,12 +45,17 @@ import app.video.player.domain.download.AppDownload
 import app.video.player.domain.download.AppDownloadManager
 import app.video.player.domain.playbackstate.repository.PlaybackStateRepository
 import app.video.player.ui.player.PlaybackItem
+import app.video.player.ui.player.effectiveMediaKind
 import app.video.player.ui.player.PlayerActivity
 import app.video.player.ui.player.PreparedPlaybackLaunchStore
+import app.video.player.ui.player.YouTubePlaybackResolveResult
+import app.video.player.ui.player.YouTubePlaybackResolver
 import app.video.player.utils.media.MediaUtils
 import app.video.player.utils.media.PlaybackStateEvents
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -91,6 +104,14 @@ data class YouTubeUiState(
   val channelPlaylists: List<YouTubePlaylist> = emptyList(),
   val channelPlaylistsContinuationToken: String? = null,
   val activeChannelPlaylist: YouTubePlaylist? = null,
+  val musicHome: YouTubeMusicHomeData? = null,
+  val selectedMusicChipParams: String? = null,
+  val musicSearchFilter: YouTubeMusicSearchFilter = YouTubeMusicSearchFilter.ALL,
+  val musicSearchData: YouTubeMusicSearchData? = null,
+  val activeMusicCollection: YouTubeMusicCollection? = null,
+  val musicCollectionDetail: YouTubeMusicCollectionDetail? = null,
+  val isLoadingMusicCollection: Boolean = false,
+  val musicResolvingVideoId: String? = null,
 )
 
 class YouTubeViewModel(
@@ -103,6 +124,7 @@ class YouTubeViewModel(
   private val playbackStateRepository: PlaybackStateRepository by inject()
   private val downloadHelper: YouTubeDownloadHelper by inject()
   private val downloadManager: AppDownloadManager by inject()
+  private val androidCookieJar: app.video.player.network.AndroidCookieJar by inject()
 
   val config: StateFlow<YouTubeTabConfig> = store.config
   val history: StateFlow<List<YouTubeVideoItem>> = store.history
@@ -134,7 +156,10 @@ class YouTubeViewModel(
   private var commentsJob: Job? = null
   private var avatarJob: Job? = null
   private var accountSyncJob: Job? = null
+  private var musicCollectionJob: Job? = null
+  private var musicPlayJob: Job? = null
   private var rawFeedVideos: List<YouTubeVideoItem> = emptyList()
+  private var cachedSubscriptionVideos: List<YouTubeVideoItem> = emptyList()
 
   init {
     repository.regionCode = store.config.value.countryCode
@@ -179,7 +204,22 @@ class YouTubeViewModel(
         }
       }
     }
-    loadSubscriptionsFeed()
+    val activeSession = app.video.player.ui.player.PlaybackSession.state.value
+    val activeItem = activeSession.currentItem
+    val hasActiveYouTubeAudio =
+      activeItem != null &&
+        YouTubePlaybackResolver.isYouTubeItem(activeItem) &&
+        (activeItem.effectiveMediaKind() == app.video.player.ui.player.DeclaredPlaybackMediaKind.AUDIO || activeItem.preferAudioMode) &&
+        (app.video.player.ui.player.MediaPlaybackService.isNotificationOwnerReady() ||
+          app.video.player.ui.player.MediaPlaybackService.isRunning() ||
+          activeSession.phase == app.video.player.ui.player.PlaybackPhase.LOADING ||
+          activeSession.phase == app.video.player.ui.player.PlaybackPhase.READY ||
+          activeSession.phase == app.video.player.ui.player.PlaybackPhase.BACKGROUND)
+    if (hasActiveYouTubeAudio) {
+      selectCategory(YouTubeFeedCategory.MUSIC)
+    } else {
+      loadSubscriptionsFeed()
+    }
     resolveMissingAvatars(store.subscriptions.value.map { it.channelId })
     if (YouTubeAuthHelper.hasAuthenticatedSession()) {
       syncAccountSubscriptions(silent = true)
@@ -269,6 +309,11 @@ class YouTubeViewModel(
 
   fun selectCategory(category: YouTubeFeedCategory) {
     loadMoreJob?.cancel()
+    musicCollectionJob?.cancel()
+    val categoryChanged = _uiState.value.selectedCategory != category || _uiState.value.activeSearchLabel.isNotBlank()
+    if (categoryChanged) {
+      rawFeedVideos = emptyList()
+    }
     _uiState.update {
       it.copy(
         selectedCategory = category,
@@ -280,14 +325,19 @@ class YouTubeViewModel(
         activeChannelPlaylist = null,
         selectedPlaylistId = if (category == YouTubeFeedCategory.PLAYLIST) it.selectedPlaylistId else null,
         isLoadingPlaylist = false,
+        videos = if (categoryChanged) emptyList() else it.videos,
         errorMessage = null,
         channelContinuationToken = null,
         isLoadingMore = false,
+        musicSearchData = null,
+        activeMusicCollection = null,
+        musicCollectionDetail = null,
+        isLoadingMusicCollection = false,
       )
     }
     when (category) {
       YouTubeFeedCategory.SUBSCRIPTIONS -> loadSubscriptionsFeed()
-      YouTubeFeedCategory.MUSIC -> loadMusicFeed()
+      YouTubeFeedCategory.MUSIC -> loadMusicFeed(forceRefresh = _uiState.value.musicHome == null)
       YouTubeFeedCategory.PLAYLIST -> {
         feedJob?.cancel()
         rawFeedVideos = emptyList()
@@ -363,6 +413,7 @@ class YouTubeViewModel(
     _uiState.update {
       it.copy(
         selectedSubscriptionChannelId = channelId,
+        videos = emptyList(),
         channelPlaylists = emptyList(),
         channelPlaylistsContinuationToken = null,
         activeChannelPlaylist = null,
@@ -498,6 +549,13 @@ class YouTubeViewModel(
     val state = _uiState.value
     if (state.activeSearchLabel.isNotBlank()) {
       search(state.activeSearchLabel)
+    } else if (state.selectedCategory == YouTubeFeedCategory.MUSIC) {
+      val activeCol = state.activeMusicCollection
+      if (activeCol != null) {
+        openMusicCollection(activeCol)
+      } else {
+        loadMusicFeed(chipParams = state.selectedMusicChipParams, forceRefresh = true)
+      }
     } else if (state.selectedCategory == YouTubeFeedCategory.SUBSCRIPTIONS) {
       val selectedCh = state.selectedSubscriptionChannelId
       when {
@@ -525,22 +583,69 @@ class YouTubeViewModel(
 
   fun search(queryOverride: String? = null) {
     val q = (queryOverride ?: _uiState.value.searchQuery).trim()
+    val inMusicCategory = _uiState.value.selectedCategory == YouTubeFeedCategory.MUSIC
     if (q.isBlank()) {
-      selectCategory(YouTubeFeedCategory.SUBSCRIPTIONS)
+      selectCategory(if (inMusicCategory) YouTubeFeedCategory.MUSIC else YouTubeFeedCategory.SUBSCRIPTIONS)
       return
     }
     feedJob?.cancel()
     loadMoreJob?.cancel()
+    musicCollectionJob?.cancel()
     _uiState.update {
       it.copy(
         isLoading = true,
         errorMessage = null,
         activeSearchLabel = q,
+        videos = emptyList(),
+        musicSearchData = null,
         activeChannelPlaylist = null,
+        activeMusicCollection = null,
+        musicCollectionDetail = null,
+        isLoadingMusicCollection = false,
         channelContinuationToken = null,
         channelPlaylistsContinuationToken = null,
         isLoadingMore = false,
       )
+    }
+    if (inMusicCategory) {
+      val filter = _uiState.value.musicSearchFilter
+      feedJob =
+        viewModelScope.launch {
+          repository.regionCode = store.config.value.countryCode
+          repository
+            .searchYouTubeMusic(query = q, filter = filter)
+            .onSuccess { data ->
+              val allTracks =
+                buildList {
+                  (data.topResult as? YouTubeMusicShelfItem.Track)?.video?.let(::add)
+                  data.shelves.forEach { shelf ->
+                    shelf.items.mapNotNullTo(this) { (it as? YouTubeMusicShelfItem.Track)?.video }
+                  }
+                }
+              rawFeedVideos = allTracks
+              _uiState.update {
+                it.copy(
+                  isLoading = false,
+                  musicSearchData = data,
+                  videos = allTracks,
+                  errorMessage =
+                    if (data.topResult == null && data.shelves.isEmpty()) {
+                      "No music results found for \"$q\""
+                    } else {
+                      null
+                    },
+                )
+              }
+            }.onFailure { err ->
+              _uiState.update {
+                it.copy(
+                  isLoading = false,
+                  errorMessage = err.message ?: "Failed to search YouTube Music",
+                )
+              }
+            }
+        }
+      return
     }
     feedJob =
       viewModelScope.launch {
@@ -563,7 +668,49 @@ class YouTubeViewModel(
       }
   }
 
-  private fun loadMusicFeed() {
+  fun selectMusicSearchFilter(filter: YouTubeMusicSearchFilter) {
+    if (_uiState.value.musicSearchFilter == filter) return
+    _uiState.update { it.copy(musicSearchFilter = filter) }
+    val activeQ = _uiState.value.activeSearchLabel.ifBlank { _uiState.value.searchQuery }.trim()
+    if (activeQ.isNotBlank()) {
+      search(activeQ)
+    }
+  }
+
+  fun selectMusicChip(chip: YouTubeMusicChip?) {
+    val nextParams =
+      if (chip == null || chip.params == _uiState.value.selectedMusicChipParams) {
+        null
+      } else {
+        chip.params
+      }
+    _uiState.update { it.copy(selectedMusicChipParams = nextParams) }
+    loadMusicFeed(chipParams = nextParams, forceRefresh = true)
+  }
+
+  private fun loadMusicFeed(
+    chipParams: String? = _uiState.value.selectedMusicChipParams,
+    forceRefresh: Boolean = false,
+  ) {
+    val existing = _uiState.value.musicHome
+    val hasSession = YouTubeAuthHelper.hasAuthenticatedSession()
+    if (!forceRefresh && existing != null && chipParams == null && existing.isAuthenticated == hasSession) {
+      val cachedTracks =
+        existing.shelves.flatMap { shelf ->
+          shelf.items.mapNotNull { (it as? YouTubeMusicShelfItem.Track)?.video }
+        }
+      rawFeedVideos = cachedTracks
+      _uiState.update {
+        it.copy(
+          isLoading = false,
+          videos = cachedTracks,
+          errorMessage = null,
+          hasYouTubeSession = hasSession,
+        )
+      }
+      return
+    }
+
     feedJob?.cancel()
     loadMoreJob?.cancel()
     _uiState.update {
@@ -572,28 +719,316 @@ class YouTubeViewModel(
         errorMessage = null,
         channelContinuationToken = null,
         isLoadingMore = false,
+        hasYouTubeSession = hasSession,
       )
     }
     feedJob =
       viewModelScope.launch {
         repository.regionCode = store.config.value.countryCode
         repository
-          .fetchMusicFeedPage()
-          .onSuccess { page ->
-            applyResolvedFeed(
-              items = page.videos,
-              emptyMessage = "No music tracks found for ${store.config.value.countryCode}",
-              shortsHiddenMessage = "No full-length music videos found (Shorts are hidden in YouTube Options)",
-            )
-            _uiState.update { it.copy(channelContinuationToken = page.continuationToken) }
+          .fetchYouTubeMusicHome(
+            chipParams = chipParams,
+            accountPlaylistsFallback = store.accountPlaylists.value,
+          ).onSuccess { data ->
+            val allTracks =
+              buildList {
+                addAll(data.likedSongs)
+                data.shelves.forEach { shelf ->
+                  shelf.items.mapNotNullTo(this) { (it as? YouTubeMusicShelfItem.Track)?.video }
+                }
+              }.distinctBy { it.videoId }
+            rawFeedVideos = allTracks
+            val chipsToKeep =
+              if (chipParams != null && data.chips.isEmpty()) {
+                existing?.chips.orEmpty()
+              } else {
+                data.chips
+              }
+            val mergedData =
+              data.copy(
+                chips = chipsToKeep,
+                likedSongs = data.likedSongs.ifEmpty { if (chipParams != null) existing?.likedSongs.orEmpty() else emptyList() },
+                accountCollections =
+                  data.accountCollections.ifEmpty {
+                    if (chipParams != null) existing?.accountCollections.orEmpty() else emptyList()
+                  },
+              )
+            _uiState.update {
+              it.copy(
+                musicHome = mergedData,
+                videos = allTracks,
+                isLoading = false,
+                errorMessage = null,
+                hasYouTubeSession = data.isAuthenticated,
+              )
+            }
           }.onFailure { err ->
             _uiState.update {
               it.copy(
                 isLoading = false,
-                errorMessage = err.message ?: "Failed to load Music feed",
+                errorMessage = if (it.musicHome == null) err.message ?: "Failed to load YouTube Music" else null,
+                statusBanner = if (it.musicHome != null) err.message ?: "Refresh failed" else it.statusBanner,
               )
             }
           }
+      }
+  }
+
+  fun openLikedMusicCollection() {
+    val liked = _uiState.value.musicHome?.likedSongs.orEmpty()
+    val collection =
+      YouTubeMusicCollection(
+        browseId = "FEmusic_liked_videos",
+        playlistId = "LM",
+        title = "Liked Music",
+        subtitle = "Your YouTube Account Likes",
+        thumbnailUrl = liked.firstOrNull()?.thumbnailUrl.orEmpty(),
+        isFromAccount = true,
+      )
+    openMusicCollection(collection, preloadedTracks = liked)
+  }
+
+  fun openMusicCollection(
+    collection: YouTubeMusicCollection,
+    preloadedTracks: List<YouTubeVideoItem> = emptyList(),
+  ) {
+    musicCollectionJob?.cancel()
+    _uiState.update {
+      it.copy(
+        activeMusicCollection = collection,
+        musicCollectionDetail =
+          YouTubeMusicCollectionDetail(
+            collection = collection,
+            tracks = preloadedTracks,
+          ),
+        isLoadingMusicCollection = true,
+      )
+    }
+    musicCollectionJob =
+      viewModelScope.launch {
+        repository.regionCode = store.config.value.countryCode
+        repository
+          .fetchYouTubeMusicCollectionDetail(collection)
+          .onSuccess { detail ->
+            _uiState.update { state ->
+              if (state.activeMusicCollection?.browseId != collection.browseId) return@update state
+              state.copy(
+                musicCollectionDetail =
+                  if (detail.tracks.isEmpty() && preloadedTracks.isNotEmpty()) {
+                    detail.copy(tracks = preloadedTracks)
+                  } else {
+                    detail
+                  },
+                isLoadingMusicCollection = false,
+              )
+            }
+          }.onFailure { err ->
+            _uiState.update {
+              it.copy(
+                isLoadingMusicCollection = false,
+                statusBanner = "Unable to load ${collection.title}: ${err.message ?: "Unknown error"}",
+              )
+            }
+          }
+      }
+  }
+
+  fun loadMoreMusicCollectionTracks() {
+    val detail = _uiState.value.musicCollectionDetail ?: return
+    val token = detail.continuationToken ?: return
+    if (_uiState.value.isLoadingMore || _uiState.value.isLoadingMusicCollection) return
+    _uiState.update { it.copy(isLoadingMore = true) }
+    loadMoreJob =
+      viewModelScope.launch {
+        repository
+          .fetchYouTubeMusicCollectionDetail(detail.collection, continuationToken = token)
+          .onSuccess { next ->
+            _uiState.update { state ->
+              val current = state.musicCollectionDetail ?: return@update state.copy(isLoadingMore = false)
+              state.copy(
+                musicCollectionDetail =
+                  current.copy(
+                    tracks = (current.tracks + next.tracks).distinctBy { it.videoId },
+                    continuationToken = next.continuationToken,
+                  ),
+                isLoadingMore = false,
+              )
+            }
+          }.onFailure {
+            _uiState.update { it.copy(isLoadingMore = false) }
+          }
+      }
+  }
+
+  fun loadMoreMusicHome() {
+    val home = _uiState.value.musicHome ?: return
+    val token = home.continuationToken ?: return
+    if (_uiState.value.isLoading || _uiState.value.isLoadingMore) return
+    _uiState.update { it.copy(isLoadingMore = true) }
+    loadMoreJob =
+      viewModelScope.launch {
+        repository
+          .fetchYouTubeMusicHomeContinuation(token)
+          .onSuccess { (extraShelves, nextTok) ->
+            _uiState.update { state ->
+              val cur = state.musicHome ?: return@update state.copy(isLoadingMore = false)
+              val combinedShelves =
+                (cur.shelves + extraShelves)
+                  .filter { it.items.isNotEmpty() }
+                  .distinctBy { it.title.ifBlank { it.id } }
+              state.copy(
+                musicHome = cur.copy(shelves = combinedShelves, continuationToken = nextTok),
+                isLoadingMore = false,
+              )
+            }
+          }.onFailure {
+            _uiState.update { it.copy(isLoadingMore = false) }
+          }
+      }
+  }
+
+  fun loadMoreMusicSearch() {
+    val searchData = _uiState.value.musicSearchData ?: return
+    val token = searchData.continuationToken ?: return
+    val activeQ = _uiState.value.activeSearchLabel.trim()
+    if (activeQ.isBlank() || _uiState.value.isLoading || _uiState.value.isLoadingMore) return
+    _uiState.update { it.copy(isLoadingMore = true) }
+    loadMoreJob =
+      viewModelScope.launch {
+        repository
+          .searchYouTubeMusic(query = activeQ, filter = _uiState.value.musicSearchFilter, continuationToken = token)
+          .onSuccess { next ->
+            _uiState.update { state ->
+              val cur = state.musicSearchData ?: return@update state.copy(isLoadingMore = false)
+              state.copy(
+                musicSearchData =
+                  cur.copy(
+                    shelves = cur.shelves + next.shelves,
+                    continuationToken = next.continuationToken,
+                  ),
+                isLoadingMore = false,
+              )
+            }
+          }.onFailure {
+            _uiState.update { it.copy(isLoadingMore = false) }
+          }
+      }
+  }
+
+  fun closeMusicCollection() {
+    musicCollectionJob?.cancel()
+    _uiState.update {
+      it.copy(
+        activeMusicCollection = null,
+        musicCollectionDetail = null,
+        isLoadingMusicCollection = false,
+      )
+    }
+  }
+
+  fun playMusicTracks(
+    tracks: List<YouTubeVideoItem>,
+    startIndex: Int = 0,
+    shuffle: Boolean = false,
+    expandWithRadio: Boolean = true,
+  ) {
+    val cleanTracks = tracks.filter { it.videoId.isNotBlank() }.distinctBy { it.videoId }
+    if (cleanTracks.isEmpty()) return
+    val ordered =
+      if (shuffle) {
+        cleanTracks.shuffled()
+      } else {
+        cleanTracks
+      }
+    val selectedIdx = if (shuffle) 0 else startIndex.coerceIn(ordered.indices)
+    val selectedTrack = ordered[selectedIdx]
+
+    musicPlayJob?.cancel()
+    _uiState.update { it.copy(musicResolvingVideoId = selectedTrack.videoId) }
+    musicPlayJob =
+      viewModelScope.launch {
+        val app = getApplication<Application>()
+        val seedItem =
+          PlaybackItem(
+            stableId = "youtube:${selectedTrack.videoId}",
+            originalUri = "https://www.youtube.com/watch?v=${selectedTrack.videoId}",
+            playableUri = "https://www.youtube.com/watch?v=${selectedTrack.videoId}",
+            title = selectedTrack.title,
+            artist = selectedTrack.channelName,
+            mimeType = "audio/*",
+            artworkUri = selectedTrack.thumbnailUrl,
+            durationSeconds = selectedTrack.durationSeconds.takeIf { it > 0 },
+            preferAudioMode = true,
+          )
+        val (resolvedResult, radioTracks) =
+          withContext(Dispatchers.IO) {
+            coroutineScope {
+              val streamJob =
+                async {
+                  YouTubePlaybackResolver.resolveQueueItemIfNeeded(
+                    context = app,
+                    item = seedItem,
+                    forceRefresh = false,
+                  )
+                }
+              val radioJob =
+                if (expandWithRadio && ordered.size < 60) {
+                  async {
+                    repository.fetchYouTubeMusicRadioNext(selectedTrack.videoId).getOrDefault(emptyList())
+                  }
+                } else {
+                  null
+                }
+              streamJob.await() to radioJob?.await().orEmpty()
+            }
+          }
+        when (resolvedResult) {
+          is YouTubePlaybackResolveResult.Resolved -> {
+            store.recordWatch(selectedTrack)
+            val seenIds = ordered.mapTo(mutableSetOf()) { it.videoId }
+            val extraRadio = radioTracks.filter { it.videoId.isNotBlank() && seenIds.add(it.videoId) }
+            val fullTrackQueue = ordered + extraRadio
+            val updatedQueue =
+              fullTrackQueue
+                .mapIndexed { idx, vid ->
+                  if (idx == selectedIdx) {
+                    resolvedResult.item.copy(
+                      mimeType = "audio/*",
+                      preferAudioMode = true,
+                      artworkUri = resolvedResult.item.artworkUri ?: selectedTrack.thumbnailUrl,
+                    )
+                  } else {
+                    val url = "https://www.youtube.com/watch?v=${vid.videoId}"
+                    PlaybackItem(
+                      stableId = "youtube:${vid.videoId}",
+                      originalUri = url,
+                      playableUri = url,
+                      title = vid.title,
+                      artist = vid.channelName,
+                      mimeType = "audio/*",
+                      artworkUri = vid.thumbnailUrl,
+                      durationSeconds = vid.durationSeconds.takeIf { it > 0 },
+                      preferAudioMode = true,
+                    )
+                  }
+                }
+            _uiState.update { it.copy(musicResolvingVideoId = null) }
+            MediaUtils.playAudioQueue(
+              context = app,
+              queueItems = updatedQueue,
+              startIndex = selectedIdx,
+              launchSource = "youtube_music",
+            )
+          }
+          is YouTubePlaybackResolveResult.Unavailable -> {
+            _uiState.update {
+              it.copy(
+                musicResolvingVideoId = null,
+                statusBanner = "Unable to play \"${selectedTrack.title}\": ${resolvedResult.reason}",
+              )
+            }
+          }
+        }
       }
   }
 
@@ -650,16 +1085,13 @@ class YouTubeViewModel(
 
     val cachedAllSubsFeed =
       if (singleSub == null) {
-        if (rawFeedVideos.isNotEmpty() && _uiState.value.selectedSubscriptionChannelId == null && _uiState.value.activeSearchLabel.isBlank()) {
-          rawFeedVideos
-        } else {
-          store.loadCachedSubscriptionsFeed()
-        }
+        cachedSubscriptionVideos.ifEmpty { store.loadCachedSubscriptionsFeed() }
       } else {
         emptyList()
       }
 
     if (singleSub == null && cachedAllSubsFeed.isNotEmpty()) {
+      cachedSubscriptionVideos = cachedAllSubsFeed
       rawFeedVideos = cachedAllSubsFeed
       _uiState.update {
         it.copy(
@@ -671,8 +1103,10 @@ class YouTubeViewModel(
         )
       }
     } else {
+      rawFeedVideos = emptyList()
       _uiState.update {
         it.copy(
+          videos = emptyList(),
           isLoading = true,
           errorMessage = null,
           channelContinuationToken = null,
@@ -714,6 +1148,7 @@ class YouTubeViewModel(
           repository
             .fetchSubscriptionsFeed(allSubs)
             .onSuccess { items ->
+              cachedSubscriptionVideos = items
               rawFeedVideos = items
               store.saveCachedSubscriptionsFeed(items)
               val filtered = filterShorts(items)
@@ -972,6 +1407,11 @@ class YouTubeViewModel(
     if (hasSession) {
       syncAccountSubscriptions(silent = retryCurrentVideo && selected != null)
       syncAccountPlaylists(silent = true)
+      if (_uiState.value.selectedCategory == YouTubeFeedCategory.MUSIC) {
+        loadMusicFeed(chipParams = _uiState.value.selectedMusicChipParams, forceRefresh = true)
+      } else {
+        _uiState.update { it.copy(musicHome = null) }
+      }
     }
     if (retryCurrentVideo && selected != null) {
       openVideoSheet(selected)
@@ -979,14 +1419,48 @@ class YouTubeViewModel(
   }
 
   fun signOutYouTubeSession() {
-    YouTubeAuthHelper.clearYouTubeCookies()
-    repository.invalidateSessionCaches()
-    store.clearAccountPlaylists()
+    feedJob?.cancel()
+    loadMoreJob?.cancel()
+    accountSyncJob?.cancel()
+    musicCollectionJob?.cancel()
     _uiState.update {
       it.copy(
         hasYouTubeSession = false,
-        statusBanner = "Signed out of YouTube WebView session",
+        musicHome = null,
+        activeMusicCollection = null,
+        musicCollectionDetail = null,
+        statusBanner = "Signing out of YouTube...",
       )
+    }
+    viewModelScope.launch {
+      YouTubeAuthHelper.clearYouTubeCookiesAsync()
+      withContext(Dispatchers.IO) {
+        androidCookieJar.clearYouTubeCookies()
+        runCatching {
+          val cookieFile = app.video.player.network.AndroidCookieJar.playbackCookieFile(getApplication())
+          if (cookieFile.exists()) cookieFile.delete()
+        }
+      }
+      repository.invalidateSessionCaches()
+      store.clearAccountPlaylists()
+      val remainingSession = YouTubeAuthHelper.hasAuthenticatedSession()
+      _uiState.update {
+        it.copy(
+          hasYouTubeSession = remainingSession,
+          musicHome = null,
+          activeMusicCollection = null,
+          musicCollectionDetail = null,
+          statusBanner =
+            if (!remainingSession) {
+              "Signed out of YouTube session"
+            } else {
+              "Could not completely clear YouTube session"
+            },
+        )
+      }
+      if (_uiState.value.selectedCategory == YouTubeFeedCategory.MUSIC) {
+        loadMusicFeed(chipParams = _uiState.value.selectedMusicChipParams, forceRefresh = true)
+      }
     }
   }
 
@@ -1336,7 +1810,11 @@ class YouTubeViewModel(
         ?.qualities
         .orEmpty(),
     resolvedStreamOverride: YouTubeStreamResult? = null,
+    rememberSelection: Boolean = false,
   ) {
+    if (rememberSelection && store.config.value.rememberQuality && !quality.isAudioOnly && quality.height > 0) {
+      store.updateConfig { it.copy(preferredQualityHeight = quality.height) }
+    }
     store.recordWatch(video)
     if (_uiState.value.selectedCategory == YouTubeFeedCategory.HISTORY) {
       rawFeedVideos = store.history.value
@@ -1353,7 +1831,11 @@ class YouTubeViewModel(
     val resolvedUrls = streamProxy.registerQualityUrls(quality)
     val initialVideoQualityLabel =
       if (quality.isAudioOnly) {
-        availableQualities.firstOrNull { !it.isAudioOnly }?.label
+        YouTubePlaybackResolver.pickPreferredVideoQualityLabel(
+          app,
+          availableQualities,
+          store.config.value.preferredQualityHeight,
+        )
       } else {
         quality.label
       }
@@ -1374,12 +1856,26 @@ class YouTubeViewModel(
         selectedYoutubeQualityLabel = quality.label,
         youtubeCaptions = activeStream?.captions.orEmpty(),
         youtubeDescription = description,
+        youtubeChapters =
+          activeStream?.chapters
+            .orEmpty()
+            .ifEmpty {
+              YouTubeChapterParser.parse(
+                description = description,
+                durationSeconds = video.durationSeconds,
+              )
+            },
         preferAudioMode = quality.isAudioOnly,
         preferredYoutubeVideoQualityLabel = initialVideoQualityLabel,
       )
 
     if (quality.isAudioOnly) {
-      MediaUtils.playInMiniPlayer(app, listOf(primaryItem), startIndex = 0)
+      MediaUtils.playAudioQueue(
+        context = app,
+        queueItems = listOf(primaryItem),
+        startIndex = 0,
+        launchSource = "youtube_tab",
+      )
       return
     }
 
@@ -1495,7 +1991,7 @@ class YouTubeViewModel(
   }
 
   fun resolveAutoQualityOption(options: List<YouTubeQualityOption>): YouTubeQualityOption? =
-    pickAutoQuality(options)
+    pickPreferredQuality(options, store.config.value.preferredQualityHeight)
 
   private fun pickPreferredQuality(
     options: List<YouTubeQualityOption>,

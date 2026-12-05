@@ -29,6 +29,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
@@ -42,7 +45,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -663,6 +668,7 @@ private fun CoverArtCardImage(
   val finalBitmap = bitmap ?: remoteBitmap
   val imageBitmap = remember(finalBitmap) { finalBitmap?.asImageBitmap() }
   val animatedDrawable = rememberMotionArtworkDrawable(motionArtwork)
+  val reduceMotion = AppMotion.playerReducedMotion()
 
   Box(Modifier.fillMaxSize()) {
     if (animatedDrawable != null) {
@@ -672,24 +678,33 @@ private fun CoverArtCardImage(
         fit = contentScale == ContentScale.Fit,
         modifier = Modifier.fillMaxSize(),
       )
-    } else if (imageBitmap != null) {
-      Image(
-        bitmap = imageBitmap,
-        contentDescription = null,
-        contentScale = contentScale,
-        modifier = Modifier.fillMaxSize(),
-      )
     } else {
-      Box(
+      Crossfade(
+        targetState = imageBitmap,
+        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 220, easing = FastOutSlowInEasing),
+        label = "coverArtDecodeFade",
         modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center,
-      ) {
-        Icon(
-          imageVector = Icons.RoundedFilled.Audiotrack,
-          contentDescription = null,
-          tint = MaterialTheme.colorScheme.onSurfaceVariant,
-          modifier = Modifier.size(64.dp),
-        )
+      ) { targetImg ->
+        if (targetImg != null) {
+          Image(
+            bitmap = targetImg,
+            contentDescription = null,
+            contentScale = contentScale,
+            modifier = Modifier.fillMaxSize(),
+          )
+        } else {
+          Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              imageVector = Icons.RoundedFilled.Audiotrack,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.size(64.dp),
+            )
+          }
+        }
       }
     }
   }
@@ -766,6 +781,7 @@ fun AudioPlayerControls(
   val currentPath by PlaybackSession.propString["path"].collectAsState()
   val currentStreamFilename by PlaybackSession.propString["stream-open-filename"].collectAsState()
   val mediaPath = currentPath?.takeIf { it.isNotBlank() } ?: currentStreamFilename
+  val youtubeDownloadController = rememberYouTubePlayerDownloadController()
   val currentMediaSource =
     currentItem?.originalUri?.takeIf { it.isNotBlank() }
       ?: currentItem?.playableUri?.takeIf { it.isNotBlank() }
@@ -1286,21 +1302,29 @@ fun AudioPlayerControls(
   ) {
     // 1. Full-Screen Ambient Blurred Canvas (Option B: Dual-Layer Ambient Canvas)
     if (immersiveArtworkEnabled && ambientImageBitmap != null) {
+      val reduceMotionAmbient = AppMotion.playerReducedMotion()
       Box(modifier = Modifier.fillMaxSize()) {
-        Image(
-          bitmap = ambientImageBitmap,
-          contentDescription = null,
-          contentScale = ContentScale.Crop,
-          modifier =
-            Modifier
-              .fillMaxSize()
-              .graphicsLayer {
-                scaleX = 1.30f
-                scaleY = 1.30f
-                compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
-              }
-              .blur(36.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded),
-        )
+        Crossfade(
+          targetState = ambientImageBitmap,
+          animationSpec = tween(durationMillis = if (reduceMotionAmbient) 0 else 420, easing = FastOutSlowInEasing),
+          label = "ambientCanvasCrossfade",
+          modifier = Modifier.fillMaxSize(),
+        ) { targetAmbient ->
+          Image(
+            bitmap = targetAmbient,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier =
+              Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                  scaleX = 1.30f
+                  scaleY = 1.30f
+                  compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
+                }
+                .blur(36.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded),
+          )
+        }
         // High-contrast atmospheric scrim: dark tone in dark mode, light frosted tone in light mode
         val scrimBase = if (isDarkTheme) Color.Black else MaterialTheme.colorScheme.surface
         val scrimAlphas = if (isDarkTheme) {
@@ -1521,6 +1545,22 @@ fun AudioPlayerControls(
     val animatableOffsetX = remember { Animatable(0f) }
     val coroutineScope = rememberCoroutineScope()
     val haptic = rememberAppHaptics()
+    val currentTrackAnimationKey =
+      currentItem?.queueEntryId?.toString()
+        ?: currentItem?.stableId
+        ?: mediaPath
+        ?: ""
+    val queueState by PlaybackSession.queue.collectAsStateWithLifecycle()
+    val currentQueueIndex = queueState.currentIndex
+    var skipDirection by remember { mutableIntStateOf(1) }
+    var prevTrackedIndex by remember { mutableIntStateOf(currentQueueIndex) }
+    val lastSwipeCommitUptimeMs = remember { longArrayOf(0L) }
+    LaunchedEffect(currentQueueIndex) {
+      if (currentQueueIndex >= 0 && prevTrackedIndex >= 0 && currentQueueIndex != prevTrackedIndex) {
+        skipDirection = if (currentQueueIndex < prevTrackedIndex) -1 else 1
+      }
+      prevTrackedIndex = currentQueueIndex
+    }
 
     val nextItem = remember(filteredPlaylist, mediaPath) {
       val idx = filteredPlaylist.indexOfFirst { it.isPlaying || it.path == mediaPath || it.uri.toString() == mediaPath }
@@ -1708,6 +1748,8 @@ fun AudioPlayerControls(
                           animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.85f),
                         )
                         activeCoverOverride = swipeNextCoverBitmap
+                        skipDirection = 1
+                        lastSwipeCommitUptimeMs[0] = android.os.SystemClock.uptimeMillis()
                         animatableOffsetX.snapTo(0f)
                         if (viewModel.hasPlaylistSupport()) {
                           viewModel.playNext()
@@ -1721,6 +1763,8 @@ fun AudioPlayerControls(
                           animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.85f),
                         )
                         activeCoverOverride = swipePrevCoverBitmap
+                        skipDirection = -1
+                        lastSwipeCommitUptimeMs[0] = android.os.SystemClock.uptimeMillis()
                         animatableOffsetX.snapTo(0f)
                         if (viewModel.hasPlaylistSupport()) {
                           viewModel.playPrevious()
@@ -1889,12 +1933,41 @@ fun AudioPlayerControls(
                     },
                   ),
               ) {
-                CoverArtCardImage(
-                  bitmap = activeCoverOverride ?: albumArtBitmap,
-                  artworkUrl = currentArtworkUri?.takeUnless { isLocalArtworkSource(currentMediaSource) },
-                  contentScale = if (isAudiobook) ContentScale.Fit else ContentScale.Crop,
-                  isPlaying = isPlaying,
-                )
+                val reduceCoverMotion = AppMotion.playerReducedMotion()
+                AnimatedContent(
+                  targetState =
+                    Triple(
+                      currentTrackAnimationKey,
+                      activeCoverOverride ?: albumArtBitmap,
+                      currentArtworkUri?.takeUnless { isLocalArtworkSource(currentMediaSource) },
+                    ),
+                  contentKey = { it.first },
+                  transitionSpec = {
+                    val fromSwipe = android.os.SystemClock.uptimeMillis() - lastSwipeCommitUptimeMs[0] < 350L
+                    if (fromSwipe || reduceCoverMotion) {
+                      EnterTransition.None togetherWith ExitTransition.None
+                    } else {
+                      val dir = if (skipDirection >= 0) 1 else -1
+                      (slideInHorizontally(animationSpec = tween(320, easing = FastOutSlowInEasing)) { w -> (w * 0.28f * dir).roundToInt() } +
+                        fadeIn(animationSpec = tween(260, easing = FastOutSlowInEasing)) +
+                        scaleIn(initialScale = 0.94f, animationSpec = tween(300, easing = FastOutSlowInEasing)))
+                        .togetherWith(
+                          slideOutHorizontally(animationSpec = tween(260, easing = FastOutSlowInEasing)) { w -> -(w * 0.28f * dir).roundToInt() } +
+                            fadeOut(animationSpec = tween(200, easing = FastOutSlowInEasing)) +
+                            scaleOut(targetScale = 0.94f, animationSpec = tween(260, easing = FastOutSlowInEasing)),
+                        )
+                    }
+                  },
+                  label = "audioCoverTrackTransition",
+                  modifier = Modifier.fillMaxSize(),
+                ) { (_, targetBitmap, targetUrl) ->
+                  CoverArtCardImage(
+                    bitmap = targetBitmap,
+                    artworkUrl = targetUrl,
+                    contentScale = if (isAudiobook) ContentScale.Fit else ContentScale.Crop,
+                    isPlaying = isPlaying,
+                  )
+                }
               }
             }
 
@@ -1954,30 +2027,56 @@ fun AudioPlayerControls(
             audiobook?.book?.title ?: cleanSongTitle(lastValidTitle, displayArtist)
           }
 
-        // 1. Song Title Only
-        Text(
-          text = displayTitle,
-          style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold),
-          fontFamily = fontFamilyForText(displayTitle),
-          color = MaterialTheme.colorScheme.onSurface,
-          textAlign = TextAlign.Center,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-          modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
-        )
-        Spacer(modifier = Modifier.height(2.dp))
+        val reduceMetadataMotion = AppMotion.playerReducedMotion()
+        AnimatedContent(
+          targetState = Triple(currentTrackAnimationKey, displayTitle, displayArtist),
+          contentKey = { it.first },
+          transitionSpec = {
+            if (reduceMetadataMotion) {
+              EnterTransition.None togetherWith ExitTransition.None
+            } else {
+              val dir = if (skipDirection >= 0) 1 else -1
+              (slideInHorizontally(animationSpec = tween(260, easing = FastOutSlowInEasing)) { w -> (w * 0.14f * dir).roundToInt() } +
+                fadeIn(animationSpec = tween(240, easing = FastOutSlowInEasing)))
+                .togetherWith(
+                  slideOutHorizontally(animationSpec = tween(180, easing = FastOutSlowInEasing)) { w -> -(w * 0.14f * dir).roundToInt() } +
+                    fadeOut(animationSpec = tween(160, easing = FastOutSlowInEasing)),
+                )
+            }
+          },
+          label = "audioTrackMetadataTransition",
+          modifier = Modifier.fillMaxWidth(),
+        ) { (_, slotTitle, slotArtist) ->
+          Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+          ) {
+            // 1. Song Title Only
+            Text(
+              text = slotTitle,
+              style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold),
+              fontFamily = fontFamilyForText(slotTitle),
+              color = MaterialTheme.colorScheme.onSurface,
+              textAlign = TextAlign.Center,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
+            )
+            Spacer(modifier = Modifier.height(2.dp))
 
-        // 2. Singer / Artist Name
-        Text(
-          text = displayArtist,
-          style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
-          fontFamily = fontFamilyForText(displayArtist),
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          textAlign = TextAlign.Center,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-          modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
-        )
+            // 2. Singer / Artist Name
+            Text(
+              text = slotArtist,
+              style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+              fontFamily = fontFamilyForText(slotArtist),
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              textAlign = TextAlign.Center,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
+            )
+          }
+        }
         Spacer(modifier = Modifier.height(2.dp))
 
         // 3. Track Info | A-B Loop Control
@@ -2137,12 +2236,65 @@ fun AudioPlayerControls(
                 }
               }
             }
+            if (currentItem != null || !currentMediaSource.isNullOrBlank() || !mediaPath.isNullOrBlank()) {
+              ReactiveIconButton(
+                onClick = {
+                  actionHaptics.confirm()
+                  sharePlaybackItem(
+                    context = context,
+                    item = currentItem,
+                    fallbackUri = currentMediaSource ?: mediaPath,
+                    fallbackTitle = displayTitle,
+                  )
+                },
+                modifier =
+                  Modifier
+                    .audioGlassSurface(
+                      shape = CircleShape,
+                      containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.45f),
+                      highlightAlpha = 0.28f,
+                      elevation = 3.dp,
+                    )
+                    .size(34.dp * audioButtonScale),
+              ) {
+                Icon(
+                  imageVector = Icons.RoundedFilled.Share,
+                  contentDescription = "Share",
+                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.size(18.dp * audioButtonScale),
+                )
+              }
+            }
           }
 
           Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
           ) {
+            if (currentItem != null && app.video.player.ui.player.YouTubePlaybackResolver.isYouTubeItem(currentItem)) {
+              ReactiveIconButton(
+                onClick = {
+                  actionHaptics.confirm()
+                  youtubeDownloadController.triggerDownload(currentItem)
+                },
+                modifier =
+                  Modifier
+                    .audioGlassSurface(
+                      shape = CircleShape,
+                      containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.45f),
+                      highlightAlpha = 0.28f,
+                      elevation = 3.dp,
+                    )
+                    .size(40.dp * audioButtonScale),
+              ) {
+                Icon(
+                  imageVector = Icons.RoundedFilled.Download,
+                  contentDescription = "Download",
+                  tint = MaterialTheme.colorScheme.onSurface,
+                  modifier = Modifier.size(22.dp * audioButtonScale),
+                )
+              }
+            }
 
             // Favorite Button (right before Add to Playlist)
             ReactiveIconButton(
@@ -2614,6 +2766,7 @@ fun AudioPlayerControls(
           }
         ReactiveIconButton(
           onClick = {
+            skipDirection = -1
             if (isAudiobook) viewModel.stepPlaybackChapter(-1) else viewModel.playPrevious()
           },
           enabled = prevEnabled,
@@ -2697,6 +2850,7 @@ fun AudioPlayerControls(
         }
         ReactiveIconButton(
           onClick = {
+            skipDirection = 1
             if (isAudiobook) viewModel.stepPlaybackChapter(1) else viewModel.playNext()
           },
           enabled = nextEnabled,

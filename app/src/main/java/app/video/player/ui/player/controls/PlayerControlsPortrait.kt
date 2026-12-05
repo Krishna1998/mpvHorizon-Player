@@ -110,21 +110,11 @@ fun TopPlayerControlsPortrait(
                   height = titleHeight,
                   horizontalPadding = 14.dp,
                 ) {
-                  Text(
-                    mediaTitle ?: "",
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f, fill = false).playerTitleMarquee(),
+                  AnimatedVideoTitleRow(
+                    mediaTitle = mediaTitle,
+                    playlistInfo = viewModel.getPlaylistInfo(),
+                    playlistColor = LocalContentColor.current.copy(alpha = 0.7f),
                   )
-                  viewModel.getPlaylistInfo()?.let { playlistInfo ->
-                    Text(
-                      " • $playlistInfo",
-                      maxLines = 1,
-                      style = MaterialTheme.typography.bodySmall,
-                      color = LocalContentColor.current.copy(alpha = 0.7f),
-                    )
-                  }
                 }
               } else {
                 val titleInteractionSource =
@@ -149,21 +139,11 @@ fun TopPlayerControlsPortrait(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.heightIn(min = titleHeight).padding(horizontal = 14.dp, vertical = 4.dp),
                   ) {
-                    Text(
-                      mediaTitle ?: "",
-                      maxLines = 1,
-                      overflow = TextOverflow.Ellipsis,
-                      style = MaterialTheme.typography.titleMedium,
-                      modifier = Modifier.weight(1f, fill = false).playerTitleMarquee(),
+                    AnimatedVideoTitleRow(
+                      mediaTitle = mediaTitle,
+                      playlistInfo = viewModel.getPlaylistInfo(),
+                      playlistColor = LocalContentColor.current.copy(alpha = 0.7f),
                     )
-                    viewModel.getPlaylistInfo()?.let { playlistInfo ->
-                      Text(
-                        " • $playlistInfo",
-                        maxLines = 1,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = LocalContentColor.current.copy(alpha = 0.7f),
-                      )
-                    }
                   }
                 }
               }

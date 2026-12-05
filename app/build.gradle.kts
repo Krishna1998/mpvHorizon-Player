@@ -345,7 +345,8 @@ fun runCommand(command: String): String? =
     val parts = command.split(' ')
     val process =
       ProcessBuilder(parts)
-        .redirectErrorStream(true)
+        .directory(rootProject.projectDir)
+        .redirectErrorStream(false)
         .start()
 
     val output =
@@ -354,8 +355,7 @@ fun runCommand(command: String): String? =
         .readText()
         .trim()
 
-    process.waitFor()
-    output.ifEmpty { null }
+    if (process.waitFor() == 0) output.ifEmpty { null } else null
   } catch (e: Exception) {
     null
   }

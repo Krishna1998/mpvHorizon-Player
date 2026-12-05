@@ -619,28 +619,37 @@ object FolderListScreen : Screen {
     val canBrowseSelectedFolders = BuildConfig.SCOPED_STORAGE_ONLY && includeSelectedFolders &&
       selectedTreeUris.isNotEmpty()
 
+    val onboardingCompleted by browserPreferences.onboardingCompleted.collectAsState()
+    val hasStoragePermission = permissionState.status == PermissionStatus.Granted
     var isPermissionSetupCompleted by androidx.compose.runtime.saveable.rememberSaveable {
-      androidx.compose.runtime.mutableStateOf(
-        permissionState.status == PermissionStatus.Granted || browserPreferences.onboardingCompleted.get(),
-      )
+      androidx.compose.runtime.mutableStateOf(onboardingCompleted)
     }
+    val effectiveSetupCompleted = isPermissionSetupCompleted || onboardingCompleted
 
-    // After onboarding the app is fully usable; missing storage only shows an in-place prompt.
-    LaunchedEffect(permissionState.status, isPermissionSetupCompleted) {
-      app.video.player.ui.browser.MainScreen.updatePermissionState(
-        isDenied = !isPermissionSetupCompleted,
-      )
+    LaunchedEffect(onboardingCompleted) {
+      if (onboardingCompleted) {
+        isPermissionSetupCompleted = true
+      }
     }
 
     // Update NavigationBarState synchronously when selection mode changes
     app.video.player.ui.browser.NavigationBarSelectionEffect(selectionManager.isInSelectionMode)
 
     val isNavigationPageActive = app.video.player.ui.utils.LocalNavigationPageActive.current
+
+    // After onboarding the app is fully usable; missing storage only shows an in-place prompt.
+    LaunchedEffect(isNavigationPageActive, permissionState.status, effectiveSetupCompleted) {
+      if (isNavigationPageActive) {
+        app.video.player.ui.browser.MainScreen.updatePermissionState(
+          isDenied = !effectiveSetupCompleted,
+        )
+      }
+    }
     // Measure a usable library (including empty/error/permission screens), not just first compose.
     // An offscreen pager page must not delay another destination's fully-drawn report.
     androidx.activity.compose.ReportDrawnWhen {
-      !isNavigationPageActive || !isPermissionSetupCompleted ||
-        (permissionState.status != PermissionStatus.Granted && !canBrowseSelectedFolders) ||
+      !isNavigationPageActive || !effectiveSetupCompleted ||
+        (!hasStoragePermission && !canBrowseSelectedFolders) ||
         hasCompletedInitialLoad
     }
     // The Folder tab owns its hidden-folder refresh; visiting Library must never be required
@@ -980,7 +989,7 @@ object FolderListScreen : Screen {
             .then(if (embedded) Modifier else topBarSourceModifier)
             .padding(padding.withoutTop()),
         ) {
-          if ((isPermissionSetupCompleted && permissionState.status == PermissionStatus.Granted) || canBrowseSelectedFolders) {
+          if ((effectiveSetupCompleted && hasStoragePermission) || canBrowseSelectedFolders) {
               if (effectiveIsSearching) {
                 // Show search results
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -1106,7 +1115,7 @@ object FolderListScreen : Screen {
                   audioOnly = audioOnly,
                 )
               }
-          } else if (isPermissionSetupCompleted) {
+          } else if (effectiveSetupCompleted) {
             app.video.player.ui.browser.states.StoragePermissionPrompt(
               onRequestPermission = { permissionState.launchPermissionRequest() },
             )

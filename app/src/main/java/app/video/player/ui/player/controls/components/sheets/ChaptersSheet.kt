@@ -66,6 +66,7 @@ fun ChaptersSheet(
   onClick: (Segment) -> Unit,
   onDismissRequest: () -> Unit,
   modifier: Modifier = Modifier,
+  hasSourceChapters: Boolean = false,
   itemActions: @Composable (Segment) -> Unit = {},
 ) {
   val listState = rememberLazyListState()
@@ -80,7 +81,7 @@ fun ChaptersSheet(
   val isAudiobook = app.video.player.ui.player.PlaybackSession.state.collectAsStateWithLifecycle().value.currentItem?.audiobook != null
   PlayerSheet(
     onDismissRequest,
-    title = stringResource(if (isAudiobook) R.string.audiobook_chapters else R.string.btn_label_bookmarks),
+    title = stringResource(if (isAudiobook || hasSourceChapters) R.string.audiobook_chapters else R.string.btn_label_bookmarks),
   ) {
     LazyColumn(
       modifier = modifier.fillMaxWidth(),

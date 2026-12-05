@@ -115,6 +115,8 @@ class LyricsRepository(
       )
     private val SEGMENT_DELIMITER_REGEX = Regex("""\s*[|｜¦/／]\s*""")
     private val HYPHEN_DELIMITER_REGEX = Regex("""\s*[-–—－]\s*""")
+    private val ARTIST_SPLIT_REGEX = Regex("""\s*(?:,|&|;|\bx\b|×|/)\s*""", RegexOption.IGNORE_CASE)
+    private val TOPIC_SUFFIX_REGEX = Regex("""\s*(?:[-–—－]\s*Topic|\bVEVO\b)\s*$""", RegexOption.IGNORE_CASE)
     private val UNKNOWN_ARTISTS = setOf("", "unknown", "unknown artist", "<unknown>", "various artists", "various")
     private val YOUTUBE_VIDEO_REGEX =
       Regex(
@@ -122,7 +124,7 @@ class LyricsRepository(
       )
 
     /** How many title/artist guesses a lookup hands the providers. */
-    private const val MAX_REFS = 8
+    private const val MAX_REFS = 12
 
     /**
      * Longest the lookup will wait to find out which recording this is.
@@ -208,10 +210,21 @@ class LyricsRepository(
   }
 
   private fun cleanArtist(artist: String?): String {
-    val raw = artist?.trim().orEmpty()
+    val raw = artist?.trim().orEmpty().replace(TOPIC_SUFFIX_REGEX, "").trim()
     if (raw.lowercase() in UNKNOWN_ARTISTS) return ""
     return raw.split(" feat.", " ft.", " featuring", " Feat.", " Ft.", " feat ", " ft ").first().trim()
   }
+
+  private fun primaryArtist(artist: String): String =
+    artist
+      .split(ARTIST_SPLIT_REGEX)
+      .firstOrNull()
+      ?.trim()
+      .takeIf { !it.isNullOrBlank() && !isLikelyChannelOrLabel(it) }
+      .orEmpty()
+
+  private fun stripAllBrackets(title: String): String =
+    YOUTUBE_NOISE_REGEX.replace(BRACKETED_REGEX.replace(title, "").trim(), "").trim()
 
   private fun isLikelyChannelOrLabel(artist: String?): Boolean {
     val lower = artist?.trim().orEmpty().lowercase()
@@ -248,6 +261,8 @@ class LyricsRepository(
 
     val cleanRawArtist = cleanArtist(rawArtist)
     val metadataArtist = if (isLikelyChannelOrLabel(cleanRawArtist)) "" else cleanRawArtist
+    val leadArtist = if (metadataArtist.isNotBlank()) primaryArtist(metadataArtist) else ""
+    val unbracketedTitle = stripAllBrackets(firstSeg).takeIf { it.isNotBlank() && it != primaryTitle }
 
     val refs = LinkedHashMap<String, TrackRef>()
 
@@ -262,6 +277,13 @@ class LyricsRepository(
     }
 
     if (metadataArtist.isNotBlank()) add(primaryTitle, metadataArtist)
+    if (leadArtist.isNotBlank() && leadArtist != metadataArtist) {
+      add(primaryTitle, leadArtist)
+    }
+    if (unbracketedTitle != null) {
+      if (metadataArtist.isNotBlank()) add(unbracketedTitle, metadataArtist)
+      if (leadArtist.isNotBlank()) add(unbracketedTitle, leadArtist)
+    }
 
     if (firstSeg.contains(HYPHEN_DELIMITER_REGEX)) {
       val parts = firstSeg.split(HYPHEN_DELIMITER_REGEX, limit = 2)

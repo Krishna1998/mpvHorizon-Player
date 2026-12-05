@@ -1038,12 +1038,27 @@ class PlayerViewModel(
    * chapters for audiobooks. Saved bookmarks are deliberately excluded, so anything deriving a
    * chapter name from this can't feed a bookmark's own title back into the next one.
    */
-  private val sourceChapters: StateFlow<List<dev.vivvvek.seeker.Segment>> =
+  val sourceChapters: StateFlow<List<dev.vivvvek.seeker.Segment>> =
     combine(chapters, AudiobookPlayback.book, AudiobookPlayback.chapters, PlaybackSession.state) { native, book, bookChapters, state ->
       val item = state.currentItem
-      if (item?.audiobook == null) native
-      else if (book?.book?.id != item.audiobook.bookId) emptyList()
-      else bookChapters.map { dev.vivvvek.seeker.Segment(it.title, it.bookStartMs / 1000f) }
+      when {
+        item?.audiobook != null ->
+          if (book?.book?.id != item.audiobook.bookId) emptyList()
+          else bookChapters.map { dev.vivvvek.seeker.Segment(it.title, it.bookStartMs / 1000f) }
+        native.isNotEmpty() -> native
+        else -> {
+          val ytChapters =
+            item?.youtubeChapters
+              .orEmpty()
+              .ifEmpty {
+                app.video.player.data.youtube.YouTubeChapterParser.parse(
+                  description = item?.youtubeDescription.orEmpty(),
+                  durationSeconds = item?.durationSeconds ?: 0,
+                )
+              }
+          ytChapters.map { dev.vivvvek.seeker.Segment(it.title, it.startMs / 1000f) }
+        }
+      }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, persistentListOf())
 
   val playbackChapters: StateFlow<List<dev.vivvvek.seeker.Segment>> =
@@ -1195,10 +1210,16 @@ class PlayerViewModel(
    * the panel still held the previous song's lyrics. This is called when the track changes
    * and when the screen resumes, and does nothing if the lyrics already belong to this file.
    */
+  private fun shouldAutoLoadLyrics(): Boolean {
+    if (isAudioOnly.value) return true
+    val item = PlaybackSession.state.value.currentItem ?: return false
+    return YouTubePlaybackResolver.isYouTubeItem(item) && youTubeTabStore.config.value.autoSyncLyrics
+  }
+
   fun syncLyricsWithPlayback() {
     // A collapsed in-app sheet must not fetch lyrics for playback it is not showing.
     if (hostedInBrowser && !_isMpvCoreReady.value) return
-    if (!isAudioOnly.value) return
+    if (!shouldAutoLoadLyrics()) return
     val path = currentLyricsPath() ?: return
     if (path == lyricsStatePath) return
     lyricsLoadJob?.cancel()
@@ -2531,7 +2552,7 @@ fun restartFromBeginning() {
           // chapter-list and duration are independent mpv properties. A chapter list can arrive
           // first (or be identical to the previous file), so always derive its markers again once
           // the new duration is known.
-          refreshChapterDerivedSegments(chapters.value)
+          refreshChapterDerivedSegments(sourceChapters.value)
           checkPendingIntroLookup()
           syncplayManager.updateFileInfo(currentSyncplayFileInfo())
 
@@ -2596,7 +2617,7 @@ fun restartFromBeginning() {
     }
 
     viewModelScope.launch(playbackStateDispatcher) {
-      chapters
+      sourceChapters
         .collect { chapterList ->
           refreshChapterDerivedSegments(chapterList)
         }
@@ -2997,7 +3018,7 @@ fun restartFromBeginning() {
     }
     syncplayManager.updateFileInfo(currentSyncplayFileInfo())
     applyEqualizerMpvFilters()
-    if (isAudioOnly.value) loadLyricsForCurrentTrack()
+    if (shouldAutoLoadLyrics()) loadLyricsForCurrentTrack()
     scheduleAutoCropAnalysis()
   }
 

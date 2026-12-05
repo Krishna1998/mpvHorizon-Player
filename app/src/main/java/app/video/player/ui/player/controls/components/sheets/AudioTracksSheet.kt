@@ -232,6 +232,7 @@ fun AudioTrackCard(
         index = groupIndex,
         itemCount = groupSize,
         layout = ConnectedLayout.Vertical,
+        selected = isSelected,
       )
     } else {
       MaterialTheme.shapes.medium

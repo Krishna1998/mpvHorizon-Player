@@ -105,6 +105,7 @@ class MediaPlaybackService :
     private const val MEDIA_NOTIFICATION_UPDATE_INTERVAL_MS = 1000L
     private const val MEDIA_SESSION_DRIFT_TOLERANCE_SECONDS = 2.0
     private const val MAX_MEDIA_SESSION_QUEUE_ITEMS = 200
+    private const val MAX_SKIPPED_YOUTUBE_TRACKS = 3
     private const val VIDEO_CONTENT_INTENT_REQUEST_CODE = 1100
     private const val AUDIO_CONTENT_INTENT_REQUEST_CODE = 1101
     private val DEFAULT_ACCENT_COLOR = Color.rgb(214, 220, 228)
@@ -130,6 +131,9 @@ class MediaPlaybackService :
 
     private val _foregroundActive = MutableStateFlow(false)
     internal val foregroundActive = _foregroundActive.asStateFlow()
+
+    private val _isTransitioningQueueItem = MutableStateFlow(false)
+    internal val isTransitioningQueueItem = _isTransitioningQueueItem.asStateFlow()
 
     private fun publishForegroundActive() {
       _foregroundActive.value = isForegroundActive()
@@ -275,6 +279,7 @@ class MediaPlaybackService :
   private val advancedPreferences: AdvancedPreferences by inject()
   private val audioPreferences: AudioPreferences by inject()
   private val browserPreferences: BrowserPreferences by inject()
+  private val youTubeTabStore: app.video.player.data.youtube.YouTubeTabStore by inject()
   private val thumbnailRepository: ThumbnailRepository by inject()
   private val gesturePreferences: GesturePreferences by inject()
   private val playlistRepository: PlaylistRepository by inject()
@@ -323,6 +328,8 @@ class MediaPlaybackService :
   private var lastThumbnailSource: WeakReference<Bitmap>? = null
   private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
   private var playbackStateSaveJob: Job? = null
+  private var queueLoadJob: Job? = null
+  @Volatile private var queueTransitionSeq = 0L
   private var favoriteStateJob: Job? = null
   private var favoriteActionJob: Job? = null
   private val mediaFavoriteActionMutex = Mutex()
@@ -531,12 +538,19 @@ class MediaPlaybackService :
         audioPreferences.audioBackgroundPlayback.changes(),
         PlaybackSession.state,
         inAppPlayerVisible,
-      ) { _, audioEnabled, playbackState, inAppVisible ->
+        youTubeTabStore.config,
+      ) { _, audioEnabled, playbackState, inAppVisible, ytConfig ->
+        val item = playbackState.currentItem
+        val isYouTube = item != null && YouTubePlaybackResolver.isYouTubeItem(item)
         when {
           inAppVisible -> true
-          playbackState.currentItem?.audiobook != null -> true
-          playbackState.currentItem?.effectiveMediaKind() == DeclaredPlaybackMediaKind.AUDIO -> audioEnabled
-          playbackState.currentItem?.effectiveMediaKind() == DeclaredPlaybackMediaKind.VIDEO ->
+          item?.audiobook != null -> true
+          isYouTube && item?.effectiveMediaKind() == DeclaredPlaybackMediaKind.AUDIO -> audioEnabled
+          isYouTube ->
+            ytConfig.videoBackgroundBehavior !=
+              app.video.player.data.youtube.YouTubeBackgroundBehavior.PAUSE
+          item?.effectiveMediaKind() == DeclaredPlaybackMediaKind.AUDIO -> audioEnabled
+          item?.effectiveMediaKind() == DeclaredPlaybackMediaKind.VIDEO ->
             audioPreferences.getVideoBackgroundPlayback(PlaybackSession.videoBackgroundPlaybackId(playbackState))
           usesAudioBackgroundPlayback -> audioEnabled
           else -> audioPreferences.getVideoBackgroundPlayback(PlaybackSession.videoBackgroundPlaybackId(playbackState))
@@ -899,30 +913,99 @@ class MediaPlaybackService :
     if (PlaybackSession.sleepTimerEndOfTrack) return false
     if (!canHandleTransportAction()) return false
     schedulePlaybackStateSave(force = true)
-    val item = PlaybackSession.playNext()
-    if (item == null) {
-      refreshTransportControls()
-      return false
-    }
-    applySessionItem(item)
-    return true
+    return selectAndLoadQueueItem(PlaybackSession.selectNext(), skipUnavailableNext = true)
   }
 
   private fun playPreviousFromSession() {
     if (!canHandleTransportAction()) return
     schedulePlaybackStateSave(force = true)
-    PlaybackSession.playPrevious()?.let(::applySessionItem) ?: refreshTransportControls()
+    selectAndLoadQueueItem(PlaybackSession.selectPrevious(), skipUnavailableNext = false)
   }
 
   private fun playQueueItemFromSession(index: Int): Boolean {
-    if (!canHandleTransportAction()) return false
+    if (!canHandleDetachedOrServiceAction()) return false
     schedulePlaybackStateSave(force = true)
-    val item = PlaybackSession.playQueueItem(index)
-    if (item == null) {
+    return selectAndLoadQueueItem(PlaybackSession.selectQueueItem(index), skipUnavailableNext = true)
+  }
+
+  private fun canHandleDetachedOrServiceAction(): Boolean = canHandleTransportAction()
+
+  private fun selectAndLoadQueueItem(
+    selected: PlaybackItem?,
+    skipUnavailableNext: Boolean,
+  ): Boolean {
+    if (selected == null) {
       refreshTransportControls()
       return false
     }
-    applySessionItem(item)
+    queueLoadJob?.cancel()
+    if (!YouTubePlaybackResolver.needsResolution(selected)) {
+      queueTransitionSeq++
+      _isTransitioningQueueItem.value = false
+      applySessionItem(selected)
+      PlaybackSession.load(selected)
+      if (YouTubePlaybackResolver.isYouTubeItem(selected) && PlaybackSession.queue.value.items.size > 1) {
+        serviceScope.launch(Dispatchers.IO) { YouTubePlaybackResolver.prefetchUpcomingQueueItems() }
+      }
+      return true
+    }
+    // Keep in-app audio sheet visible across the brief STOPPING/IDLE window while resolving next track.
+    val mySeq = ++queueTransitionSeq
+    _isTransitioningQueueItem.value = true
+    // Silence and halt the outgoing track immediately before waiting on network stream resolution.
+    PlaybackSession.stop(clearQueue = false)
+    applySessionItem(selected)
+    queueLoadJob =
+      serviceScope.launch {
+        try {
+          var candidate: PlaybackItem = selected
+          var skipped = 0
+          while (true) {
+            val expectedEntryId = candidate.queueEntryId
+            val resolved =
+              withContext(Dispatchers.IO) {
+                YouTubePlaybackResolver.resolveQueueItemIfNeeded(applicationContext, candidate)
+              }
+            if (!canHandleTransportAction() || PlaybackSession.queue.value.currentItem?.queueEntryId != expectedEntryId) {
+              return@launch
+            }
+            when (resolved) {
+              is YouTubePlaybackResolveResult.Resolved -> {
+                val currentIndex = PlaybackSession.queue.value.currentIndex
+                if (currentIndex >= 0) {
+                  PlaybackSession.updateQueueItemAt(currentIndex, resolved.item)
+                }
+                applySessionItem(resolved.item)
+                withContext(Dispatchers.IO) {
+                  PlaybackSession.awaitStopCompletion()
+                  PlaybackSession.load(resolved.item)
+                }
+                serviceScope.launch(Dispatchers.IO) { YouTubePlaybackResolver.prefetchUpcomingQueueItems() }
+                return@launch
+              }
+              is YouTubePlaybackResolveResult.Unavailable -> {
+                if (!skipUnavailableNext || skipped >= MAX_SKIPPED_YOUTUBE_TRACKS || !PlaybackSession.hasNext()) {
+                  Log.w(TAG, "Unable to play YouTube queue item: ${resolved.reason}")
+                  stopPlaybackAndService()
+                  return@launch
+                }
+                skipped++
+                val nextItem = PlaybackSession.selectNext()
+                if (nextItem == null) {
+                  stopPlaybackAndService()
+                  return@launch
+                }
+                candidate = nextItem
+                applySessionItem(candidate)
+              }
+            }
+          }
+        } finally {
+          if (queueTransitionSeq == mySeq) {
+            _isTransitioningQueueItem.value = false
+          }
+        }
+      }
     return true
   }
 
@@ -1201,6 +1284,9 @@ class MediaPlaybackService :
 
   private fun stopPlaybackAndService(force: Boolean = false) {
     if (!force && !canHandleTransportAction()) return
+    queueTransitionSeq++
+    _isTransitioningQueueItem.value = false
+    queueLoadJob?.cancel()
     handingBackToActivity = false
     schedulePlaybackStateSave(force = true)
     PlaybackSession.stop(clearQueue = true)
@@ -1214,6 +1300,7 @@ class MediaPlaybackService :
     )
     abandonAudioOwnership()
     stopForegroundNotification()
+    publishForegroundActive()
     stopSelf()
   }
 
@@ -1241,7 +1328,9 @@ class MediaPlaybackService :
       // still describe the previous position when the EOF property event arrives.
       val duration = PlaybackSession.getPropertyDouble("duration") ?: mediaDurationSeconds
       val position = PlaybackSession.getPropertyDouble("time-pos") ?: currentPositionSeconds
-      if (duration > 0.0 && position < duration - 2.0) return
+      val eofToleranceSeconds =
+        if (state.currentItem?.stableId?.startsWith("youtube:") == true) 5.0 else 2.0
+      if (duration > 0.0 && position < duration - eofToleranceSeconds) return
     }
     handledEofGeneration = expectedGeneration
     if (PlaybackSession.sleepTimerEndOfTrack) {
@@ -1250,7 +1339,12 @@ class MediaPlaybackService :
     }
     if (AudiobookPlayback.handleEndOfFile()) return
     val queueState = PlaybackSession.queue.value
+    val isYouTubePlaylist =
+      queueState.isExplicitQueue &&
+        queueState.items.size > 1 &&
+        queueState.currentItem?.stableId?.startsWith("youtube:") == true
     val autoplay = queueState.currentItem?.audiobook != null ||
+      isYouTubePlaylist ||
       if (notificationIsAudio) playerPreferences.autoplayNextAudio.get() else playerPreferences.autoplayNextVideo.get()
     when {
       queueState.repeatMode == RepeatMode.ONE -> {
@@ -1319,8 +1413,7 @@ class MediaPlaybackService :
             override fun onSkipToQueueItem(id: Long) {
               if (!canHandleTransportAction()) return
               val index = publishedQueueIndexes[id] ?: return
-              schedulePlaybackStateSave(force = true)
-              PlaybackSession.playQueueItem(index)?.let(::applySessionItem)
+              playQueueItemFromSession(index)
             }
 
             override fun onSeekTo(pos: Long) {
@@ -2025,10 +2118,43 @@ class MediaPlaybackService :
       return
     }
 
+    if (eventId == MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED) {
+      val state = PlaybackSession.state.value
+      val adaptiveAudioUrl = state.currentItem?.externalAudioUrl
+      val loadGeneration = state.generation
+      if (!activityForeground && !adaptiveAudioUrl.isNullOrBlank()) {
+        serviceScope.launch(Dispatchers.IO) {
+          if (PlaybackSession.isCurrentGeneration(loadGeneration)) {
+            PlaybackSession.commandForGeneration(
+              loadGeneration,
+              "audio-add",
+              adaptiveAudioUrl,
+              "select",
+              "YouTube Audio",
+            )
+          }
+        }
+      }
+      return
+    }
+
     if (eventId == MPVLib.MpvEvent.MPV_EVENT_END_FILE) {
+      val generation = PlaybackSession.state.value.generation
       if (PlaybackSession.isNaturalEndFile(data)) {
-        val generation = PlaybackSession.state.value.generation
         serviceScope.launch { handleDetachedEndOfFile(generation, naturalEnd = true) }
+      } else if (PlaybackSession.isErrorEndFile(data)) {
+        serviceScope.launch {
+          if (!canHandleDetachedTransport() || !foregroundReady) return@launch
+          val state = PlaybackSession.state.value
+          if (state.generation != generation || handledEofGeneration == generation) return@launch
+          val failedItem = state.currentItem ?: return@launch
+          if (!YouTubePlaybackResolver.isYouTubeItem(failedItem)) return@launch
+          handledEofGeneration = generation
+          val queueState = PlaybackSession.queue.value
+          if (queueState.isExplicitQueue && PlaybackSession.hasNext()) {
+            if (!playNextFromSession()) stopPlaybackAndService()
+          }
+        }
       }
 
       // The current file has finished (or been quit). Release the static
@@ -2210,6 +2336,8 @@ class MediaPlaybackService :
     try {
       Log.d(TAG, "Service destroyed")
 
+      queueTransitionSeq++
+      _isTransitioningQueueItem.value = false
       updateExternalDisplayWakeLock(false)
       releaseMpvAccessBeforeShutdown()
       lastForegroundNotification = null

@@ -126,10 +126,13 @@ internal fun MeeTubeSubscriptionsStrip(
   onRemoveChannel: (String) -> Unit,
 ) {
   if (subscriptions.isEmpty()) return
+  val isCompactPhone = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 600
+  val avatarSize = if (isCompactPhone) 44.dp else 48.dp
+  val itemWidth = if (isCompactPhone) 56.dp else 64.dp
   LazyRow(
     modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
-    horizontalArrangement = Arrangement.spacedBy(14.dp),
+    contentPadding = PaddingValues(horizontal = if (isCompactPhone) 12.dp else 16.dp, vertical = 2.dp),
+    horizontalArrangement = Arrangement.spacedBy(if (isCompactPhone) 10.dp else 14.dp),
   ) {
         item(key = "all_subs") {
           val selected = selectedChannelId == null
@@ -137,7 +140,7 @@ internal fun MeeTubeSubscriptionsStrip(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier =
               Modifier
-                .width(60.dp)
+                .width(itemWidth)
                 .clip(RoundedCornerShape(12.dp))
                 .clickable { onSelectChannel(null) }
                 .padding(vertical = 2.dp),
@@ -145,7 +148,7 @@ internal fun MeeTubeSubscriptionsStrip(
             Box(
               modifier =
                 Modifier
-                  .size(48.dp)
+                  .size(avatarSize)
                   .clip(CircleShape)
                   .background(
                     if (selected) {
@@ -189,7 +192,7 @@ internal fun MeeTubeSubscriptionsStrip(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier =
               Modifier
-                .width(64.dp)
+                .width(itemWidth)
                 .clip(RoundedCornerShape(12.dp))
                 .clickable { onSelectChannel(sub.channelId) }
                 .padding(vertical = 2.dp),
@@ -199,7 +202,7 @@ internal fun MeeTubeSubscriptionsStrip(
                 name = sub.name,
                 channelId = sub.channelId,
                 avatarUrl = channelAvatars[sub.channelId] ?: sub.avatarUrl,
-                size = 48.dp,
+                size = avatarSize,
                 highlighted = selected,
               )
               if (selected) {
@@ -350,10 +353,11 @@ internal fun MeeTubeVideoCard(
         )
       }
 
-      if (video.durationText.isNotBlank() || video.isLive) {
+      if (video.badgeLabel().isNotBlank()) {
         MeeTubeDurationBadge(
-          durationText = if (video.isLive) "LIVE" else video.durationText,
+          durationText = video.badgeLabel(),
           isLive = video.isLive,
+          isUpcoming = video.isUpcoming,
           modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp),
         )
       }
@@ -388,9 +392,11 @@ internal fun MeeTubeVideoCard(
           maxLines = 2,
           overflow = TextOverflow.Ellipsis,
         )
+        val timeOrStatus = if (video.isUpcoming && video.upcomingText.isNotBlank()) video.upcomingText else video.uploadedText
         val meta =
-          listOf(video.channelName, video.viewCountText, video.uploadedText)
+          listOf(video.channelName, video.viewCountText, timeOrStatus)
             .filter { it.isNotBlank() }
+            .distinct()
             .joinToString(" • ")
         Text(
           text = meta,
@@ -526,6 +532,7 @@ internal fun MeeTubeVideoListRow(
   onToggleSave: () -> Unit,
 ) {
   val shape = RoundedCornerShape(16.dp)
+  val isNarrowPhone = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 400
   Row(
     modifier =
       Modifier
@@ -536,10 +543,14 @@ internal fun MeeTubeVideoListRow(
         .clickable(onClick = onClick)
         .padding(8.dp),
     verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(10.dp),
+    horizontalArrangement = Arrangement.spacedBy(if (isNarrowPhone) 8.dp else 10.dp),
   ) {
     Box(
-      modifier = Modifier.width(146.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)),
+      modifier =
+        Modifier
+          .width(if (isNarrowPhone) 124.dp else 146.dp)
+          .aspectRatio(16f / 9f)
+          .clip(RoundedCornerShape(12.dp)),
     ) {
       RemoteImage(
         url = video.thumbnailUrl,
@@ -548,10 +559,11 @@ internal fun MeeTubeVideoListRow(
         maxDimensionPx = 512,
         modifier = Modifier.fillMaxSize(),
       )
-      if (video.durationText.isNotBlank() || video.isLive) {
+      if (video.badgeLabel().isNotBlank()) {
         MeeTubeDurationBadge(
-          durationText = if (video.isLive) "LIVE" else video.durationText,
+          durationText = video.badgeLabel(),
           isLive = video.isLive,
+          isUpcoming = video.isUpcoming,
           modifier = Modifier.align(Alignment.BottomEnd).padding(5.dp),
         )
       }
@@ -587,7 +599,12 @@ internal fun MeeTubeVideoListRow(
           overflow = TextOverflow.Ellipsis,
         )
       }
-      val meta = listOf(video.viewCountText, video.uploadedText).filter { it.isNotBlank() }.joinToString(" • ")
+      val timeOrStatus = if (video.isUpcoming && video.upcomingText.isNotBlank()) video.upcomingText else video.uploadedText
+      val meta =
+        listOf(video.viewCountText, timeOrStatus)
+          .filter { it.isNotBlank() }
+          .distinct()
+          .joinToString(" • ")
       if (meta.isNotBlank()) {
         Text(
           text = meta,
@@ -663,17 +680,31 @@ private fun formatWatchTimestamp(seconds: Int): String {
   }
 }
 
+private fun YouTubeVideoItem.badgeLabel(): String =
+  when {
+    isUpcoming -> "UPCOMING"
+    isLive -> "LIVE"
+    else -> durationText
+  }
+
 @Composable
 internal fun MeeTubeDurationBadge(
   durationText: String,
   isLive: Boolean,
   modifier: Modifier = Modifier,
+  isUpcoming: Boolean = false,
 ) {
+  val backgroundColor =
+    when {
+      isLive -> MaterialTheme.colorScheme.error
+      isUpcoming -> Color(0xFF6D28D9)
+      else -> Color.Black.copy(alpha = 0.72f)
+    }
   Row(
     modifier =
       modifier
         .clip(RoundedCornerShape(8.dp))
-        .background(if (isLive) MaterialTheme.colorScheme.error else Color.Black.copy(alpha = 0.72f))
+        .background(backgroundColor)
         .border(0.5.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(8.dp))
         .padding(horizontal = 7.dp, vertical = 3.dp),
     verticalAlignment = Alignment.CenterVertically,
@@ -682,6 +713,13 @@ internal fun MeeTubeDurationBadge(
     if (isLive) {
       Box(
         modifier = Modifier.size(6.dp).clip(CircleShape).background(Color.White),
+      )
+    } else if (isUpcoming) {
+      Icon(
+        imageVector = Icons.RoundedFilled.AccessTime,
+        contentDescription = null,
+        tint = Color.White,
+        modifier = Modifier.size(11.dp),
       )
     }
     Text(
@@ -781,6 +819,7 @@ internal fun MeeTubeWatchSheet(
 ) {
   var showDownloadPicker by remember(selected.videoId) { mutableStateOf(false) }
 
+  val isCompactPhone = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 600
   ModalBottomSheet(
     onDismissRequest = onDismiss,
     sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -790,7 +829,7 @@ internal fun MeeTubeWatchSheet(
         Modifier
           .fillMaxWidth()
           .verticalScroll(rememberScrollState())
-          .padding(horizontal = 18.dp, vertical = 6.dp),
+          .padding(horizontal = if (isCompactPhone) 14.dp else 18.dp, vertical = 6.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       // Video Header Preview (MeeTube watch card look)
@@ -815,10 +854,11 @@ internal fun MeeTubeWatchSheet(
             modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
           )
         }
-        if (selected.durationText.isNotBlank() || selected.isLive) {
+        if (selected.badgeLabel().isNotBlank()) {
           MeeTubeDurationBadge(
-            durationText = if (selected.isLive) "LIVE" else selected.durationText,
+            durationText = selected.badgeLabel(),
             isLive = selected.isLive,
+            isUpcoming = selected.isUpcoming,
             modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp),
           )
         }
@@ -836,7 +876,8 @@ internal fun MeeTubeWatchSheet(
         overflow = TextOverflow.Ellipsis,
       )
 
-      val statsText = listOf(selected.viewCountText, selected.uploadedText).filter { it.isNotBlank() }.joinToString(" • ")
+      val selectedTimeOrStatus = if (selected.isUpcoming && selected.upcomingText.isNotBlank()) selected.upcomingText else selected.uploadedText
+      val statsText = listOf(selected.viewCountText, selectedTimeOrStatus).filter { it.isNotBlank() }.distinct().joinToString(" • ")
       if (statsText.isNotBlank()) {
         Text(
           text = statsText,
@@ -1076,7 +1117,10 @@ internal fun MeeTubeWatchSheet(
           }
         }
         resolvedStream != null -> {
-          val autoOption = remember(resolvedStream) { resolveAutoQualityOption(resolvedStream.qualities) }
+          val autoOption =
+            remember(resolvedStream, config.preferredQualityHeight) {
+              resolveAutoQualityOption(resolvedStream.qualities)
+            }
           if (autoOption != null) {
             Button(
               onClick = { onPlayQuality(resolvedStream.video, autoOption) },
@@ -1093,8 +1137,10 @@ internal fun MeeTubeWatchSheet(
               val primaryPlayText =
                 if (watchProgress != null && !watchProgress.isWatched && watchProgress.positionSeconds > 5) {
                   "Resume ${formatWatchTimestamp(watchProgress.positionSeconds)} (${autoOption.label})"
+                } else if (config.qualityLabel().equals(autoOption.label, ignoreCase = true)) {
+                  "Play ${autoOption.label}"
                 } else {
-                  "Play Auto (${autoOption.label})"
+                  "Play ${config.qualityLabel()} (${autoOption.label})"
                 }
               Text(
                 text = primaryPlayText,
@@ -1154,10 +1200,11 @@ internal fun MeeTubeWatchSheet(
                       contentScale = ContentScale.Crop,
                       modifier = Modifier.fillMaxSize(),
                     )
-                    if (nextVideo.durationText.isNotBlank() || nextVideo.isLive) {
+                    if (nextVideo.badgeLabel().isNotBlank()) {
                       MeeTubeDurationBadge(
-                        durationText = if (nextVideo.isLive) "LIVE" else nextVideo.durationText,
+                        durationText = nextVideo.badgeLabel(),
                         isLive = nextVideo.isLive,
+                        isUpcoming = nextVideo.isUpcoming,
                         modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp),
                       )
                     }

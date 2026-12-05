@@ -1424,9 +1424,24 @@ fun RenderPlayerButton(
     }
 
     PlayerButton.BACKGROUND_PLAYBACK -> {
-      val backgroundPlaybackEnabled by PlaybackSession.videoBackgroundPlaybackEnabled.collectAsState(
+      val currentItem = PlaybackSession.state.collectAsState().value.currentItem
+      val isAudioOnly by viewModel.isAudioOnly.collectAsState()
+      val isYouTubeVideo =
+        currentItem != null &&
+          app.video.player.ui.player.YouTubePlaybackResolver.isYouTubeItem(currentItem) &&
+          !isAudioOnly
+      val ytStore = org.koin.compose.koinInject<app.video.player.data.youtube.YouTubeTabStore>()
+      val ytConfig by ytStore.config.collectAsState()
+      val globalBgEnabled by PlaybackSession.videoBackgroundPlaybackEnabled.collectAsState(
         initial = PlaybackSession.isVideoBackgroundPlaybackEnabled(),
       )
+      val backgroundPlaybackEnabled =
+        if (isYouTubeVideo) {
+          ytConfig.videoBackgroundBehavior ==
+            app.video.player.data.youtube.YouTubeBackgroundBehavior.BACKGROUND_AUDIO
+        } else {
+          globalBgEnabled
+        }
       ControlsButton(
         icon = button.icon,
         onClick = { activity.toggleBackgroundPlayback() },
@@ -1793,6 +1808,43 @@ fun RenderPlayerButton(
         }
       }
     }
+
+      PlayerButton.SHARE -> {
+        val currentItem = PlaybackSession.state.collectAsState().value.currentItem
+        val shareCtx = androidx.compose.ui.platform.LocalContext.current
+        if (currentItem != null) {
+          ControlsButton(
+            icon = button.icon,
+            onClick = {
+              clickEvent()
+              sharePlaybackItem(shareCtx, currentItem)
+            },
+            title = "Share",
+            color = if (borderless) controlColor else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.size(buttonSize),
+          )
+        }
+      }
+
+      PlayerButton.DOWNLOAD -> {
+        val currentItem = PlaybackSession.state.collectAsState().value.currentItem
+        val downloadController = LocalYouTubePlayerDownloadController.current
+        if (currentItem != null &&
+          app.video.player.ui.player.YouTubePlaybackResolver.isYouTubeItem(currentItem) &&
+          downloadController != null
+        ) {
+          ControlsButton(
+            icon = button.icon,
+            onClick = {
+              clickEvent()
+              downloadController.triggerDownload(currentItem)
+            },
+            title = "Download",
+            color = if (borderless) controlColor else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.size(buttonSize),
+          )
+        }
+      }
 
       PlayerButton.NONE -> { // Do nothing
       }

@@ -265,8 +265,20 @@ object PlaybackSession : MPVLib.EventObserver {
   internal fun videoBackgroundPlaybackId(playbackState: PlaybackSessionState): String? =
     playbackState.currentItem?.takeUnless { it.audiobook != null || it.isDefinitelyAudioOnly() }?.stableId
 
-  fun isVideoBackgroundPlaybackEnabled(): Boolean =
-    audioPreferences.getVideoBackgroundPlayback(videoBackgroundPlaybackId(_state.value))
+  fun isVideoBackgroundPlaybackEnabled(): Boolean {
+    val current = _state.value
+    val item = current.currentItem
+    if (item != null && YouTubePlaybackResolver.isYouTubeItem(item) && !item.isDefinitelyAudioOnly()) {
+      val behavior =
+        runCatching {
+          org.koin.core.context.GlobalContext.get().get<app.video.player.data.youtube.YouTubeTabStore>().config.value.videoBackgroundBehavior
+        }.getOrNull()
+      if (behavior != null) {
+        return behavior != app.video.player.data.youtube.YouTubeBackgroundBehavior.PAUSE
+      }
+    }
+    return audioPreferences.getVideoBackgroundPlayback(videoBackgroundPlaybackId(current))
+  }
 
   fun setVideoBackgroundPlaybackEnabled(enabled: Boolean) {
     nativeLock.withLock {
@@ -1010,6 +1022,64 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
       updateCurrentItemLocked(updated)
       updated
     }
+
+  /**
+   * Propagates Audio-only vs Video mode preference across every item in the active queue so
+   * advancing to the next song in a playlist preserves the user's chosen playback mode.
+   */
+  fun setQueueAudioModePreference(preferAudio: Boolean) {
+    nativeLock.withLock {
+      val queueState = _queue.value
+      if (queueState.items.isEmpty()) return@withLock
+      val updatedItems =
+        queueState.items.map { item ->
+          if (item.audiobook != null) {
+            item
+          } else if (item.stableId.startsWith("youtube:") && item.playableUri == item.originalUri) {
+            item.copy(
+              preferAudioMode = preferAudio,
+              mimeType = if (preferAudio) "audio/*" else "video/*",
+            )
+          } else if (item.preferAudioMode != preferAudio) {
+            item.copy(preferAudioMode = preferAudio)
+          } else {
+            item
+          }
+        }
+      _queue.value = queueState.copy(items = updatedItems)
+      val currentIndex = queueState.currentIndex
+      val updatedCurrent = updatedItems.getOrNull(currentIndex)
+      if (updatedCurrent != null) {
+        if (loadedPlaybackItem?.queueEntryId == updatedCurrent.queueEntryId ||
+          loadedPlaybackItem?.stableId == updatedCurrent.stableId
+        ) {
+          loadedPlaybackItem = updatedCurrent
+        }
+        updateState { state -> state.copy(currentItem = updatedCurrent) }
+      }
+    }
+  }
+
+  /** Updates a single queue item in place while keeping queue order, repeat, and shuffle intact. */
+  fun updateQueueItemAt(
+    index: Int,
+    updatedItem: PlaybackItem,
+  ) {
+    nativeLock.withLock {
+      val queueState = _queue.value
+      if (index !in queueState.items.indices) return@withLock
+      val updatedItems = queueState.items.toMutableList().apply { set(index, updatedItem) }
+      _queue.value = queueState.copy(items = updatedItems)
+      if (index == queueState.currentIndex) {
+        if (loadedPlaybackItem?.queueEntryId == updatedItem.queueEntryId ||
+          loadedPlaybackItem?.stableId == updatedItem.stableId
+        ) {
+          loadedPlaybackItem = updatedItem
+        }
+        updateState { state -> state.copy(currentItem = updatedItem) }
+      }
+    }
+  }
 
   private fun updateCurrentItemLocked(updatedItem: PlaybackItem) {
     val queueState = _queue.value
@@ -2405,6 +2475,8 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
 
   /** Only a matching END_FILE reason=eof may drive repeat, queue advance, or close-after-end. */
   internal fun isNaturalEndFile(data: MPVNode): Boolean = parseEndFileReason(data) == EndFileReason.EOF
+
+  internal fun isErrorEndFile(data: MPVNode): Boolean = parseEndFileReason(data) == EndFileReason.ERROR
 
   private fun parseEndFileError(data: MPVNode): String? =
     sequenceOf(data["error"], data["file_error"])

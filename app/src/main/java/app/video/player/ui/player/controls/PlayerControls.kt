@@ -58,12 +58,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.areNavigationBarsVisible
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -111,12 +113,14 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -493,13 +497,17 @@ fun PlayerControls(
   val safeAreaWindow by playerPreferences.safeAreaWindow.collectAsState()
   val safeAreaInsetModifier =
     if (safeAreaWindow) {
-      Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+      Modifier.windowInsetsPadding(
+        WindowInsets.displayCutout
+          .union(WindowInsets.statusBarsIgnoringVisibility)
+          .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+      )
     } else {
       Modifier
     }
   val navigationBarBottomInsetModifier =
     if (showSystemNavigationBar) {
-      Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+      Modifier.windowInsetsPadding(WindowInsets.navigationBarsIgnoringVisibility.only(WindowInsetsSides.Bottom))
     } else {
       Modifier
     }
@@ -508,6 +516,21 @@ fun PlayerControls(
   // mpv can remain "seeking" until its cache refills. Only active scrubbing suppresses the spinner;
   // a real cache wait stays visible even when the controls have faded out.
   val showBufferingIndicator = bufferingState.visible
+  val isSwitchingVideoTrack =
+    playbackSessionState.phase == app.video.player.ui.player.PlaybackPhase.STOPPING ||
+      (playbackSessionState.phase == app.video.player.ui.player.PlaybackPhase.IDLE &&
+        playbackSessionState.currentItem != null &&
+        playbackSessionState.error == null) ||
+      openingNetworkStream
+  val videoSwitchVeilAlpha by androidx.compose.animation.core.animateFloatAsState(
+    targetValue = if (isSwitchingVideoTrack) 0.52f else 0f,
+    animationSpec =
+      androidx.compose.animation.core.tween(
+        durationMillis = if (app.video.player.ui.theme.AppMotion.playerReducedMotion()) 0 else 280,
+        easing = androidx.compose.animation.core.FastOutSlowInEasing,
+      ),
+    label = "videoTrackSwitchVeil",
+  )
   var resetControlsTimestamp by remember { mutableStateOf(0L) }
   val configuredDecoder by PlaybackSession.propString["hwdec"].collectAsStateWithLifecycle()
   val activeDecoder by PlaybackSession.propString["hwdec-current"].collectAsStateWithLifecycle()
@@ -650,6 +673,9 @@ fun PlayerControls(
     }
   val hasPlaylistSupport = viewModel.hasPlaylistSupport()
   val isAudioModeAvailable = currentPlaybackItem?.audiobook == null && (!isAudioOnly || canSwitchToVideo)
+  val isYouTubePlayback =
+    currentPlaybackItem != null &&
+      app.video.player.ui.player.YouTubePlaybackResolver.isYouTubeItem(currentPlaybackItem)
   fun visibleLayoutButtons(buttons: List<PlayerButton>, portrait: Boolean) = buttons.filter { button ->
     when (button) {
       PlayerButton.VIDEO_QUALITY -> showVideoQualitySelector
@@ -657,6 +683,7 @@ fun PlayerControls(
       PlayerButton.PICTURE_IN_PICTURE -> !isAudioOnly
       PlayerButton.AUDIO_MODE -> isAudioModeAvailable
       PlayerButton.SHUFFLE -> hasPlaylistSupport
+      PlayerButton.DOWNLOAD -> isYouTubePlayback
       else -> true
     }
   }
@@ -678,6 +705,33 @@ fun PlayerControls(
         PlayerButton.AUDIO_MODE in bottomLeftButtons
     }
   val portraitHasConfiguredAudioModeButton = PlayerButton.AUDIO_MODE in portraitBottomButtons
+  val landscapeHasConfiguredDownloadButton =
+    remember(topRightButtons, bottomRightButtons, bottomLeftButtons) {
+      PlayerButton.DOWNLOAD in topRightButtons ||
+        PlayerButton.DOWNLOAD in bottomRightButtons ||
+        PlayerButton.DOWNLOAD in bottomLeftButtons
+    }
+  val portraitHasConfiguredDownloadButton = PlayerButton.DOWNLOAD in portraitBottomButtons
+  val isShareAvailable = currentPlaybackItem != null
+  val landscapeHasConfiguredShareButton =
+    remember(topRightButtons, bottomRightButtons, bottomLeftButtons) {
+      PlayerButton.SHARE in topRightButtons ||
+        PlayerButton.SHARE in bottomRightButtons ||
+        PlayerButton.SHARE in bottomLeftButtons
+    }
+  val portraitHasConfiguredShareButton = PlayerButton.SHARE in portraitBottomButtons
+  val landscapeHasConfiguredChaptersButton =
+    remember(topRightButtons, bottomRightButtons, bottomLeftButtons) {
+      PlayerButton.BOOKMARKS_CHAPTERS in topRightButtons ||
+        PlayerButton.CURRENT_CHAPTER in topRightButtons ||
+        PlayerButton.BOOKMARKS_CHAPTERS in bottomRightButtons ||
+        PlayerButton.CURRENT_CHAPTER in bottomRightButtons ||
+        PlayerButton.BOOKMARKS_CHAPTERS in bottomLeftButtons ||
+        PlayerButton.CURRENT_CHAPTER in bottomLeftButtons
+    }
+  val portraitHasConfiguredChaptersButton =
+    PlayerButton.BOOKMARKS_CHAPTERS in portraitBottomButtons ||
+      PlayerButton.CURRENT_CHAPTER in portraitBottomButtons
     val playerDrawerButtons =
     remember(
       showVideoQualitySelector,
@@ -685,6 +739,7 @@ fun PlayerControls(
       isAudioOnly,
       isAudioModeAvailable,
       hasPlaylistSupport,
+      isYouTubePlayback,
     ) {
       allPlayerButtons.filter { button ->
         when (button) {
@@ -692,6 +747,7 @@ fun PlayerControls(
           PlayerButton.VIDEO_QUALITY -> showVideoQualitySelector
           PlayerButton.AUDIO_MODE -> isAudioModeAvailable
           PlayerButton.SHUFFLE -> hasPlaylistSupport
+          PlayerButton.DOWNLOAD -> isYouTubePlayback
           else -> true
         }
       }
@@ -762,9 +818,9 @@ fun PlayerControls(
       if (reduceMotion) {
         snap()
       } else if (controlsShown && !areControlsLocked && !areSlidersShown) {
-        playerControlsEnterAnimationSpec((100 * animSpeed).toInt().coerceAtLeast(30))
+        playerControlsEnterAnimationSpec((180 * animSpeed).toInt().coerceAtLeast(50))
       } else {
-        playerControlsExitAnimationSpec((300 * animSpeed).toInt().coerceAtLeast(50))
+        playerControlsExitAnimationSpec((220 * animSpeed).toInt().coerceAtLeast(50))
       },
     label = "controls_transparent_overlay",
   )
@@ -777,9 +833,9 @@ fun PlayerControls(
       if (reduceMotion) {
         snap()
       } else if (controlsShown && !areControlsLocked && !areSlidersShown) {
-        playerControlsEnterAnimationSpec((100 * animSpeed).toInt().coerceAtLeast(30))
+        playerControlsEnterAnimationSpec((180 * animSpeed).toInt().coerceAtLeast(50))
       } else {
-        playerControlsExitAnimationSpec((300 * animSpeed).toInt().coerceAtLeast(50))
+        playerControlsExitAnimationSpec((220 * animSpeed).toInt().coerceAtLeast(50))
       },
     label = "controls_edge_vignette",
   )
@@ -849,6 +905,15 @@ fun PlayerControls(
               .clipToBounds()
               .onSizeChanged { playerBounds = it },
         ) {
+          if (videoSwitchVeilAlpha > 0f) {
+            Box(
+              modifier =
+                Modifier
+                  .fillMaxSize()
+                  .graphicsLayer { alpha = videoSwitchVeilAlpha }
+                  .background(Color.Black),
+            )
+          }
           VideoOpenAnimationOverlay(
             style = videoOpenAnim,
             speedMultiplier = animSpeed,
@@ -913,6 +978,7 @@ fun PlayerControls(
             chapters = chapters.toImmutableList(),
             onSeekToChapter = {
               chapters.getOrNull(it)?.let(viewModel::seekToPlaybackChapter)
+              onOpenSheet(Sheets.None)
             },
             decoder = decoder,
             onUpdateDecoder = { PlaybackSession.setPropertyString("hwdec", it.value) },
@@ -1055,6 +1121,8 @@ fun PlayerControls(
       glassSource.scene != null
   }
 
+  val youtubeDownloadController = rememberYouTubePlayerDownloadController()
+
   CompositionLocalProvider(
     LocalKyantPlayerBackdrop provides playerKyantBackdrop,
     LocalPlayerHdrOutputEnabled provides isHdrOutputEnabled,
@@ -1065,6 +1133,7 @@ fun PlayerControls(
     LocalPlayerButtonScale provides playerButtonsScale.coerceIn(0.7f, 1.4f),
     LocalBorderlessPlayerControls provides hidePlayerButtonsBackground,
     LocalIconShadow provides hidePlayerButtonsBackground,
+    LocalYouTubePlayerDownloadController provides youtubeDownloadController,
   ) {
     PlayerControlsContentTheme {
       Box(
@@ -1074,6 +1143,15 @@ fun PlayerControls(
             .clipToBounds()
             .onSizeChanged { playerBounds = it },
       ) {
+    if (videoSwitchVeilAlpha > 0f) {
+      Box(
+        modifier =
+          Modifier
+            .fillMaxSize()
+            .graphicsLayer { alpha = videoSwitchVeilAlpha }
+            .background(Color.Black),
+      )
+    }
     VideoOpenAnimationOverlay(
       style = videoOpenAnim,
       speedMultiplier = animSpeed,
@@ -1201,14 +1279,29 @@ fun PlayerControls(
             isAudioModeAvailable &&
               !isAudioOnly &&
               !(if (isPortrait) portraitHasConfiguredAudioModeButton else landscapeHasConfiguredAudioModeButton)
+          val automaticDownloadButton =
+            isYouTubePlayback &&
+              !(if (isPortrait) portraitHasConfiguredDownloadButton else landscapeHasConfiguredDownloadButton)
+          val automaticShareButton =
+            isShareAvailable &&
+              !(if (isPortrait) portraitHasConfiguredShareButton else landscapeHasConfiguredShareButton)
+          val automaticChaptersButton =
+            chapters.isNotEmpty() &&
+              !(if (isPortrait) portraitHasConfiguredChaptersButton else landscapeHasConfiguredChaptersButton)
           val automaticRightButtons =
             buildList {
+              if (automaticChaptersButton) add(PlayerButton.BOOKMARKS_CHAPTERS)
+              if (automaticShareButton) add(PlayerButton.SHARE)
+              if (automaticDownloadButton) add(PlayerButton.DOWNLOAD)
               if (automaticAudioModeButton) add(PlayerButton.AUDIO_MODE)
               if (automaticQualityButton) add(PlayerButton.VIDEO_QUALITY)
             }
           val hasBottomActions =
             if (isPortrait) {
-              automaticQualityButton ||
+              automaticChaptersButton ||
+                automaticShareButton ||
+                automaticDownloadButton ||
+                automaticQualityButton ||
                 automaticAudioModeButton ||
                 portraitBottomButtons.isNotEmpty()
             } else {
@@ -1241,7 +1334,9 @@ fun PlayerControls(
               sharedLandscapeRow = sharedLandscapeRow,
             )
           val hasRightButtons =
-            automaticQualityButton ||
+            automaticShareButton ||
+              automaticDownloadButton ||
+              automaticQualityButton ||
               automaticAudioModeButton ||
               (if (isPortrait) portraitBottomButtons.isNotEmpty() else bottomRightButtons.isNotEmpty())
           val separateBottomActions =
@@ -1317,8 +1412,8 @@ fun PlayerControls(
           val swapVolumeAndBrightness by playerPreferences.swapVolumeAndBrightness.collectAsState()
           // Overlay visibility — Group 1
           val controlsAnimStyle by playerPreferences.controlsAnimStyle.collectAsState()
-          val enterMs = (100 * animSpeed).toInt().coerceAtLeast(30)
-          val exitMs = (300 * animSpeed).toInt().coerceAtLeast(50)
+          val enterMs = (180 * animSpeed).toInt().coerceAtLeast(50)
+          val exitMs = (220 * animSpeed).toInt().coerceAtLeast(50)
 
           // Slider display duration: 1000ms shown + 300ms exit animation = 1300ms total
           val sliderDisplayDuration = 1000L
@@ -1343,9 +1438,15 @@ fun PlayerControls(
 
           val navigationBarsPadding =
             if (showSystemNavigationBar && !safeAreaWindow) {
-              WindowInsets.navigationBars.asPaddingValues()
+              WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues()
             } else {
               null
+            }
+          val statusBarTopPaddingModifier =
+            if (showSystemStatusBar) {
+              Modifier.windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility)
+            } else {
+              Modifier
             }
           val navigationStartPaddingModifier =
             navigationBarsPadding?.let { navBarPadding ->
@@ -1589,7 +1690,7 @@ fun PlayerControls(
               Modifier
                 .then(
                   if (showSystemStatusBar && (!isPortrait || !controlsShown || areControlsLocked)) {
-                    Modifier.windowInsetsPadding(WindowInsets.statusBars)
+                    Modifier.windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility)
                   } else {
                     Modifier
                   },
@@ -1884,24 +1985,9 @@ fun PlayerControls(
             enter = buildControlsEnterV(controlsAnimStyle, reduceMotion, enterMs) { it },
             exit = buildControlsExitV(controlsAnimStyle, reduceMotion, exitMs) { it },
             modifier =
-              Modifier
-                .then(
-                  if (showSystemStatusBar) {
-                    Modifier.windowInsetsPadding(WindowInsets.statusBars)
-                  } else {
-                    Modifier
-                  },
-                ).then(
-                  if (showSystemNavigationBar && !safeAreaWindow) {
-                    val navBarPadding = WindowInsets.navigationBars.asPaddingValues()
-                    Modifier.padding(
-                      start = navBarPadding.calculateLeftPadding(LayoutDirection.Ltr),
-                      end = navBarPadding.calculateRightPadding(LayoutDirection.Ltr),
-                    )
-                  } else {
-                    Modifier
-                  },
-                ).constrainAs(unlockControlsButton) {
+              statusBarTopPaddingModifier
+                .then(navigationHorizontalPaddingModifier)
+                .constrainAs(unlockControlsButton) {
                   top.linkTo(parent.top, if (isPortrait) spacing.extraLarge else spacing.small)
                   if (showUnlockOnLeft) {
                     start.linkTo(parent.start, spacing.large)
@@ -2206,10 +2292,12 @@ fun PlayerControls(
             }
           }
 
-          AnimatedVisibility(
+          RetainedControlsVisibility(
             visible = controlsShown && !areControlsLocked && !areSlidersShown && (sharedLandscapeRow || !showBufferingIndicator),
-            enter = buildControlsEnterV(controlsAnimStyle, reduceMotion, enterMs) { 0 },
-            exit = buildControlsExitV(controlsAnimStyle, reduceMotion, exitMs) { 0 },
+            animStyle = controlsAnimStyle,
+            reduceMotion = reduceMotion,
+            enterMs = enterMs,
+            exitMs = exitMs,
             modifier =
               navigationHorizontalPaddingModifier.constrainAs(playerPauseButton) {
                 val horizontalMargin = if (isPortrait) spacing.large else spacing.medium
@@ -2222,9 +2310,9 @@ fun PlayerControls(
                   linkInBottomStack(BottomSlot.Playback)
                 }
                 if (sharedLandscapeRow || fullWidthPlaybackRow) width = Dimension.fillToConstraints
-              }.onSizeChanged { bottomHeights.playback = it.height }
+              }.onSizeChanged { if (it.height > 0) bottomHeights.playback = it.height }
                 .padding(vertical = playbackShadowRoom),
-          ) {
+          ) { _ ->
             if (!sharedLandscapeRow) {
               playbackControls()
             } else {
@@ -2240,35 +2328,33 @@ fun PlayerControls(
             }
           }
 
-          AnimatedVisibility(
-            visible =
-              seekbarVisible,
-            enter = buildControlsEnterV(controlsAnimStyle, reduceMotion, enterMs) { it },
-            exit = buildControlsExitV(controlsAnimStyle, reduceMotion, exitMs) { it },
+          RetainedControlsVisibility(
+            visible = seekbarVisible,
+            animStyle = controlsAnimStyle,
+            reduceMotion = reduceMotion,
+            enterMs = enterMs,
+            exitMs = exitMs,
+            slideDirectionY = 1,
             modifier =
-              Modifier
-                .then(
-                  if (showSystemNavigationBar && !safeAreaWindow) {
-                    val navBarPadding = WindowInsets.navigationBars.asPaddingValues()
-                    Modifier.padding(
-                      start = navBarPadding.calculateLeftPadding(androidx.compose.ui.unit.LayoutDirection.Ltr),
-                      end = navBarPadding.calculateRightPadding(androidx.compose.ui.unit.LayoutDirection.Ltr),
-                    )
-                  } else {
-                    Modifier
-                  },
-                ).constrainAs(seekbar) {
-                  linkInBottomStack(BottomSlot.Seekbar)
-                  val horizontalSpacing = if (isPortrait) spacing.large else spacing.medium
-                  start.linkTo(parent.start, horizontalSpacing)
-                  end.linkTo(parent.end, horizontalSpacing)
-                  width = Dimension.fillToConstraints
-                }.onSizeChanged { bottomHeights.seekbar = it.height },
-          ) {
-            val position by PlaybackSession.propInt["time-pos"].collectAsStateWithLifecycle()
-            val precisePosition by viewModel.precisePosition.collectAsStateWithLifecycle()
+              navigationHorizontalPaddingModifier.constrainAs(seekbar) {
+                linkInBottomStack(BottomSlot.Seekbar)
+                val horizontalSpacing = if (isPortrait) spacing.large else spacing.medium
+                start.linkTo(parent.start, horizontalSpacing)
+                end.linkTo(parent.end, horizontalSpacing)
+                width = Dimension.fillToConstraints
+              }.onSizeChanged { if (it.height > 0) bottomHeights.seekbar = it.height },
+          ) { isSeekbarActive ->
+            val precisePosition by remember(isSeekbarActive) {
+              if (isSeekbarActive) viewModel.precisePosition else kotlinx.coroutines.flow.flowOf(viewModel.precisePosition.value)
+            }.collectAsStateWithLifecycle(initialValue = viewModel.precisePosition.value)
             val invertDuration by playerPreferences.invertDuration.collectAsState()
-            val remaining  by PlaybackSession.propFloat["playtime-remaining"].collectAsStateWithLifecycle()
+            val remaining by remember(isSeekbarActive) {
+              if (isSeekbarActive) {
+                PlaybackSession.propFloat["playtime-remaining"]
+              } else {
+                kotlinx.coroutines.flow.flowOf(PlaybackSession.propFloat["playtime-remaining"].value)
+              }
+            }.collectAsStateWithLifecycle(initialValue = PlaybackSession.propFloat["playtime-remaining"].value)
             val seekbarStyle by appearancePreferences.seekbarStyle.collectAsState()
             val seekbarOpacity by appearancePreferences.seekbarOpacity.collectAsState()
             val useWavySeekbar by playerPreferences.useWavySeekbar.collectAsState()
@@ -2285,7 +2371,13 @@ fun PlayerControls(
             // it at the top of PlayerControls re-ran the whole controls tree (and re-solved its
             // ConstraintLayout) on every update, even with the controls hidden; keep it here.
             val demuxerCacheTimeFlow = remember { PlaybackSession.propDouble["demuxer-cache-time"] }
-            val demuxerCacheTime = if (showBufferedRange) demuxerCacheTimeFlow.collectAsState().value else null
+            val demuxerCacheTime by remember(showBufferedRange, isSeekbarActive) {
+              if (showBufferedRange && isSeekbarActive) {
+                demuxerCacheTimeFlow
+              } else {
+                kotlinx.coroutines.flow.flowOf(demuxerCacheTimeFlow.value)
+              }
+            }.collectAsState(initial = demuxerCacheTimeFlow.value)
             val currentDemuxerCacheTime =
               demuxerCacheTime
                 ?.toFloat()
@@ -2341,29 +2433,17 @@ fun PlayerControls(
             )
           }
 
-          AnimatedVisibility(
+          RetainedControlsVisibility(
             visible = controlsShown && !areControlsLocked && !areSlidersShown,
-            enter = buildControlsEnterH(controlsAnimStyle, reduceMotion, enterMs) { -it },
-            exit = buildControlsExitH(controlsAnimStyle, reduceMotion, exitMs) { -it },
+            animStyle = controlsAnimStyle,
+            reduceMotion = reduceMotion,
+            enterMs = enterMs,
+            exitMs = exitMs,
+            slideDirectionY = -1,
             modifier =
-              Modifier
-                .then(
-                  if (showSystemStatusBar) {
-                    Modifier.windowInsetsPadding(WindowInsets.statusBars)
-                  } else {
-                    Modifier
-                  },
-                ).then(
-                  if (showSystemNavigationBar && !safeAreaWindow) {
-                    val navBarPadding = WindowInsets.navigationBars.asPaddingValues()
-                    Modifier.padding(
-                      start = navBarPadding.calculateLeftPadding(androidx.compose.ui.unit.LayoutDirection.Ltr),
-                      end = navBarPadding.calculateRightPadding(androidx.compose.ui.unit.LayoutDirection.Ltr),
-                    )
-                  } else {
-                    Modifier
-                  },
-                ).constrainAs(topLeftControls) {
+              statusBarTopPaddingModifier
+                .then(navigationHorizontalPaddingModifier)
+                .constrainAs(topLeftControls) {
                   top.linkTo(parent.top, if (isPortrait) spacing.extraLarge else spacing.small)
                   start.linkTo(parent.start, spacing.large)
                   if (isPortrait) {
@@ -2374,7 +2454,7 @@ fun PlayerControls(
                     end.linkTo(topRightControls.start, spacing.small)
                   }
                 },
-          ) {
+          ) { _ ->
             if (isPortrait) {
               TopPlayerControlsPortrait(
                 mediaTitle = mediaTitle,
@@ -2394,34 +2474,22 @@ fun PlayerControls(
             }
           }
 
-          AnimatedVisibility(
+          RetainedControlsVisibility(
             visible = controlsShown && !areControlsLocked && !isPortrait && !areSlidersShown,
-            enter = buildControlsEnterH(controlsAnimStyle, reduceMotion, enterMs) { it },
-            exit = buildControlsExitH(controlsAnimStyle, reduceMotion, exitMs) { it },
+            animStyle = controlsAnimStyle,
+            reduceMotion = reduceMotion,
+            enterMs = enterMs,
+            exitMs = exitMs,
+            slideDirectionY = -1,
             modifier =
-              Modifier
-                .then(
-                  if (showSystemStatusBar) {
-                    Modifier.windowInsetsPadding(WindowInsets.statusBars)
-                  } else {
-                    Modifier
-                  },
-                ).then(
-                  if (showSystemNavigationBar && !safeAreaWindow) {
-                    val navBarPadding = WindowInsets.navigationBars.asPaddingValues()
-                    Modifier.padding(
-                      start = navBarPadding.calculateLeftPadding(androidx.compose.ui.unit.LayoutDirection.Ltr),
-                      end = navBarPadding.calculateRightPadding(androidx.compose.ui.unit.LayoutDirection.Ltr),
-                    )
-                  } else {
-                    Modifier
-                  },
-                ).constrainAs(topRightControls) {
+              statusBarTopPaddingModifier
+                .then(navigationEndPaddingModifier)
+                .constrainAs(topRightControls) {
                   top.linkTo(parent.top, spacing.small)
                   end.linkTo(parent.end, spacing.medium)
                   width = Dimension.wrapContent
                 },
-          ) {
+          ) { _ ->
             PlayerButtonTheme {
               LandscapeActionGroup(
                 buttons = topRightButtons + automaticRightButtons,
@@ -2432,37 +2500,31 @@ fun PlayerControls(
             }
           }
 
-          AnimatedVisibility(
+          RetainedControlsVisibility(
             visible = separateBottomActions && controlsShown && !areControlsLocked && !areSlidersShown,
-            enter = buildControlsEnterH(controlsAnimStyle, reduceMotion, enterMs) { it },
-            exit = buildControlsExitH(controlsAnimStyle, reduceMotion, exitMs) { it },
+            animStyle = controlsAnimStyle,
+            reduceMotion = reduceMotion,
+            enterMs = enterMs,
+            exitMs = exitMs,
+            slideDirectionY = 1,
             modifier =
-              Modifier
-                .then(
-                  if (showSystemNavigationBar && !safeAreaWindow) {
-                    val navBarPadding = WindowInsets.navigationBars.asPaddingValues()
-                    Modifier.padding(
-                      start = navBarPadding.calculateLeftPadding(androidx.compose.ui.unit.LayoutDirection.Ltr),
-                      end = navBarPadding.calculateRightPadding(androidx.compose.ui.unit.LayoutDirection.Ltr),
-                    )
-                  } else {
-                    Modifier
-                  },
-                ).constrainAs(bottomRightControls) {
-                  linkInBottomStack(BottomSlot.Buttons)
-                  val horizontalMargin = if (isPortrait) spacing.large else spacing.medium
-                  end.linkTo(parent.end, horizontalMargin)
-                  start.linkTo(parent.start, horizontalMargin)
-                  width = Dimension.fillToConstraints
-                }.onSizeChanged { bottomHeights.rightButtons = it.height },
-          ) {
+              navigationHorizontalPaddingModifier.constrainAs(bottomRightControls) {
+                linkInBottomStack(BottomSlot.Buttons)
+                val horizontalMargin = if (isPortrait) spacing.large else spacing.medium
+                end.linkTo(parent.end, horizontalMargin)
+                start.linkTo(parent.start, horizontalMargin)
+                width = Dimension.fillToConstraints
+              }.onSizeChanged { if (it.height > 0) bottomHeights.rightButtons = it.height },
+          ) { _ ->
             if (isPortrait) {
               BottomPlayerControlsPortrait(
                 buttons =
-                  if (automaticAudioModeButton) {
-                    portraitBottomButtons + PlayerButton.AUDIO_MODE
-                  } else {
-                    portraitBottomButtons
+                  buildList {
+                    addAll(portraitBottomButtons)
+                    if (automaticChaptersButton) add(PlayerButton.BOOKMARKS_CHAPTERS)
+                    if (automaticShareButton) add(PlayerButton.SHARE)
+                    if (automaticDownloadButton) add(PlayerButton.DOWNLOAD)
+                    if (automaticAudioModeButton) add(PlayerButton.AUDIO_MODE)
                   },
                 showVideoQualitySelector = automaticQualityButton,
                 chapters = chapters,
@@ -2521,6 +2583,7 @@ fun PlayerControls(
       chapters = chapters.toImmutableList(),
       onSeekToChapter = {
         chapters.getOrNull(it)?.let(viewModel::seekToPlaybackChapter)
+        onOpenSheet(Sheets.None)
       },
       decoder = decoder,
       onUpdateDecoder = { PlaybackSession.setPropertyString("hwdec", it.value) },
@@ -3171,5 +3234,97 @@ private fun removeAudioSpeedPreset(audioPreferences: AudioPreferences, speedToRe
       f != null && kotlin.math.abs(f - speedToRemove) < 0.001f
     }.toSet(),
   )
+}
+
+/**
+ * Retains player chrome in composition after its first appearance so repeat taps to show/hide
+ * controls animate in GPU RenderThread without recreating Liquid Glass RenderNodes or Skia pipelines.
+ */
+@Composable
+private fun RetainedControlsVisibility(
+  visible: Boolean,
+  animStyle: app.video.player.ui.player.ControlsAnimationStyle,
+  reduceMotion: Boolean,
+  enterMs: Int,
+  exitMs: Int,
+  slideDirectionX: Int = 0,
+  slideDirectionY: Int = 0,
+  modifier: Modifier = Modifier,
+  content: @Composable (isActive: Boolean) -> Unit,
+) {
+  var hasEverShown by remember { mutableStateOf(visible) }
+  if (visible && !hasEverShown) hasEverShown = true
+
+  val target = if (visible) 1f else 0f
+  val spec: FiniteAnimationSpec<Float> =
+    when {
+      reduceMotion || animStyle == app.video.player.ui.player.ControlsAnimationStyle.None -> snap()
+      visible && (animStyle == app.video.player.ui.player.ControlsAnimationStyle.Cinematic ||
+        animStyle == app.video.player.ui.player.ControlsAnimationStyle.FluidExpand ||
+        animStyle == app.video.player.ui.player.ControlsAnimationStyle.SpringBounce) ->
+        androidx.compose.animation.core.spring(
+          dampingRatio =
+            if (animStyle == app.video.player.ui.player.ControlsAnimationStyle.Cinematic) {
+              AppMotion.Spatial.Expressive.dampingRatio
+            } else {
+              androidx.compose.animation.core.Spring.DampingRatioLowBouncy
+            },
+          stiffness =
+            if (animStyle == app.video.player.ui.player.ControlsAnimationStyle.SpringBounce) 380f
+            else AppMotion.Spatial.Expressive.stiffness,
+        )
+      visible -> tween(durationMillis = enterMs, easing = LinearOutSlowInEasing)
+      else -> tween(durationMillis = exitMs, easing = FastOutSlowInEasing)
+    }
+  val progress by animateFloatAsState(
+    targetValue = target,
+    animationSpec = spec,
+    label = "retained_controls_progress",
+  )
+
+  if (!hasEverShown) {
+    Box(modifier = modifier)
+    return
+  }
+
+  val isActive = visible || progress > 0.005f
+  Layout(
+    content = { content(isActive) },
+    modifier =
+      modifier
+        .then(if (!visible) Modifier.clearAndSetSemantics {} else Modifier)
+        .graphicsLayer {
+          val clamped = progress.coerceIn(0f, 1f)
+          alpha = clamped
+          when (animStyle) {
+            app.video.player.ui.player.ControlsAnimationStyle.Cinematic -> {
+              val scale = 0.94f + 0.06f * clamped
+              scaleX = scale
+              scaleY = scale
+            }
+            app.video.player.ui.player.ControlsAnimationStyle.FluidExpand -> {
+              val scale = 0.88f + 0.12f * clamped
+              scaleX = scale
+              scaleY = scale
+            }
+            app.video.player.ui.player.ControlsAnimationStyle.Minimal,
+            app.video.player.ui.player.ControlsAnimationStyle.None -> Unit
+            else -> {
+              val inv = 1f - clamped
+              if (slideDirectionX != 0) translationX = size.width * slideDirectionX * inv * 0.22f
+              if (slideDirectionY != 0) translationY = size.height * slideDirectionY * inv * 0.30f
+            }
+          }
+        },
+  ) { measurables, constraints ->
+    val placeables = measurables.map { it.measure(constraints) }
+    val width = placeables.maxOfOrNull { it.width } ?: 0
+    val height = placeables.maxOfOrNull { it.height } ?: 0
+    layout(width, height) {
+      if (isActive) {
+        placeables.forEach { it.placeRelative(0, 0) }
+      }
+    }
+  }
 }
 

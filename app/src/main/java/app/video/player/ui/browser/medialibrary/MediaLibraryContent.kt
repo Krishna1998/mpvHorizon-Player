@@ -259,24 +259,32 @@ fun MediaLibraryContent(
   val canBrowseSelectedFolders = BuildConfig.SCOPED_STORAGE_ONLY && includeSelectedFolders &&
     selectedTreeUris.isNotEmpty()
 
+  val onboardingCompleted by browserPreferences.onboardingCompleted.collectAsState()
+  val hasStoragePermission = permissionState.status == PermissionStatus.Granted
   var isPermissionSetupCompleted by rememberSaveable {
-    mutableStateOf(
-      permissionState.status == PermissionStatus.Granted || browserPreferences.onboardingCompleted.get(),
-    )
+    mutableStateOf(onboardingCompleted)
+  }
+  val effectiveSetupCompleted = isPermissionSetupCompleted || onboardingCompleted
+
+  LaunchedEffect(onboardingCompleted) {
+    if (onboardingCompleted) {
+      isPermissionSetupCompleted = true
+    }
   }
 
-  LaunchedEffect(permissionState.status, isPermissionSetupCompleted) {
-    if (!forceAudio) {
+  val isNavigationPageActive = app.video.player.ui.utils.LocalNavigationPageActive.current
+  LaunchedEffect(isNavigationPageActive, permissionState.status, effectiveSetupCompleted) {
+    if (!forceAudio && isNavigationPageActive) {
       MainScreen.updatePermissionState(
-        isDenied = !isPermissionSetupCompleted,
+        isDenied = !effectiveSetupCompleted,
       )
     }
   }
 
   val hasCompletedInitialLoad = !isLoading || videos.isNotEmpty()
   androidx.activity.compose.ReportDrawnWhen {
-    !isPermissionSetupCompleted ||
-      (permissionState.status != PermissionStatus.Granted && !canBrowseSelectedFolders) ||
+    !effectiveSetupCompleted ||
+      (!hasStoragePermission && !canBrowseSelectedFolders) ||
       hasCompletedInitialLoad
   }
 
@@ -699,6 +707,33 @@ fun MediaLibraryContent(
     customPlaylist: List<Video>? = null,
   ) {
     val isAudio = currentTab == MediaLibraryTabItem.Audio || video.isAudio
+    if (app.video.player.utils.media.HttpUtils.isYouTubeUrl(video.path)) {
+      if (isAudio) {
+        val videoId = app.video.player.utils.media.HttpUtils.extractYouTubeVideoId(android.net.Uri.parse(video.path))
+        val ytItem =
+          app.video.player.ui.player.PlaybackItem(
+            stableId = videoId?.let { "youtube:$it" } ?: video.path,
+            originalUri = video.path,
+            playableUri = video.path,
+            title = video.title.ifBlank { video.displayName },
+            artist = video.artist.takeIf { it.isNotBlank() },
+            mimeType = "audio/*",
+            artworkUri = video.artworkUrl,
+            durationSeconds = (video.duration / 1000L).toInt().takeIf { it > 0 },
+            preferAudioMode = true,
+          )
+        MediaUtils.playAudioQueue(
+          context = context,
+          queueItems = listOf(ytItem),
+          startIndex = 0,
+          launchSource = "youtube_music",
+          startPositionSeconds = startPositionSeconds,
+        )
+      } else {
+        MediaUtils.playFile(video, context, "youtube_tab", startPositionSeconds = startPositionSeconds)
+      }
+      return
+    }
     val sourceList = customPlaylist ?: currentVideosWithInfo.map { it.video }
     // Ensure automatic playback queue NEVER mixes videos and audio tracks!
     val playlistVideos = if (isAudio) {
@@ -1153,7 +1188,7 @@ fun MediaLibraryContent(
         app.video.player.ui.browser.components.LocalBrowserTopBarContentPadding provides topBarPadding,
       ) {
       Box(modifier = Modifier.fillMaxSize().then(topBarSourceModifier)) {
-        if ((isPermissionSetupCompleted && permissionState.status == PermissionStatus.Granted) || canBrowseSelectedFolders) {
+        if ((effectiveSetupCompleted && hasStoragePermission) || canBrowseSelectedFolders) {
           Column(
             modifier =
               Modifier
@@ -1824,7 +1859,7 @@ fun MediaLibraryContent(
             }
           }
         }
-      } else if (isPermissionSetupCompleted) {
+      } else if (effectiveSetupCompleted) {
         Box(
           modifier = Modifier
             .fillMaxSize()

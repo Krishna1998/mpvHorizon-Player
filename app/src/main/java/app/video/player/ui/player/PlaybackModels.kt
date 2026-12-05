@@ -72,6 +72,7 @@ data class PlaybackItem(
   val selectedYoutubeQualityLabel: String? = null,
   val youtubeCaptions: List<YouTubeCaptionTrack> = emptyList(),
   val youtubeDescription: String = "",
+  val youtubeChapters: List<app.video.player.data.youtube.YouTubeChapter> = emptyList(),
   /** When true, present and play the item in Audio-only mode even if video is available. */
   val preferAudioMode: Boolean = false,
   /** Remembers the last video quality label while temporarily switched to YouTube Audio Only. */

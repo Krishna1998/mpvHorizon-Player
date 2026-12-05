@@ -38,16 +38,23 @@ internal object PlaybackModeSwitcher {
 
   fun switchToAudioMode(host: PlayerHost?): Boolean {
     pendingVideoReload = null
+    PlaybackSession.setQueueAudioModePreference(true)
     val session = PlaybackSession.state.value
     val item = session.currentItem ?: return false
     if (item.audiobook != null) return false
 
     val audioQuality = item.youtubeQualities.firstOrNull { it.isAudioOnly }
     if (audioQuality != null && item.mimeType?.startsWith("audio/", ignoreCase = true) != true) {
+      val preferredHeight = GlobalContext.get().get<app.video.player.data.youtube.YouTubeTabStore>().config.value.preferredQualityHeight
+      val fallbackContext = (host as? Context) ?: GlobalContext.get().get<android.app.Application>()
       val videoQualityLabel =
         item.selectedYoutubeQualityLabel?.takeUnless { it == audioQuality.label }
           ?: item.preferredYoutubeVideoQualityLabel
-          ?: item.youtubeQualities.firstOrNull { !it.isAudioOnly }?.label
+          ?: YouTubePlaybackResolver.pickPreferredVideoQualityLabel(
+            fallbackContext,
+            item.youtubeQualities,
+            preferredHeight,
+          )
       val resolvedUrls = GlobalContext.get().get<YouTubeStreamProxy>().registerQualityUrls(audioQuality)
       val updatedItem =
         item.copy(
@@ -65,6 +72,9 @@ internal object PlaybackModeSwitcher {
       return true
     }
 
+    if (item.mimeType?.startsWith("audio/", ignoreCase = true) != true && YouTubePlaybackResolver.isYouTubeItem(item)) {
+      PlaybackSession.updateCurrentPlaybackItem { it.copy(mimeType = "audio/*", preferAudioMode = true) }
+    }
     return PlaybackSession.setPreferAudioMode(true) != null
   }
 
@@ -74,13 +84,16 @@ internal object PlaybackModeSwitcher {
     tracks: List<TrackNode> = emptyList(),
     inAppSheet: InAppMusicSheetState? = null,
   ): Boolean {
+    PlaybackSession.setQueueAudioModePreference(false)
     val session = PlaybackSession.state.value
     val item = session.currentItem ?: return false
     if (!item.hasAvailableVideoSource(tracks)) return false
 
+    val preferredHeight =
+      GlobalContext.get().get<app.video.player.data.youtube.YouTubeTabStore>().config.value.preferredQualityHeight
     val targetVideoQuality =
       item.youtubeQualities.firstOrNull { !it.isAudioOnly && it.label == item.preferredYoutubeVideoQualityLabel }
-        ?: item.youtubeQualities.firstOrNull { !it.isAudioOnly }
+        ?: YouTubePlaybackResolver.pickPreferredVideoQuality(context, item.youtubeQualities, preferredHeight)
     val audioOnlyLabel = item.youtubeQualities.firstOrNull { it.isAudioOnly }?.label
     val isCurrentlyUsingAudioStream =
       item.mimeType?.startsWith("audio/", ignoreCase = true) == true ||

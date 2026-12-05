@@ -39,6 +39,8 @@ data class YouTubeVideoItem(
   val thumbnailUrl: String = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
   val channelAvatarUrl: String = "",
   val isLive: Boolean = false,
+  val isUpcoming: Boolean = false,
+  val upcomingText: String = "",
   val isShort: Boolean = false,
   val publishedEpochMs: Long = 0L,
 )
@@ -132,8 +134,12 @@ data class YouTubeWatchProgress(
 )
 
 object YouTubeChapterParser {
-  private val LINE_REGEX =
-    Regex("""^\s*(?:[-–—•*]\s*)?\[?((?:\d{1,2}:)?\d{1,2}:\d{2})\]?\s*(?:[-–—|•:]\s*)?(.*)$""")
+  private val LEADING_TIMESTAMP_REGEX =
+    Regex("""^\s*(?:[-–—•*+]|\d{1,3}[.)]|[•●▪◦▶►])?\s*[\[(]?((?:\d{1,2}:)?\d{1,2}:\d{2})[\])]?\s*(?:[-–—|•:]\s*)?(.*)$""")
+  private val PREFIXED_TIMESTAMP_REGEX =
+    Regex("""^\s*(?:chapter|part|section|track|ep\.?|episode)?\s*\d{0,3}\s*[:.\-–—]?\s*[\[(]?((?:\d{1,2}:)?\d{1,2}:\d{2})[\])]?\s*(?:[-–—|•:]\s*)?(.*)$""", RegexOption.IGNORE_CASE)
+  private val TRAILING_TIMESTAMP_REGEX =
+    Regex("""^\s*(.+?)\s*(?:[-–—|•:@]\s*|[\[(])\s*((?:\d{1,2}:)?\d{1,2}:\d{2})[\])]?\s*$""")
 
   fun parse(
     description: String,
@@ -142,10 +148,18 @@ object YouTubeChapterParser {
     if (description.isBlank()) return emptyList()
     val rawPoints = mutableListOf<Pair<Long, String>>()
     description.lineSequence().forEach { line ->
-      val m = LINE_REGEX.find(line) ?: return@forEach
-      val timeStr = m.groupValues[1]
-      val title = m.groupValues[2].trim().ifBlank { timeStr }
+      val trimmed = line.trim()
+      if (trimmed.isEmpty() || trimmed.contains("http://", ignoreCase = true) || trimmed.contains("https://", ignoreCase = true)) {
+        return@forEach
+      }
+      val (timeStr, rawTitle) =
+        LEADING_TIMESTAMP_REGEX.find(trimmed)?.let { it.groupValues[1] to it.groupValues[2] }
+          ?: PREFIXED_TIMESTAMP_REGEX.find(trimmed)?.let { it.groupValues[1] to it.groupValues[2] }
+          ?: TRAILING_TIMESTAMP_REGEX.find(trimmed)?.let { it.groupValues[2] to it.groupValues[1] }
+          ?: return@forEach
       val ms = parseTimestampMs(timeStr) ?: return@forEach
+      if (durationSeconds > 0 && ms >= durationSeconds.toLong() * 1000L) return@forEach
+      val title = rawTitle.trim().trim('-', '–', '—', '|', '•', ':').trim().ifBlank { timeStr }
       rawPoints.add(ms to title)
     }
     val sorted =
@@ -153,16 +167,24 @@ object YouTubeChapterParser {
         .distinctBy { it.first }
         .sortedBy { it.first }
     if (sorted.size < 2) return emptyList()
+    return withComputedEnds(sorted, durationSeconds)
+  }
+
+  fun withComputedEnds(
+    sortedPoints: List<Pair<Long, String>>,
+    durationSeconds: Int = 0,
+  ): List<YouTubeChapter> {
+    if (sortedPoints.isEmpty()) return emptyList()
     val maxEndMs =
       if (durationSeconds > 0) {
         durationSeconds.toLong() * 1000L
       } else {
-        sorted.last().first + 60_000L
+        sortedPoints.last().first + 60_000L
       }
-    return sorted.mapIndexed { idx, (startMs, title) ->
+    return sortedPoints.mapIndexed { idx, (startMs, title) ->
       val endMs =
-        if (idx < sorted.lastIndex) {
-          sorted[idx + 1].first.coerceAtLeast(startMs + 1000L)
+        if (idx < sortedPoints.lastIndex) {
+          sortedPoints[idx + 1].first.coerceAtLeast(startMs + 1000L)
         } else {
           maxEndMs.coerceAtLeast(startMs + 1000L)
         }
@@ -194,8 +216,14 @@ object YouTubeChapterParser {
     val parts = raw.split(':').mapNotNull { it.toLongOrNull() }
     val seconds =
       when (parts.size) {
-        2 -> parts[0] * 60L + parts[1]
-        3 -> parts[0] * 3600L + parts[1] * 60L + parts[2]
+        2 -> {
+          if (parts[1] !in 0L..59L) return null
+          parts[0] * 60L + parts[1]
+        }
+        3 -> {
+          if (parts[1] !in 0L..59L || parts[2] !in 0L..59L) return null
+          parts[0] * 3600L + parts[1] * 60L + parts[2]
+        }
         else -> return null
       }
     return seconds * 1000L
@@ -208,12 +236,14 @@ data class YouTubeStreamResult(
   val relatedVideos: List<YouTubeVideoItem> = emptyList(),
   val description: String = "",
   val captions: List<YouTubeCaptionTrack> = emptyList(),
+  val chapters: List<YouTubeChapter> = emptyList(),
 )
 
 data class YouTubeNextMetadata(
   val description: String = "",
   val relatedVideos: List<YouTubeVideoItem> = emptyList(),
   val commentsContinuationToken: String? = null,
+  val chapters: List<YouTubeChapter> = emptyList(),
 )
 
 data class YouTubeChannelVideosPage(
@@ -277,6 +307,14 @@ object YouTubeCountries {
     )
 }
 
+enum class YouTubeBackgroundBehavior(
+  val label: String,
+) {
+  BACKGROUND_AUDIO("Play in background"),
+  PIP("PiP mode"),
+  PAUSE("Pause"),
+}
+
 data class YouTubeTabConfig(
   val sponsorBlockEnabled: Boolean = true,
   val sponsorBlockAutoSkip: Boolean = true,
@@ -286,7 +324,11 @@ data class YouTubeTabConfig(
   val skipIntroOutro: Boolean = true,
   val skipNonMusic: Boolean = true,
   /** -1 = Auto (network-aware), 0 = Audio Only, 360..2160 = fixed target height */
-  val preferredQualityHeight: Int = -1,
+  val preferredQualityHeight: Int = 720,
+  val rememberQuality: Boolean = true,
+  val videoBackgroundBehavior: YouTubeBackgroundBehavior = YouTubeBackgroundBehavior.BACKGROUND_AUDIO,
+  val autoShowSubtitles: Boolean = true,
+  val autoSyncLyrics: Boolean = true,
   val askQualityOnPlay: Boolean = true,
   val showShorts: Boolean = false,
   val autoPlayNext: Boolean = true,
@@ -363,6 +405,10 @@ class YouTubeTabStore(
       .putBoolean(KEY_SB_INTRO_OUTRO, updated.skipIntroOutro)
       .putBoolean(KEY_SB_NON_MUSIC, updated.skipNonMusic)
       .putInt(KEY_PREFERRED_QUALITY, updated.preferredQualityHeight)
+      .putBoolean(KEY_REMEMBER_QUALITY, updated.rememberQuality)
+      .putString(KEY_VIDEO_BACKGROUND_BEHAVIOR, updated.videoBackgroundBehavior.name)
+      .putBoolean(KEY_AUTO_SHOW_SUBTITLES, updated.autoShowSubtitles)
+      .putBoolean(KEY_AUTO_SYNC_LYRICS, updated.autoSyncLyrics)
       .putBoolean(KEY_OPEN_DETAILS_ON_TAP, updated.askQualityOnPlay)
       .putBoolean(KEY_SHOW_SHORTS, updated.showShorts)
       .putBoolean(KEY_AUTO_PLAY_NEXT, updated.autoPlayNext)
@@ -711,6 +757,13 @@ class YouTubeTabStore(
         .putBoolean(KEY_VIEW_MODE_GRID_MIGRATED_V1, true)
         .apply()
     }
+    if (!prefs.getBoolean(KEY_QUALITY_720_MIGRATED_V1, false)) {
+      val editor = prefs.edit().putBoolean(KEY_QUALITY_720_MIGRATED_V1, true)
+      if (!prefs.contains(KEY_PREFERRED_QUALITY) || prefs.getInt(KEY_PREFERRED_QUALITY, -1) == -1) {
+        editor.putInt(KEY_PREFERRED_QUALITY, 720)
+      }
+      editor.apply()
+    }
     return YouTubeTabConfig(
       sponsorBlockEnabled = prefs.getBoolean(KEY_SB_ENABLED, true),
       sponsorBlockAutoSkip = prefs.getBoolean(KEY_SB_AUTO_SKIP, true),
@@ -719,7 +772,16 @@ class YouTubeTabStore(
       skipInteraction = prefs.getBoolean(KEY_SB_INTERACTION, true),
       skipIntroOutro = prefs.getBoolean(KEY_SB_INTRO_OUTRO, true),
       skipNonMusic = prefs.getBoolean(KEY_SB_NON_MUSIC, true),
-      preferredQualityHeight = prefs.getInt(KEY_PREFERRED_QUALITY, -1),
+      preferredQualityHeight = prefs.getInt(KEY_PREFERRED_QUALITY, 720),
+      rememberQuality = prefs.getBoolean(KEY_REMEMBER_QUALITY, true),
+      videoBackgroundBehavior =
+        runCatching {
+          YouTubeBackgroundBehavior.valueOf(
+            prefs.getString(KEY_VIDEO_BACKGROUND_BEHAVIOR, YouTubeBackgroundBehavior.BACKGROUND_AUDIO.name).orEmpty(),
+          )
+        }.getOrDefault(YouTubeBackgroundBehavior.BACKGROUND_AUDIO),
+      autoShowSubtitles = prefs.getBoolean(KEY_AUTO_SHOW_SUBTITLES, true),
+      autoSyncLyrics = prefs.getBoolean(KEY_AUTO_SYNC_LYRICS, true),
       askQualityOnPlay = prefs.getBoolean(KEY_OPEN_DETAILS_ON_TAP, true),
       showShorts = prefs.getBoolean(KEY_SHOW_SHORTS, false),
       autoPlayNext = prefs.getBoolean(KEY_AUTO_PLAY_NEXT, true),
@@ -755,6 +817,11 @@ class YouTubeTabStore(
     private const val KEY_SB_INTRO_OUTRO = "sb_intro_outro"
     private const val KEY_SB_NON_MUSIC = "sb_non_music"
     private const val KEY_PREFERRED_QUALITY = "preferred_quality_height"
+    private const val KEY_QUALITY_720_MIGRATED_V1 = "quality_720_migrated_v1"
+    private const val KEY_REMEMBER_QUALITY = "remember_stream_quality"
+    private const val KEY_VIDEO_BACKGROUND_BEHAVIOR = "video_background_behavior"
+    private const val KEY_AUTO_SHOW_SUBTITLES = "auto_show_subtitles"
+    private const val KEY_AUTO_SYNC_LYRICS = "auto_sync_lyrics"
     private const val KEY_OPEN_DETAILS_ON_TAP = "open_details_on_tap"
     private const val KEY_SHOW_SHORTS = "show_shorts"
     private const val KEY_SHORTS_DEFAULT_MIGRATED_V2 = "shorts_default_migrated_v2"

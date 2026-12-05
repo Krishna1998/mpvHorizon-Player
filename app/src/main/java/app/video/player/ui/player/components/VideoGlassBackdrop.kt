@@ -61,15 +61,20 @@ internal fun rememberVideoGlassSource(videoView: MPVView?): VideoGlassSource {
     if (videoView == null || scene == null) return@DisposableEffect onDispose {}
     val location = IntArray(2)
     fun updateBounds() {
+      if (!videoView.isShown) {
+        if (source.boundsInWindow != Rect.Zero) {
+          source.boundsInWindow = Rect.Zero
+        }
+        return
+      }
       videoView.getLocationInWindow(location)
-      source.boundsInWindow = if (videoView.isShown) {
-        Rect(
-          location[0].toFloat(), location[1].toFloat(),
-          location[0] + videoView.width * videoView.scaleX,
-          location[1] + videoView.height * videoView.scaleY,
-        )
-      } else {
-        Rect.Zero
+      val left = location[0].toFloat()
+      val top = location[1].toFloat()
+      val right = left + videoView.width * videoView.scaleX
+      val bottom = top + videoView.height * videoView.scaleY
+      val current = source.boundsInWindow
+      if (current.left != left || current.top != top || current.right != right || current.bottom != bottom) {
+        source.boundsInWindow = Rect(left, top, right, bottom)
       }
     }
     val observer = videoView.viewTreeObserver

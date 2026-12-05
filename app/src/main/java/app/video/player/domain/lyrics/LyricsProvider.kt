@@ -71,16 +71,6 @@ enum class LyricsProvider(
     detail = "Community-submitted TTML, LRC and plain lyrics",
     wordSynced = true,
   ),
-  YOUTUBE_TRANSCRIPT(
-    label = "YouTube captions",
-    detail = "Timed captions of the playing video",
-    wordSynced = false,
-  ),
-  YOUTUBE_MUSIC(
-    label = "YouTube Music",
-    detail = "Plain lyrics from the video's Lyrics tab",
-    wordSynced = false,
-  ),
   MEGALOBIZ(
     label = "Megalobiz",
     detail = "Community-made, whole-line LRC",
@@ -100,6 +90,16 @@ enum class LyricsProvider(
     label = "Musixmatch",
     detail = "Word timing with a line-synced fallback; web service availability varies",
     wordSynced = true,
+  ),
+  YOUTUBE_TRANSCRIPT(
+    label = "YouTube captions",
+    detail = "Timed captions of the playing video",
+    wordSynced = false,
+  ),
+  YOUTUBE_MUSIC(
+    label = "YouTube Music",
+    detail = "Plain lyrics from the video's Lyrics tab",
+    wordSynced = false,
   ),
   GENIUS(
     label = "Genius",

@@ -644,6 +644,7 @@ private fun CinematicHorizonContent(
   onVideoAction: (Video) -> Unit,
 ) {
   val context = LocalContext.current
+  val inAppMusicSheet = app.video.player.ui.player.LocalInAppMusicSheet.current
   val isPaused by PlaybackSession.propBoolean["pause"].collectAsState()
   val livePos = PlaybackSession.propInt["time-pos"].collectAsState().value?.toDouble()
 
@@ -709,6 +710,20 @@ private fun CinematicHorizonContent(
       nextTrackTitle = nextTrackTitle,
       onClick = {
         if (heroToDisplay.video.isAudio) {
+          if (isCurrentlyInSession) {
+            if (inAppMusicSheet?.expand() == true) return@HeroSpotlightCard
+            if (PlaybackSession.isInitialized) {
+              val intent = Intent(context, PlayerActivity::class.java).apply {
+                action = MediaPlaybackService.ACTION_OPEN_PLAYER
+                putExtra("is_audio", true)
+                putExtra("internal_launch", true)
+                putExtra("launch_source", "audio_pulsing")
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+              }
+              runCatching { context.startActivity(intent) }
+              return@HeroSpotlightCard
+            }
+          }
           onPlayMedia(heroToDisplay.video, audioResumePos.takeIf { it > 0.0 }, sortedAudioByTitle.map { it.video })
         } else {
           onPlayMedia(heroToDisplay.video, audioResumePos.takeIf { it > 0.0 }, videoItems.map { it.video })

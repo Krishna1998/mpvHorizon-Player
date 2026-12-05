@@ -464,6 +464,8 @@ fun PlayerSheets(
         onEnterSettingsPanel =
           if (!isTelevision && !isAudioOnly) ({ onOpenPanel(Panels.PlayerSettings) }) else null,
         onEnterEqualizerSheet = { onShowSheet(Sheets.Equalizer) },
+        onEnterLyricsSheet = { onShowSheet(Sheets.Lyrics) },
+        onEnterChaptersSheet = if (chapters.isNotEmpty()) ({ onShowSheet(Sheets.Chapters) }) else null,
         anime4KUiState = anime4KUiState,
         onAnime4KModeSelected = viewModel::selectAnime4KMode,
         filtersEnabled = MpvConfigOverride.VIDEO_FILTERS.optionNames.any { it !in configOwnedOptions },
@@ -771,6 +773,7 @@ private fun ChaptersSheetWithBookmarks(
   onDismissRequest: () -> Unit,
 ) {
   val bookmarks by viewModel.playbackBookmarks.composeCollectAsState()
+  val sourceChapters by viewModel.sourceChapters.composeCollectAsState()
   val mediaId by viewModel.bookmarkMediaId.composeCollectAsState()
   val scope = rememberCoroutineScope()
   val context = LocalContext.current
@@ -780,6 +783,7 @@ private fun ChaptersSheetWithBookmarks(
     currentChapter = chapter,
     onClick = { onSeekToChapter(chapters.indexOf(it)) },
     onDismissRequest = onDismissRequest,
+    hasSourceChapters = sourceChapters.isNotEmpty(),
     itemActions = { segment ->
       bookmarks.firstOrNull { it.mediaId == mediaId && it.title == segment.name && viewModel.bookmarkPositionMs(it) / 1000f == segment.start }?.let { bookmark ->
         androidx.compose.material3.IconButton(enabled = !deleting, onClick = {

@@ -296,14 +296,13 @@ class PlayerActivity :
    */
   private val fileManager: FileManager by inject()
   private val youTubeStreamProxy: app.video.player.data.youtube.YouTubeStreamProxy by inject()
-  private val youTubeRepository: app.video.player.data.youtube.YouTubeRepository by inject()
   private val youTubeTabStore: app.video.player.data.youtube.YouTubeTabStore by inject()
 
   /**
    * Track selector for automatic audio/subtitle selection
    */
   private val trackSelector: TrackSelector by lazy {
-    TrackSelector(audioPreferences, subtitlesPreferences)
+    TrackSelector(audioPreferences, subtitlesPreferences, youTubeTabStore)
   }
 
   // ==================== Views ====================
@@ -463,6 +462,7 @@ class PlayerActivity :
   private var pendingBackgroundTransition = false
   private var pendingBackNavigationBackgroundTransition = false
   private var returnToBrowserAfterMinimize = false
+  private var consecutiveYouTubeSkipCount = 0
   private var predictivePlayerSheetDrag: PlayerSheetDrag? = null
   private var predictivePlayerSheetRestoreJob: Job? = null
   // The player shrinks itself into the mini player before finishing; see PlayerSheetTransitions.
@@ -1032,7 +1032,7 @@ class PlayerActivity :
     }
 
     lifecycleScope.launch {
-      viewModel.chapters
+      viewModel.sourceChapters
         .map { chapters -> chapters.map { ChapterNode(time = it.start, title = it.name) } }
         .distinctUntilChanged()
         .collect { chapterNodes ->
@@ -1280,28 +1280,35 @@ class PlayerActivity :
 
     // Background playback or Mini Player handoff on Back: return to the browser while handing
     // the live MPV session to the foreground service. This is also the PiP-failure fallback.
+    val miniPlayerHandoff = isMiniPlayerEnabled()
     if (
-      isMiniPlayerEnabled() ||
+      miniPlayerHandoff ||
       PlayerLifecyclePolicy.shouldStartBackgroundPlaybackOnBack(
         backgroundPlaybackEnabled = isBackgroundPlaybackEnabled(),
         mediaReady = isReady,
       )
     ) {
+      if (miniPlayerHandoff) {
+        returnToBrowserAfterMinimize = true
+      }
       when (startBackgroundPlayback()) {
         BackgroundPlaybackStartResult.Started -> {
           pendingBackNavigationBackgroundTransition = true
-          if (isMiniPlayerEnabled()) {
+          if (miniPlayerHandoff) {
             startSheetCollapse()
+            completePendingBackgroundHandoff()
+          } else if (mediaPlaybackService?.isForegroundReady() == true) {
+            setActivityMediaSessionActive(false)
+            finishIntoBackgroundPlayback()
           } else {
-            isUserFinishing = true
-            finish()
+            completePendingBackgroundHandoff()
           }
-          completePendingBackgroundHandoff()
         }
         BackgroundPlaybackStartResult.PendingPermission -> {
           pendingBackNavigationBackgroundTransition = true
         }
         BackgroundPlaybackStartResult.Blocked -> {
+          returnToBrowserAfterMinimize = false
           isUserFinishing = true
           finish()
         }
@@ -1796,14 +1803,23 @@ class PlayerActivity :
     }
   }
 
-  private fun shouldEnterPipOnNavigation(): Boolean =
-    PlayerLifecyclePolicy.shouldEnterPipOnNavigation(
-      autoPipEnabled = DeviceFormFactor.supportsPlaybackPictureInPicture(this) && playerPreferences.autoPiPOnNavigation.get(),
+  private fun shouldEnterPipOnNavigation(): Boolean {
+    val item = PlaybackSession.state.value.currentItem
+    val autoPipPref =
+      if (item != null && YouTubePlaybackResolver.isYouTubeItem(item)) {
+        youTubeTabStore.config.value.videoBackgroundBehavior ==
+          app.video.player.data.youtube.YouTubeBackgroundBehavior.PIP
+      } else {
+        playerPreferences.autoPiPOnNavigation.get()
+      }
+    return PlayerLifecyclePolicy.shouldEnterPipOnNavigation(
+      autoPipEnabled = DeviceFormFactor.supportsPlaybackPictureInPicture(this) && autoPipPref,
       mediaReady = isReady,
       isAudioMedia = viewModel.isAudioOnly.value || isCurrentMediaKnownAudio(),
       isActivityUnavailable = isFinishing || isDestroyed || isUserFinishing,
       isAlreadyInPip = isInPictureInPictureMode,
     )
+  }
 
   override fun onWindowFocusChanged(hasFocus: Boolean) {
     super.onWindowFocusChanged(hasFocus)
@@ -1855,10 +1871,12 @@ class PlayerActivity :
     val pendingHandoffReturned = ownsPlaybackSession && restorePendingPlayerHandoff()
     val keepBackgroundPlaybackAlive =
       ownsPlaybackSession && !scriptRuntimeRestartPending && !pipDismissalCommitted &&
-        (pendingHandoffReturned || PlayerLifecyclePolicy.shouldKeepBackgroundPlaybackAliveOnDestroy(
-          backgroundPlaybackEnabled = playbackWasInitialized && isBackgroundPlaybackEnabled(),
-          backgroundPlaybackSessionActive = isBackgroundPlaybackSessionActive,
-        ))
+        (pendingHandoffReturned ||
+          (isBackgroundPlaybackSessionActive && isMiniPlayerEnabled()) ||
+          PlayerLifecyclePolicy.shouldKeepBackgroundPlaybackAliveOnDestroy(
+            backgroundPlaybackEnabled = playbackWasInitialized && isBackgroundPlaybackEnabled(),
+            backgroundPlaybackSessionActive = isBackgroundPlaybackSessionActive,
+          ))
 
 
     runCatching {
@@ -3896,6 +3914,15 @@ class PlayerActivity :
     if (!mpvInitialized || !ownsPlaybackSession()) return
     if (!isInPictureInPictureMode && hasWindowFocus()) completePipExpansion()
     restoreForegroundVideoAndAmbientIfUnlocked()
+    val resumedItem = PlaybackSession.state.value.currentItem
+    if (!isCurrentPlaybackAudio() &&
+      resumedItem != null &&
+      resumedItem.youtubeCaptions.isNotEmpty() &&
+      youTubeTabStore.config.value.autoShowSubtitles &&
+      (PlaybackSession.getPropertyInt("sid") ?: 0) > 0
+    ) {
+      PlaybackSession.setPropertyBoolean("sub-visibility", true)
+    }
     updateVolume()
     resumePlaybackAfterScreenUnlockIfNeeded()
     if (!screenUnlockPlaybackController.hasPendingResume()) wasPlayingBeforePause = false
@@ -3918,10 +3945,20 @@ class PlayerActivity :
 
   private fun isMiniPlayerEnabled(): Boolean = isCurrentPlaybackAudio()
 
-  private fun isBackgroundPlaybackEnabled(): Boolean =
-    if (PlaybackSession.state.value.currentItem?.audiobook != null) true
-    else if (isCurrentPlaybackAudio()) audioPreferences.audioBackgroundPlayback.get()
-    else PlaybackSession.isVideoBackgroundPlaybackEnabled()
+  private fun isBackgroundPlaybackEnabled(): Boolean {
+    val item = PlaybackSession.state.value.currentItem
+    if (item?.audiobook != null) return true
+    if (isCurrentPlaybackAudio()) return audioPreferences.audioBackgroundPlayback.get()
+    if (item != null && YouTubePlaybackResolver.isYouTubeItem(item)) {
+      return when (youTubeTabStore.config.value.videoBackgroundBehavior) {
+        app.video.player.data.youtube.YouTubeBackgroundBehavior.BACKGROUND_AUDIO,
+        app.video.player.data.youtube.YouTubeBackgroundBehavior.PIP,
+        -> true
+        app.video.player.data.youtube.YouTubeBackgroundBehavior.PAUSE -> false
+      }
+    }
+    return PlaybackSession.isVideoBackgroundPlaybackEnabled()
+  }
 
   private fun isCurrentPlaybackAudio(): Boolean =
     when (currentDeclaredMediaKind()) {
@@ -4446,6 +4483,9 @@ class PlayerActivity :
     val chosen = item.youtubeQualities.getOrNull(qualityIndex) ?: return false
     if (chosen.label == item.selectedYoutubeQualityLabel && item.playableUri.isNotBlank()) return true
     val resolvedUrls = youTubeStreamProxy.registerQualityUrls(chosen)
+    if (!chosen.isAudioOnly && chosen.height > 0 && youTubeTabStore.config.value.rememberQuality) {
+      youTubeTabStore.updateConfig { it.copy(preferredQualityHeight = chosen.height) }
+    }
     val nextVideoLabel = if (chosen.isAudioOnly) item.preferredYoutubeVideoQualityLabel ?: item.selectedYoutubeQualityLabel else chosen.label
     val updatedItem =
       item.copy(
@@ -4490,6 +4530,10 @@ class PlayerActivity :
     errorContext: String,
     positionRestoreOverride: PlaybackPositionRestoreOverride? = null,
   ): Boolean {
+    val isAudio = item.effectiveMediaKind() == DeclaredPlaybackMediaKind.AUDIO
+    intent.setDataAndType(Uri.parse(item.originalUri), item.mimeType ?: if (isAudio) "audio/*" else "video/*")
+    intent.putExtra("is_audio", isAudio)
+    intent.putExtra("media_library_audio", isAudio)
     val session = PlaybackSession.state.value
     val restoreOverride =
       positionRestoreOverride ?: run {
@@ -4742,7 +4786,9 @@ class PlayerActivity :
     // position at (or within a couple of seconds of) the known duration is a real end.
     val durationSecs = viewModel.duration ?: 0
     val positionSecs = viewModel.pos ?: 0
-    if (durationSecs > 0 && positionSecs < durationSecs - 2) return
+    val eofToleranceSeconds =
+      if (PlaybackSession.state.value.currentItem?.stableId?.startsWith("youtube:") == true) 5 else 2
+    if (durationSecs > 0 && positionSecs < durationSecs - eofToleranceSeconds) return
     if (fileName.isNotBlank()) saveVideoPlaybackState(fileName, immediate = true)
 
     val isAudiobook = PlaybackSession.state.value.currentItem?.audiobook != null
@@ -4753,8 +4799,13 @@ class PlayerActivity :
       return
     }
 
+    val queueState = PlaybackSession.queue.value
+    val isYouTubePlaylist =
+      queueState.isExplicitQueue &&
+        queueState.items.size > 1 &&
+        queueState.currentItem?.stableId?.startsWith("youtube:") == true
     val isAudio = viewModel.isAudioOnly.value || isKnownAudioLaunch(intent) || isCurrentMediaKnownAudio()
-    val autoplay = isAudiobook || if (isAudio) playerPreferences.autoplayNextAudio.get() else playerPreferences.autoplayNextVideo.get()
+    val autoplay = isAudiobook || isYouTubePlaylist || if (isAudio) playerPreferences.autoplayNextAudio.get() else playerPreferences.autoplayNextVideo.get()
     val repeatAll = repeatMode == RepeatMode.ALL
 
     if (playlist.size > 1 || PlaybackSession.queue.value.isExplicitQueue) {
@@ -4941,6 +4992,7 @@ class PlayerActivity :
         eofAdvanceJob?.cancel()
         eofAdvanceJob = null
         isAdvancingAtEof = false
+        consecutiveYouTubeSkipCount = 0
         isReady = true
         if (playWhenFileLoaded) {
           playWhenFileLoaded = false
@@ -5082,6 +5134,18 @@ class PlayerActivity :
     setIntentExtras(intent.extras)
 
     val adaptiveAudioUrl = loadedPlaybackItem.externalAudioUrl
+    val ytCaptions = loadedPlaybackItem.youtubeCaptions
+    val autoSelectYtCaptions =
+      ytCaptions.isNotEmpty() &&
+        !isCurrentPlaybackAudio() &&
+        (
+          youTubeTabStore.config.value.autoShowSubtitles ||
+            (!subtitlesPreferences.disableSubtitlesByDefault.get() && subtitlesPreferences.autoEnableSubtitles.get())
+        )
+    if (autoSelectYtCaptions) {
+      PlaybackSession.setPropertyBoolean("sub-visibility", true)
+    }
+
     lifecycleScope.launch(Dispatchers.IO) {
       try {
         if (!adaptiveAudioUrl.isNullOrBlank() && PlaybackSession.isCurrentGeneration(loadGeneration)) {
@@ -5095,6 +5159,13 @@ class PlayerActivity :
             "YouTube Audio",
           )
         }
+        if (ytCaptions.isNotEmpty() && PlaybackSession.isCurrentGeneration(loadGeneration)) {
+          attachYouTubeCaptions(
+            loadGeneration = loadGeneration,
+            captions = ytCaptions,
+            selectFirst = autoSelectYtCaptions,
+          )
+        }
         if (!PlaybackSession.isCurrentGeneration(loadGeneration)) return@launch
         // Load playback state (will skip track restoration if preferred language configured)
         val hasState =
@@ -5104,11 +5175,15 @@ class PlayerActivity :
             loadGeneration = loadGeneration,
             positionRestoreOverride = positionRestoreOverride,
             initialPositionApplied = initialPositionApplied,
+            preserveAutoYouTubeSubtitle = autoSelectYtCaptions,
           )
         if (!PlaybackSession.isCurrentGeneration(loadGeneration)) return@launch
 
         // Apply track selection logic (defaults only apply when no saved state)
         trackSelector.onFileLoaded(hasState)
+        if (autoSelectYtCaptions && PlaybackSession.isCurrentGeneration(loadGeneration)) {
+          PlaybackSession.setPropertyBoolean("sub-visibility", true)
+        }
 
         // Apply default zoom only if there's no saved state
         if (!hasState) {
@@ -5193,45 +5268,6 @@ class PlayerActivity :
       }
     }
 
-    val ytCaptions = loadedPlaybackItem.youtubeCaptions
-    if (ytCaptions.isNotEmpty()) {
-      val selectFirst =
-        !subtitlesPreferences.disableSubtitlesByDefault.get() &&
-          subtitlesPreferences.autoEnableSubtitles.get()
-      val deviceLang = java.util.Locale.getDefault().language
-      val orderedCaptions =
-        ytCaptions
-          .sortedWith(
-            compareByDescending<app.video.player.data.youtube.YouTubeCaptionTrack> {
-              it.languageCode.equals(deviceLang, ignoreCase = true)
-            }.thenByDescending {
-              it.languageCode.startsWith("en", ignoreCase = true)
-            }.thenBy { it.isAutoGenerated },
-          )
-          .take(24)
-      lifecycleScope.launch(Dispatchers.IO) {
-        orderedCaptions.forEachIndexed { index, track ->
-          if (!PlaybackSession.isCurrentGeneration(loadGeneration)) return@launch
-          val proxiedSubUrl =
-            youTubeStreamProxy.registerStream(
-              url = track.url,
-              userAgent = track.userAgent,
-              mimeType = "text/vtt",
-              useAuthCookies = track.useAuthCookies,
-            )
-          val flag = if (index == 0 && selectFirst) "select" else "auto"
-          PlaybackSession.commandForGeneration(
-            loadGeneration,
-            "sub-add",
-            proxiedSubUrl,
-            flag,
-            track.label.ifBlank { track.languageCode.ifBlank { "Captions" } },
-            track.languageCode,
-          )
-        }
-      }
-    }
-
     if (
       !subtitlesPreferences.disableSubtitlesByDefault.get() &&
       subtitlesPreferences.autoEnableSubtitles.get() &&
@@ -5278,6 +5314,14 @@ class PlayerActivity :
 
     // Asynchronously fetch better filename from HTTP headers for network streams
     fetchNetworkStreamTitle(loadGeneration, loadedIntent, loadedFileName)
+
+    if (YouTubePlaybackResolver.isYouTubeItem(loadedPlaybackItem) && PlaybackSession.queue.value.items.size > 1) {
+      lifecycleScope.launch(Dispatchers.IO) {
+        if (PlaybackSession.isCurrentGeneration(loadGeneration)) {
+          YouTubePlaybackResolver.prefetchUpcomingQueueItems()
+        }
+      }
+    }
   }
 
   /**
@@ -5657,12 +5701,68 @@ class PlayerActivity :
     return state
   }
 
+  private fun attachYouTubeCaptions(
+    loadGeneration: Long,
+    captions: List<app.video.player.data.youtube.YouTubeCaptionTrack>,
+    selectFirst: Boolean,
+  ) {
+    val preferredLangs =
+      subtitlesPreferences.preferredLanguages
+        .get()
+        .split(",")
+        .map { it.trim().lowercase() }
+        .filter { it.isNotEmpty() }
+    val deviceLang = java.util.Locale.getDefault().language.lowercase()
+    val orderedCaptions =
+      captions
+        .sortedWith(
+          compareByDescending<app.video.player.data.youtube.YouTubeCaptionTrack> { track ->
+            val code = track.languageCode.lowercase()
+            preferredLangs.any { pref ->
+              code == pref || code.startsWith("$pref-") ||
+                (pref == "eng" && (code == "en" || code.startsWith("en-"))) ||
+                (pref == "hin" && (code == "hi" || code.startsWith("hi-")))
+            }
+          }.thenByDescending {
+            it.languageCode.equals(deviceLang, ignoreCase = true) ||
+              it.languageCode.lowercase().startsWith("$deviceLang-")
+          }.thenByDescending {
+            it.languageCode.startsWith("en", ignoreCase = true)
+          }.thenBy { it.isAutoGenerated },
+        )
+        .take(24)
+
+    orderedCaptions.forEachIndexed { index, track ->
+      if (!PlaybackSession.isCurrentGeneration(loadGeneration)) return
+      val proxiedSubUrl =
+        youTubeStreamProxy.registerStream(
+          url = track.url,
+          userAgent = track.userAgent,
+          mimeType = "text/vtt",
+          useAuthCookies = track.useAuthCookies,
+        )
+      val flag = if (index == 0 && selectFirst) "select" else "auto"
+      PlaybackSession.commandForGeneration(
+        loadGeneration,
+        "sub-add",
+        proxiedSubUrl,
+        flag,
+        track.label.ifBlank { track.languageCode.ifBlank { "Captions" } },
+        track.languageCode,
+      )
+    }
+    if (selectFirst && PlaybackSession.isCurrentGeneration(loadGeneration)) {
+      PlaybackSession.setPropertyBoolean("sub-visibility", true)
+    }
+  }
+
   private suspend fun loadVideoPlaybackState(
     identifier: String,
     legacyIdentifier: String?,
     loadGeneration: Long,
     positionRestoreOverride: PlaybackPositionRestoreOverride?,
     initialPositionApplied: Boolean,
+    preserveAutoYouTubeSubtitle: Boolean = false,
   ): Boolean {
     if (identifier.isBlank() || !PlaybackSession.isCurrentGeneration(loadGeneration)) {
       return false
@@ -5694,7 +5794,11 @@ class PlayerActivity :
           }
         }
       }
-      applyPlaybackState(state, restoreAudioTrack = positionRestoreOverride == null)
+      applyPlaybackState(
+        state = state,
+        restoreAudioTrack = positionRestoreOverride == null,
+        preserveAutoYouTubeSubtitle = preserveAutoYouTubeSubtitle,
+      )
 
       if (!PlaybackSession.isCurrentGeneration(loadGeneration)) return@runCatching false
 
@@ -5719,6 +5823,7 @@ class PlayerActivity :
   private suspend fun applyPlaybackState(
     state: PlaybackStateEntity?,
     restoreAudioTrack: Boolean,
+    preserveAutoYouTubeSubtitle: Boolean = false,
   ) {
     if (state == null) return
 
@@ -5736,11 +5841,15 @@ class PlayerActivity :
     }
 
     // Restore explicit selections as well as "off" so mpv's pre-load language choice cannot
-    // override a saved manual choice.
+    // override a saved manual choice (unless YouTube auto-subtitles just selected a track and DB had no selection).
     val restoredSid = state.sid.takeIf { it > 0 } ?: -1
-    if (player.sid != restoredSid) {
-      player.sid = restoredSid
-      if (restoredSid > 0) Log.d(TAG, "Restored primary subtitle track: $restoredSid (user selection)")
+    if (restoredSid > 0 || !preserveAutoYouTubeSubtitle) {
+      if (player.sid != restoredSid) {
+        player.sid = restoredSid
+        if (restoredSid > 0) Log.d(TAG, "Restored primary subtitle track: $restoredSid (user selection)")
+      }
+    } else if (player.sid > 0) {
+      PlaybackSession.setPropertyBoolean("sub-visibility", true)
     }
 
     val restoredSecondarySid = state.secondarySid.takeIf { it > 0 } ?: -1
@@ -6364,58 +6473,37 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
                   ?.takeIf { it > 0 },
               )
 
+          val isYouTubeQueueItem =
+            requestedQueueItem != null && YouTubePlaybackResolver.isYouTubeItem(requestedQueueItem)
           val resolvedItemBase =
-            if (requestedQueueItem?.stableId?.startsWith("youtube:") == true &&
-              resolvedPlayableUri == resolvedOriginalUri
-            ) {
-              val videoId = HttpUtils.extractYouTubeVideoId(Uri.parse(resolvedOriginalUri))
-              val resolvedStream =
-                if (!videoId.isNullOrBlank()) {
-                  youTubeRepository.resolveStream(videoId).getOrNull()
-                } else {
-                  null
+            if (isYouTubeQueueItem) {
+              when (val result = YouTubePlaybackResolver.resolveQueueItemIfNeeded(this@PlayerActivity, item)) {
+                is YouTubePlaybackResolveResult.Resolved -> result.item
+                is YouTubePlaybackResolveResult.Unavailable -> {
+                  ensureCurrentMediaRequest(requestGeneration)
+                  if ((playlist.size > 1 || PlaybackSession.queue.value.isExplicitQueue) &&
+                    PlaybackSession.hasNext() &&
+                    consecutiveYouTubeSkipCount < MAX_YOUTUBE_PLAYLIST_SKIPS
+                  ) {
+                    consecutiveYouTubeSkipCount++
+                    withContext(Dispatchers.Main) {
+                      if (!isCurrentMediaRequest(requestGeneration)) return@withContext
+                      viewModel.showToast(getString(R.string.toast_playback_load_failed))
+                      playNextQueueItem()
+                    }
+                    return@launch
+                  }
+                  throw IllegalStateException(result.reason)
                 }
-              val preferredHeight = youTubeTabStore.config.value.preferredQualityHeight
-              val chosenQuality =
-                resolvedStream?.let { stream ->
-                  app.video.player.data.youtube.YouTubeQualityPicker.pickPreferredQuality(
-                    this@PlayerActivity,
-                    stream.qualities,
-                    preferredHeight,
-                  )
-                }
-              val proxyUrls = chosenQuality?.let { youTubeStreamProxy.registerQualityUrls(it) }
-              if (resolvedStream != null && proxyUrls != null) {
-                youTubeTabStore.recordWatch(resolvedStream.video)
-                item.copy(
-                  playableUri = proxyUrls.playableUri,
-                  externalAudioUrl = proxyUrls.externalAudioUrl,
-                  headers = item.headers + proxyUrls.headers,
-                  title = resolvedStream.video.title.ifBlank { item.title.orEmpty() },
-                  artist = resolvedStream.video.channelName.ifBlank { item.artist.orEmpty() },
-                  artworkUri = resolvedStream.video.thumbnailUrl.ifBlank { item.artworkUri.orEmpty() },
-                  durationSeconds = resolvedStream.video.durationSeconds.takeIf { it > 0 } ?: item.durationSeconds,
-                  youtubeQualities = resolvedStream.qualities,
-                  selectedYoutubeQualityLabel = chosenQuality.label,
-                  youtubeCaptions = resolvedStream.captions,
-                  youtubeDescription = resolvedStream.description.ifBlank { item.youtubeDescription },
-                )
-              } else {
-                item
               }
             } else {
               item
             }
 
-          // Prepare YouTube artwork and the cookie jar in load order, before invoking mpv.
+          // Prepare artwork and cookie jar in load order, before invoking mpv.
           val itemWithArtwork =
             if (HttpUtils.isYouTubeUrl(resolvedOriginalUri)) {
-              val metadata = HttpUtils.fetchYouTubeMetadata(resolvedOriginalUri)
-              if (metadata != null) resolvedItemBase.copy(
-                title = if (HttpUtils.isLikelyJunkTitle(resolvedItemBase.title)) metadata.title else resolvedItemBase.title,
-                artist = resolvedItemBase.artist?.takeIf { it.isNotBlank() } ?: metadata.author,
-                artworkUri = resolvedItemBase.artworkUri?.takeIf { it.isNotBlank() } ?: metadata.thumbnailUrl,
-              ) else resolvedItemBase
+              resolvedItemBase
             } else if (resolvedItemBase.artworkUri.isNullOrBlank() && HttpUtils.isMusicStreamingUrl(resolvedOriginalUri)) {
               val artwork = HttpUtils.fetchMusicStreamingArtwork(resolvedOriginalUri)
               if (!artwork.isNullOrBlank()) resolvedItemBase.copy(artworkUri = artwork) else resolvedItemBase
@@ -6442,6 +6530,10 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
           withContext(Dispatchers.Main) {
             ensureCurrentMediaRequest(requestGeneration)
             currentPlayableUri = finalPlayableUri
+            val isResolvedAudio = itemWithArtwork.effectiveMediaKind() == DeclaredPlaybackMediaKind.AUDIO
+            intent.type = itemWithArtwork.mimeType ?: if (isResolvedAudio) "audio/*" else intent.type
+            intent.putExtra("is_audio", isResolvedAudio)
+            intent.putExtra("media_library_audio", isResolvedAudio)
             val ytTitle = itemWithArtwork.title
             if (!ytTitle.isNullOrBlank() && itemWithArtwork.stableId.startsWith("youtube:")) {
               fileName = ytTitle
@@ -6451,16 +6543,7 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
             commitMediaRequest(requestGeneration) { PlaybackSession.replaceQueue(listOf(itemWithArtwork), 0) }
           } else if (itemWithArtwork != requestedQueueItem) {
             commitMediaRequest(requestGeneration) {
-              val currentQueue = PlaybackSession.queue.value
-              if (requestedPlaylistIndex in currentQueue.items.indices) {
-                val updatedQueue = currentQueue.items.toMutableList().apply { set(requestedPlaylistIndex, itemWithArtwork) }
-                PlaybackSession.replaceQueue(
-                  items = updatedQueue,
-                  currentIndex = currentQueue.currentIndex,
-                  isExplicitQueue = currentQueue.isExplicitQueue,
-                  isM3u = currentQueue.isM3u,
-                )
-              }
+              PlaybackSession.updateQueueItemAt(requestedPlaylistIndex, itemWithArtwork)
             }
           }
           issuePlaybackLoad(
@@ -6563,25 +6646,28 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
       ensureCurrentMediaRequest(requestGeneration)
     }
     val youtubeChaptersFile =
-      if (item.youtubeDescription.isNotBlank()) {
-        withContext(Dispatchers.IO) {
-          val chapters =
-            app.video.player.data.youtube.YouTubeChapterParser.parse(
-              description = item.youtubeDescription,
-              durationSeconds = item.durationSeconds ?: 0,
-            )
-          if (chapters.size >= 2) {
-            runCatching {
-              val file = java.io.File(cacheDir, "yt_chapters_${item.stableId.hashCode()}.ffmeta")
-              file.writeText(app.video.player.data.youtube.YouTubeChapterParser.toFfMetadata(chapters))
-              file.absolutePath
-            }.getOrNull().orEmpty()
-          } else {
-            ""
-          }
+      withContext(Dispatchers.IO) {
+        val chapters =
+          item.youtubeChapters
+            .ifEmpty {
+              if (item.youtubeDescription.isNotBlank()) {
+                app.video.player.data.youtube.YouTubeChapterParser.parse(
+                  description = item.youtubeDescription,
+                  durationSeconds = item.durationSeconds ?: 0,
+                )
+              } else {
+                emptyList()
+              }
+            }
+        if (chapters.size >= 2) {
+          runCatching {
+            val file = java.io.File(cacheDir, "yt_chapters_${item.stableId.hashCode()}.ffmeta")
+            file.writeText(app.video.player.data.youtube.YouTubeChapterParser.toFfMetadata(chapters))
+            file.absolutePath
+          }.getOrNull().orEmpty()
+        } else {
+          ""
         }
-      } else {
-        ""
       }
     val generation =
       PlaybackSession.load(
@@ -6710,8 +6796,21 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
           ) {
             return@launch
           }
+          val itemForRetry =
+            if (YouTubePlaybackResolver.isYouTubeItem(request.item)) {
+              when (val resolved = YouTubePlaybackResolver.resolveQueueItemIfNeeded(this@PlayerActivity, request.item, forceRefresh = true)) {
+                is YouTubePlaybackResolveResult.Resolved -> {
+                  val idx = PlaybackSession.queue.value.currentIndex
+                  if (idx >= 0) PlaybackSession.updateQueueItemAt(idx, resolved.item)
+                  resolved.item
+                }
+                is YouTubePlaybackResolveResult.Unavailable -> throw IllegalStateException(resolved.reason)
+              }
+            } else {
+              request.item
+            }
           issuePlaybackLoad(
-            item = request.item,
+            item = itemForRetry,
             attempt = request.attempt + 1,
             requestGeneration = request.requestGeneration,
             legacyMediaIdentifier = request.legacyMediaIdentifier,
@@ -6745,6 +6844,14 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
     viewModel.onVideoLoadCompleted()
     viewModel.showToast(getString(R.string.toast_playback_load_failed))
     Log.e(TAG, "Media load failed after recovery: $message")
+    if (YouTubePlaybackResolver.isYouTubeItem(request.item) &&
+      (playlist.size > 1 || PlaybackSession.queue.value.isExplicitQueue) &&
+      PlaybackSession.hasNext() &&
+      consecutiveYouTubeSkipCount < MAX_YOUTUBE_PLAYLIST_SKIPS
+    ) {
+      consecutiveYouTubeSkipCount++
+      playNextQueueItem()
+    }
   }
 
   private fun cancelPlaybackLoadRecovery() {
@@ -7743,13 +7850,20 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
   }
 
   private fun startBackgroundPlaybackInternal(bindToActivity: Boolean): Boolean {
-    if (fileName.isBlank() || !isReady) {
+    val sessionPhase = PlaybackSession.state.value.phase
+    val hasActiveAudioHandoff =
+      isMiniPlayerEnabled() &&
+        PlaybackSession.isInitialized &&
+        PlaybackSession.state.value.currentItem != null &&
+        sessionPhase in setOf(PlaybackPhase.LOADING, PlaybackPhase.READY, PlaybackPhase.BACKGROUND)
+    if (fileName.isBlank() || (!isReady && !hasActiveAudioHandoff)) {
       Log.w(TAG, "Cannot start background playback: video not ready")
       return false
     }
 
     // Prevent starting service multiple times
     if (bindToActivity && serviceBound && mediaPlaybackService?.isForegroundReady() == true) {
+      mediaPlaybackService?.setPlaylistInfo(isAudio = isCurrentPlaybackAudio())
       setActivityMediaSessionActive(false)
       Log.d(TAG, "Service already bound, skipping start")
       return true
@@ -7901,7 +8015,18 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
 
   /** Toggles video background playback without changing the audio-player setting. */
   fun toggleBackgroundPlayback() {
-    val enabled = !PlaybackSession.isVideoBackgroundPlaybackEnabled()
+    val currentItem = PlaybackSession.state.value.currentItem
+    val isYouTubeVideo =
+      currentItem != null &&
+        YouTubePlaybackResolver.isYouTubeItem(currentItem) &&
+        !isCurrentPlaybackAudio()
+    val enabled =
+      if (isYouTubeVideo) {
+        youTubeTabStore.config.value.videoBackgroundBehavior !=
+          app.video.player.data.youtube.YouTubeBackgroundBehavior.BACKGROUND_AUDIO
+      } else {
+        !PlaybackSession.isVideoBackgroundPlaybackEnabled()
+      }
 
     if (enabled && !shouldShowPlaybackNotification()) {
       Toast
@@ -7914,6 +8039,19 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
     }
 
     PlaybackSession.setVideoBackgroundPlaybackEnabled(enabled)
+    if (isYouTubeVideo) {
+      youTubeTabStore.updateConfig { cfg ->
+        cfg.copy(
+          videoBackgroundBehavior =
+            if (enabled) {
+              app.video.player.data.youtube.YouTubeBackgroundBehavior.BACKGROUND_AUDIO
+            } else {
+              app.video.player.data.youtube.YouTubeBackgroundBehavior.PAUSE
+            },
+        )
+      }
+      pipHelper.updatePictureInPictureParams()
+    }
 
     if (enabled) {
       ensureNotificationAccessForPlayback(allowUserPrompt = true)
@@ -7941,6 +8079,12 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
       BackgroundPlaybackStartResult.PendingPermission -> pendingBackgroundTransition = true
       BackgroundPlaybackStartResult.Blocked -> {
         PlaybackSession.setVideoBackgroundPlaybackEnabled(false)
+        if (isYouTubeVideo) {
+          youTubeTabStore.updateConfig {
+            it.copy(videoBackgroundBehavior = app.video.player.data.youtube.YouTubeBackgroundBehavior.PAUSE)
+          }
+          pipHelper.updatePictureInPictureParams()
+        }
         isBackgroundPlaybackSessionActive = false
         pendingBackgroundTransition = false
       }
@@ -7994,11 +8138,16 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
     isBackgroundPlaybackSessionActive = true
     pendingBackNavigationBackgroundTransition = false
     markPlaybackInBackground()
+    if (isMiniPlayerEnabled()) {
+      PlayerSheetTransitions.holdCollapsed(PlaybackSession.state.value.currentItem?.stableId)
+    }
     if (returnToBrowserAfterMinimize && isTaskRoot) {
-      startActivity(
-        Intent(this, app.video.player.MainActivity::class.java)
-          .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-      )
+      val launchIntent =
+        packageManager.getLaunchIntentForPackage(packageName)?.apply {
+          addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        } ?: Intent(this, app.video.player.MainActivity::class.java)
+          .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+      startActivity(launchIntent)
     }
     isUserFinishing = true
     finish()
@@ -8217,6 +8366,10 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
     // Update playlist index
     playlistIndex = index
     PlaybackSession.selectQueueItem(index)
+    if (saveCurrentPlaybackState) {
+      // Silence and stop the outgoing track immediately before async resolution/loading begins.
+      PlaybackSession.stop(clearQueue = false)
+    }
     viewModel.calculateVideoHash(uri)
 
     val queueItem = PlaybackSession.queue.value.items.getOrNull(index)
@@ -8329,7 +8482,7 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
     )
     // Mirror playlist state into the service so the notification tap-intent can restore it
     service.setPlaylistInfo(isAudio = isCurrentPlaybackAudio())
-    service.setChapters(viewModel.chapters.value.map { ChapterNode(time = it.start, title = it.name) })
+    service.setChapters(viewModel.sourceChapters.value.map { ChapterNode(time = it.start, title = it.name) })
 
     if (!updateThumbnail || !isReady || thumbnailKey.isBlank()) return
     if (thumbnailKey == lastBackgroundThumbnailKey || thumbnailKey == pendingBackgroundThumbnailKey) return
@@ -9182,7 +9335,8 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
    * Publish background ownership on Home too, so the service can take audio focus in onStartCommand.
    */
   private fun markPlaybackInBackground() {
-    if (!isReady || fileName.isBlank()) return
+    val activeAudioHandoff = isMiniPlayerEnabled() && PlaybackSession.isInitialized && PlaybackSession.state.value.currentItem != null
+    if ((!isReady && !activeAudioHandoff) || fileName.isBlank()) return
     PlaybackSession.markBackground()
     isInBackgroundPlayback = true
     Log.d(TAG, "Background playback preserves the audio timeline while detached video is suspended")
@@ -9255,6 +9409,7 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
     private const val PLAYBACK_LOAD_RETRY_DELAY_MS = 200L
     private const val PLAYBACK_LOAD_ERROR_SETTLE_MS = 300L
     private const val MAX_PLAYBACK_LOAD_RETRIES = 1
+    private const val MAX_YOUTUBE_PLAYLIST_SKIPS = 3
     private const val POST_FIRST_FRAME_IO_DELAY_MS = 2_000L
     private const val DEFERRED_MPV_ASSET_SYNC_DELAY_MS = 5_000L
     private const val LOCKED_CONTROLS_DOUBLE_BACK_TIMEOUT_MS = 2_000L

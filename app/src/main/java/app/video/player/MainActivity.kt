@@ -539,6 +539,8 @@ open class MainActivity : AppCompatActivity() {
   private fun isCurrentMediaAudioOnly(): Boolean {
     val sessionState = PlaybackSession.state.value
     val currentItem = sessionState.currentItem ?: return true
+    if (currentItem.preferAudioMode || currentItem.mimeType?.startsWith("audio/", ignoreCase = true) == true) return true
+    if (currentItem.mimeType?.startsWith("video/", ignoreCase = true) == true) return false
 
     val ext = (currentItem.originalUri.ifBlank { currentItem.title.orEmpty() }).fileExtension()
     val mimeIsAudio = currentItem.mimeType?.startsWith("audio/", ignoreCase = true) == true

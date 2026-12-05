@@ -134,7 +134,7 @@ fun SubtitlesSheet(
           stringResource(R.string.player_sheets_add_ext_sub),
           onAddSubtitle,
           modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-          shape = rememberConnectedShape(index = 0, itemCount = 2, layout = ConnectedLayout.Vertical),
+          shape = rememberConnectedShape(index = 0, itemCount = 1, layout = ConnectedLayout.Vertical),
           actions = {
             PlayerSheetAction(Icons.RoundedFilled.Search, stringResource(R.string.settings_search_title), onOpenOnlineSearch)
             PlayerSheetAction(
@@ -183,7 +183,7 @@ fun SubtitlesSheet(
             }
             is SubtitleItem.Off -> {
               val haptics = rememberAppHaptics()
-              val shape = rememberConnectedShape(index = 1, itemCount = 2, layout = ConnectedLayout.Vertical)
+              val shape = rememberConnectedShape(index = 0, itemCount = 1, layout = ConnectedLayout.Vertical)
               val isFrostedOff = LocalPlayerGlassSurfaceActive.current
               Surface(
                 modifier =
@@ -257,6 +257,7 @@ fun SubtitleTrackRow(
         index = groupIndex,
         itemCount = groupSize,
         layout = ConnectedLayout.Vertical,
+        selected = isSelected,
       )
     } else {
       MaterialTheme.shapes.medium

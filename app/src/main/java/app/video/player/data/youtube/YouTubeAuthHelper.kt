@@ -10,8 +10,12 @@
 package app.video.player.data.youtube
 
 import android.webkit.CookieManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import java.security.MessageDigest
 import java.util.Locale
+import kotlin.coroutines.resume
 
 /**
  * Isolated helper for Chromium WebView YouTube cookies and InnerTube SAPISIDHASH authorization.
@@ -21,6 +25,7 @@ import java.util.Locale
 object YouTubeAuthHelper {
   private const val YT_ORIGIN = "https://www.youtube.com"
   private const val YT_MOBILE_URL = "https://m.youtube.com"
+  const val YT_MUSIC_ORIGIN = "https://music.youtube.com"
 
   private fun cookieManagerOrNull(): CookieManager? =
     try {
@@ -35,6 +40,7 @@ object YouTubeAuthHelper {
       listOfNotNull(
         cm.getCookie(YT_ORIGIN),
         cm.getCookie(YT_MOBILE_URL),
+        cm.getCookie(YT_MUSIC_ORIGIN),
       ).filter { it.isNotBlank() }
         .joinToString("; ")
     if (raw.isBlank()) return emptyMap()
@@ -89,26 +95,124 @@ object YouTubeAuthHelper {
     runCatching { cookieManagerOrNull()?.flush() }
   }
 
+  private val CORE_AUTH_COOKIE_NAMES =
+    listOf(
+      "SAPISID",
+      "APISID",
+      "HSID",
+      "SSID",
+      "SID",
+      "SIDCC",
+      "LSID",
+      "LOGIN_INFO",
+      "__Secure-3PAPISID",
+      "__Secure-1PAPISID",
+      "__Secure-3PSID",
+      "__Secure-1PSID",
+      "__Secure-3PSIDCC",
+      "__Secure-1PSIDCC",
+      "__Secure-3PSIDTS",
+      "__Secure-1PSIDTS",
+      "__Host-3PLSID",
+      "__Host-1PLSID",
+    )
+
+  private val CLEAR_DOMAIN_PAIRS =
+    listOf(
+      "https://www.youtube.com" to ".youtube.com",
+      "https://m.youtube.com" to ".youtube.com",
+      "https://music.youtube.com" to ".youtube.com",
+      "https://youtube.com" to ".youtube.com",
+      "https://studio.youtube.com" to ".youtube.com",
+      "https://accounts.google.com" to ".google.com",
+      "https://google.com" to ".google.com",
+      "https://www.google.com" to ".google.com",
+      "https://youtubei.googleapis.com" to ".googleapis.com",
+    )
+
   fun clearYouTubeCookies() {
     val cm = cookieManagerOrNull() ?: return
     runCatching {
-      val domains =
-        listOf(
-          "https://www.youtube.com" to ".youtube.com",
-          "https://m.youtube.com" to ".youtube.com",
-          "https://accounts.google.com" to ".google.com",
-        )
-      domains.forEach { (url, domain) ->
-        val raw = cm.getCookie(url).orEmpty()
-        raw.split(';').forEach { entry ->
-          val name = entry.substringBefore('=').trim()
-          if (name.isNotEmpty()) {
-            cm.setCookie(url, "$name=; Max-Age=0; path=/; domain=$domain")
-            cm.setCookie(url, "$name=; Max-Age=0; path=/")
-          }
-        }
+      buildCookieDeletionOps(cm).forEach { (url, header) ->
+        cm.setCookie(url, header)
       }
+      cm.removeSessionCookies(null)
       cm.flush()
     }
+  }
+
+  suspend fun clearYouTubeCookiesAsync() {
+    val cm = cookieManagerOrNull() ?: return
+    withContext(Dispatchers.Main) {
+      runCatching {
+        buildCookieDeletionOps(cm).forEach { (url, header) ->
+          cm.setCookie(url, header)
+        }
+        // Chromium CookieManager processes cookie mutations FIFO on its cookie thread;
+        // awaiting removeSessionCookies drains all preceding setCookie calls cleanly.
+        suspendCancellableCoroutine { cont ->
+          cm.removeSessionCookies {
+            if (cont.isActive) cont.resume(Unit)
+          }
+        }
+        cm.flush()
+
+        // WebView 130+ / CHIPS partitioned __Secure-* cookies can ignore domain expirations;
+        // if any YouTube auth cookie still persists after targeted removal, clear CookieManager.
+        if (hasAuthenticatedSession()) {
+          suspendCancellableCoroutine { cont ->
+            cm.removeAllCookies {
+              if (cont.isActive) cont.resume(Unit)
+            }
+          }
+          cm.flush()
+        }
+      }
+    }
+  }
+
+  private fun buildCookieDeletionOps(cm: CookieManager): List<Pair<String, String>> {
+    val ops = mutableListOf<Pair<String, String>>()
+    val discoveredNames = linkedSetOf<String>().apply { addAll(CORE_AUTH_COOKIE_NAMES) }
+    CLEAR_DOMAIN_PAIRS.forEach { (url, _) ->
+      cm.getCookie(url).orEmpty().split(';').forEach { entry ->
+        val name = entry.substringBefore('=').trim()
+        if (name.isNotEmpty()) discoveredNames += name
+      }
+    }
+    val epoch = "Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; Path=/"
+    CLEAR_DOMAIN_PAIRS.forEach { (url, domain) ->
+      discoveredNames.forEach { name ->
+        val hostOnlyHeaders =
+          if (name.startsWith("__Host-") || name.startsWith("__Secure-")) {
+            listOf(
+              "$name=; $epoch; Secure; SameSite=None",
+              "$name=; $epoch; Secure",
+            )
+          } else {
+            listOf(
+              "$name=; $epoch; Secure; SameSite=None",
+              "$name=; $epoch",
+            )
+          }
+        hostOnlyHeaders.forEach { header -> ops += url to header }
+        if (!name.startsWith("__Host-")) {
+          val domainHeaders =
+            if (name.startsWith("__Secure-")) {
+              listOf(
+                "$name=; $epoch; Domain=$domain; Secure; SameSite=None",
+                "$name=; $epoch; Domain=$domain; Secure",
+              )
+            } else {
+              listOf(
+                "$name=; $epoch; Domain=$domain; Secure; SameSite=None",
+                "$name=; $epoch; Domain=$domain",
+              )
+            }
+          domainHeaders.forEach { header -> ops += url to header }
+        }
+      }
+    }
+    return ops
   }
 }

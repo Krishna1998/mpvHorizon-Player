@@ -104,6 +104,18 @@ class AndroidCookieJar : CookieJar {
     responseCookies.entries.removeAll { (_, cookie) -> cookie.expiresAt < now }
   }
 
+  fun clearYouTubeCookies() {
+    synchronized(responseCookies) {
+      responseCookies.entries.removeAll { (_, cookie) ->
+        val host = cookie.domain.lowercase()
+        host.endsWith("youtube.com") ||
+          host.endsWith("youtu.be") ||
+          host.endsWith("google.com") ||
+          host.endsWith("googleapis.com")
+      }
+    }
+  }
+
   private fun Cookie.storageKey(): String = "$domain\u0000$path\u0000$name"
 
   private fun Cookie.toNetscapeLine(): String {

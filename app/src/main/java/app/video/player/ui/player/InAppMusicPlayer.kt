@@ -440,6 +440,7 @@ fun InAppMusicPlayerSheet(
   val context = LocalContext.current
   val sessionState by PlaybackSession.state.collectAsStateWithLifecycle()
   val serviceOwnsPlayback by MediaPlaybackService.foregroundActive.collectAsStateWithLifecycle()
+  val isTransitioningQueue by MediaPlaybackService.isTransitioningQueueItem.collectAsStateWithLifecycle()
   val lifecycle = LocalLifecycleOwner.current.lifecycle
   val lifecycleState by lifecycle.currentStateFlow.collectAsState()
   val store = viewModel<InAppMusicPlayerStore>()
@@ -450,7 +451,9 @@ fun InAppMusicPlayerSheet(
       serviceOwnsPlayback &&
       currentItem != null &&
       currentItem.effectiveMediaKind() != DeclaredPlaybackMediaKind.VIDEO &&
-      sessionState.phase in ShowablePhases
+      (sessionState.phase in ShowablePhases ||
+        (isTransitioningQueue &&
+          (sessionState.phase == PlaybackPhase.STOPPING || sessionState.phase == PlaybackPhase.IDLE)))
   state.reduceMotion = AppMotion.shouldReduceMotion()
   SideEffect { state.isAvailable = canShow }
 

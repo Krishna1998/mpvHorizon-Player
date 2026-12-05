@@ -62,6 +62,7 @@ import kotlinx.coroutines.withContext
 class TrackSelector(
   private val audioPreferences: AudioPreferences,
   private val subtitlesPreferences: SubtitlesPreferences,
+  private val youTubeTabStore: app.video.player.data.youtube.YouTubeTabStore? = null,
 ) {
   companion object {
     private const val TAG = "TrackSelector"
@@ -257,9 +258,17 @@ class TrackSelector(
   ) {
     try {
       val currentSid = getTrackSelectionId("sid")
+      val currentItem = PlaybackSession.state.value.currentItem
+      val autoShowYouTubeSubtitles =
+        currentItem != null &&
+          YouTubePlaybackResolver.isYouTubeItem(currentItem) &&
+          currentItem.effectiveMediaKind() != DeclaredPlaybackMediaKind.AUDIO &&
+          youTubeTabStore?.config?.value?.autoShowSubtitles == true
 
-      // Respect "Disable subtitles by default" setting
-      if (subtitlesPreferences.disableSubtitlesByDefault.get() || !subtitlesPreferences.autoEnableSubtitles.get()) {
+      // Respect "Disable subtitles by default" setting (unless YouTube auto-show subtitles is enabled)
+      if (!autoShowYouTubeSubtitles &&
+        (subtitlesPreferences.disableSubtitlesByDefault.get() || !subtitlesPreferences.autoEnableSubtitles.get())
+      ) {
         Log.d(TAG, "Smart Sub: Subtitles disabled by default. Skipping auto-selection.")
         if (currentSid > 0) {
           setTrackSelectionId("sid", 0)
@@ -267,8 +276,8 @@ class TrackSelector(
         return
       }
 
-      // Respect manual "Subtitles Off" state
-      if (hasState && currentSid == 0) {
+      // Respect manual "Subtitles Off" state unless YouTube auto-show subtitles is active
+      if (hasState && currentSid == 0 && !autoShowYouTubeSubtitles) {
         Log.d(TAG, "Smart Sub: User disabled subtitles manually. Respecting choice.")
         return
       }
@@ -316,7 +325,7 @@ class TrackSelector(
         // 2. Try to find an external track matching preferred languages in order
         for (prefLang in preferredLangs) {
           for (track in externalTracks) {
-            if (track.lang == prefLang || track.lang.startsWith(prefLang)) {
+            if (langMatches(track.lang, prefLang)) {
               if (currentSid == track.id) {
                 Log.d(
                   TAG,
@@ -519,5 +528,32 @@ class TrackSelector(
     } catch (e: Exception) {
       Log.e(TAG, "Subtitle selection failed", e)
     }
+  }
+
+  private fun langMatches(
+    trackLang: String,
+    prefLang: String,
+  ): Boolean {
+    val t = trackLang.trim().lowercase()
+    val p = prefLang.trim().lowercase()
+    if (t.isEmpty() || p.isEmpty()) return false
+    if (t == p || t.startsWith("$p-") || t.startsWith(p)) return true
+    val iso2 =
+      when (p) {
+        "eng" -> "en"
+        "hin" -> "hi"
+        "jpn" -> "ja"
+        "kor" -> "ko"
+        "spa" -> "es"
+        "fra", "fre" -> "fr"
+        "deu", "ger" -> "de"
+        "por" -> "pt"
+        "rus" -> "ru"
+        "ara" -> "ar"
+        "ita" -> "it"
+        "zho", "chi" -> "zh"
+        else -> null
+      }
+    return iso2 != null && (t == iso2 || t.startsWith("$iso2-"))
   }
 }

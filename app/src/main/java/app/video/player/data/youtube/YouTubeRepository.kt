@@ -16,7 +16,10 @@ import android.util.Xml
 import app.video.player.network.awaitResponse
 import app.video.player.utils.media.HttpUtils
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -33,6 +36,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -43,6 +47,8 @@ import org.xmlpull.v1.XmlPullParser
 import java.io.StringReader
 import java.net.URLEncoder
 import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -154,13 +160,28 @@ class YouTubeRepository(
       .readTimeout(6, TimeUnit.SECONDS)
       .build()
   private val botGuardHelper = YouTubeBotGuardHelper(context, client)
+  private val musicApi =
+    YouTubeMusicApi(
+      client = client,
+      cookieFreeClient = cookieFreeClient,
+      json = json,
+      glProvider = ::activeGl,
+    )
 
   @Volatile var regionCode: String = "IN"
   @Volatile private var cachedVisitorData: String? = null
   @Volatile private var cachedVisitorFetchedAtMs: Long = 0L
   @Volatile private var cachedInvidiousMirrors: List<String> = emptyList()
   @Volatile private var cachedInvidiousFetchedAtMs: Long = 0L
+  private data class CachedStreamEntry(
+    val result: YouTubeStreamResult,
+    val fetchedAtMs: Long,
+  )
+
   private val channelAvatarCache = ConcurrentHashMap<String, String>()
+  private val streamCache = ConcurrentHashMap<String, CachedStreamEntry>()
+  private val inFlightStreamResolutions = ConcurrentHashMap<String, Deferred<Result<YouTubeStreamResult>>>()
+  private val streamResolveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
   private fun normalizeAvatarUrl(rawUrl: String): String {
     val clean = rawUrl.trim().replace("\\u002F", "/").replace("\\/", "/")
@@ -272,8 +293,144 @@ class YouTubeRepository(
   fun invalidateSessionCaches() {
     cachedVisitorData = null
     cachedVisitorFetchedAtMs = 0L
+    musicApi.resetSessionState()
     botGuardHelper.invalidate()
   }
+
+  suspend fun fetchYouTubeMusicHome(
+    chipParams: String? = null,
+    accountPlaylistsFallback: List<YouTubePlaylist> = emptyList(),
+  ): Result<YouTubeMusicHomeData> =
+    withContext(Dispatchers.IO) {
+      try {
+        val data =
+          musicApi.fetchHome(
+            chipParams = chipParams,
+            accountPlaylistsFallback = accountPlaylistsFallback,
+          )
+        if (data.shelves.isNotEmpty() || data.likedSongs.isNotEmpty() || data.accountCollections.isNotEmpty()) {
+          Result.success(data)
+        } else {
+          // Fallback to existing trending/music search if WEB_REMIX returned nothing
+          val fallback = fetchMusicFeedPage().getOrNull()
+          if (fallback != null && fallback.videos.isNotEmpty()) {
+            Result.success(
+              YouTubeMusicHomeData(
+                chips = data.chips,
+                shelves =
+                  listOf(
+                    YouTubeMusicShelf(
+                      id = "music_fallback",
+                      title = "Trending Music",
+                      style = YouTubeMusicShelfStyle.QUICK_PICKS,
+                      items = fallback.videos.map { YouTubeMusicShelfItem.Track(it) },
+                    ),
+                  ),
+                isAuthenticated = data.isAuthenticated,
+              ),
+            )
+          } else {
+            Result.failure(IllegalStateException("No YouTube Music content returned"))
+          }
+        }
+      } catch (cancel: CancellationException) {
+        throw cancel
+      } catch (e: Exception) {
+        Log.w(TAG, "YouTube Music home load failed: ${e.message}")
+        Result.failure(e)
+      }
+    }
+
+  suspend fun fetchYouTubeMusicHomeContinuation(
+    continuationToken: String,
+  ): Result<Pair<List<YouTubeMusicShelf>, String?>> =
+    withContext(Dispatchers.IO) {
+      try {
+        Result.success(musicApi.fetchHomeContinuation(continuationToken))
+      } catch (cancel: CancellationException) {
+        throw cancel
+      } catch (e: Exception) {
+        Log.w(TAG, "YouTube Music home continuation failed: ${e.message}")
+        Result.failure(e)
+      }
+    }
+
+  suspend fun fetchYouTubeMusicRadioNext(
+    videoId: String,
+    playlistId: String? = null,
+  ): Result<List<YouTubeVideoItem>> =
+    withContext(Dispatchers.IO) {
+      try {
+        Result.success(musicApi.fetchRadioNext(videoId = videoId, playlistId = playlistId))
+      } catch (cancel: CancellationException) {
+        throw cancel
+      } catch (e: Exception) {
+        Log.w(TAG, "YouTube Music radio next failed: ${e.message}")
+        Result.failure(e)
+      }
+    }
+
+  suspend fun searchYouTubeMusic(
+    query: String,
+    filter: YouTubeMusicSearchFilter = YouTubeMusicSearchFilter.ALL,
+    continuationToken: String? = null,
+  ): Result<YouTubeMusicSearchData> =
+    withContext(Dispatchers.IO) {
+      try {
+        val result = musicApi.search(query = query, filter = filter, continuationToken = continuationToken)
+        if (result.topResult != null || result.shelves.isNotEmpty() || continuationToken != null) {
+          Result.success(result)
+        } else {
+          // Fallback to regular search if WEB_REMIX search is empty
+          val regular = searchPageInnerTube(query = query, continuationToken = null)
+          if (regular.videos.isNotEmpty()) {
+            Result.success(
+              YouTubeMusicSearchData(
+                shelves =
+                  listOf(
+                    YouTubeMusicShelf(
+                      id = "music_search_fallback",
+                      title = "Results",
+                      style = YouTubeMusicShelfStyle.SEARCH_LIST,
+                      items = regular.videos.map { YouTubeMusicShelfItem.Track(it) },
+                    ),
+                  ),
+              ),
+            )
+          } else {
+            Result.success(result)
+          }
+        }
+      } catch (cancel: CancellationException) {
+        throw cancel
+      } catch (e: Exception) {
+        Log.w(TAG, "YouTube Music search failed: ${e.message}")
+        Result.failure(e)
+      }
+    }
+
+  suspend fun fetchYouTubeMusicCollectionDetail(
+    collection: YouTubeMusicCollection,
+    continuationToken: String? = null,
+  ): Result<YouTubeMusicCollectionDetail> =
+    withContext(Dispatchers.IO) {
+      try {
+        val detail = musicApi.fetchCollectionDetail(collection = collection, continuationToken = continuationToken)
+        if (detail.tracks.isNotEmpty() || detail.relatedCollections.isNotEmpty() || continuationToken != null) {
+          Result.success(detail)
+        } else if (collection.playlistId.isNotBlank()) {
+          val fallbackVideos = fetchPlaylistVideos(collection.playlistId).getOrDefault(emptyList())
+          Result.success(detail.copy(tracks = fallbackVideos))
+        } else {
+          Result.success(detail)
+        }
+      } catch (cancel: CancellationException) {
+        throw cancel
+      } catch (e: Exception) {
+        Log.w(TAG, "YouTube Music collection fetch failed: ${e.message}")
+        Result.failure(e)
+      }
+    }
 
   suspend fun fetchMusicFeedPage(continuationToken: String? = null): Result<YouTubeChannelVideosPage> =
     withContext(Dispatchers.IO) {
@@ -414,6 +571,12 @@ class YouTubeRepository(
     withContext(Dispatchers.IO) {
       if (channels.isEmpty()) return@withContext Result.success(emptyList())
       try {
+        if (YouTubeAuthHelper.hasAuthenticatedSession()) {
+          val innerTubeFeed = runCatching { fetchAccountSubscriptionsFeed() }.getOrDefault(emptyList())
+          if (innerTubeFeed.isNotEmpty()) {
+            return@withContext Result.success(innerTubeFeed)
+          }
+        }
         val sem = Semaphore(12)
         val combined =
           coroutineScope {
@@ -427,10 +590,7 @@ class YouTubeRepository(
               }.awaitAll()
               .flatten()
           }
-        val sorted =
-          combined
-            .distinctBy { it.videoId }
-            .sortedByDescending { it.publishedEpochMs }
+        val sorted = sortSubscriptionVideos(combined.distinctBy { it.videoId })
         Result.success(sorted)
       } catch (cancel: CancellationException) {
         throw cancel
@@ -438,6 +598,49 @@ class YouTubeRepository(
         Result.failure(e)
       }
     }
+
+  private suspend fun fetchAccountSubscriptionsFeed(): List<YouTubeVideoItem> {
+    val gl = activeGl()
+    val clientJson = """{"clientName":"WEB","clientVersion":"2.20250312.04.00","hl":"en","gl":"$gl"}"""
+    val collected = linkedMapOf<String, YouTubeVideoItem>()
+    var continuation: String? = null
+    var page = 0
+    do {
+      val body =
+        if (continuation == null) {
+          """{"context":{"client":$clientJson},"browseId":"FEsubscriptions"}"""
+        } else {
+          """{"context":{"client":$clientJson},"continuation":"${jsonEscape(continuation)}"}"""
+        }
+      val root =
+        postInnerTube(
+          endpoint = "browse",
+          jsonBody = body,
+          userAgent = WEB_UA,
+          useAuthCookies = true,
+        ) ?: break
+      extractVideoRenderers(root).forEach { item ->
+        collected.putIfAbsent(item.videoId, item)
+      }
+      continuation = extractContinuationToken(root)
+      page++
+    } while (!continuation.isNullOrBlank() && page < 2 && collected.size < 80)
+    return sortSubscriptionVideos(collected.values.toList())
+  }
+
+  private fun sortSubscriptionVideos(videos: List<YouTubeVideoItem>): List<YouTubeVideoItem> =
+    videos.sortedWith(
+      compareByDescending<YouTubeVideoItem> { it.isUpcoming }
+        .thenBy { item ->
+          when {
+            !item.isUpcoming -> 0L
+            item.publishedEpochMs > 0L -> item.publishedEpochMs
+            else -> Long.MAX_VALUE
+          }
+        }.thenByDescending { item ->
+          if (item.isUpcoming) 0L else item.publishedEpochMs
+        },
+    )
 
   /**
    * Fetches subscribed channels from the user's signed-in YouTube WebView session via InnerTube
@@ -557,7 +760,7 @@ class YouTubeRepository(
                   item.copy(channelAvatarUrl = item.channelAvatarUrl.ifBlank { fallbackAvatar })
                 }
               }
-            (enrichedRss + browseVideos).distinctBy { it.videoId }
+            sortSubscriptionVideos((enrichedRss + browseVideos).distinctBy { it.videoId })
           } else {
             browseVideos
           }
@@ -812,11 +1015,59 @@ class YouTubeRepository(
       }
     }
 
-  suspend fun resolveStream(videoId: String): Result<YouTubeStreamResult> =
-    withContext(Dispatchers.IO) {
+  suspend fun resolveStream(
+    videoId: String,
+    forceRefresh: Boolean = false,
+  ): Result<YouTubeStreamResult> {
+    if (forceRefresh) {
+      streamCache.remove(videoId)
+      inFlightStreamResolutions.remove(videoId)
+    } else {
+      val now = System.currentTimeMillis()
+      streamCache[videoId]?.let { cached ->
+        if (now - cached.fetchedAtMs < 20 * 60_000L) {
+          return Result.success(cached.result)
+        }
+        streamCache.remove(videoId, cached)
+      }
+      inFlightStreamResolutions[videoId]?.let { existing ->
+        if (existing.isActive) return existing.await()
+      }
+    }
+
+    val deferred =
+      streamResolveScope.async {
+        resolveStreamUncached(videoId)
+      }
+    inFlightStreamResolutions[videoId] = deferred
+    return try {
+      val result = deferred.await()
+      result.onSuccess { stream ->
+        if (streamCache.size >= 40) {
+          val cutoff = System.currentTimeMillis() - 20 * 60_000L
+          streamCache.entries.removeIf { it.value.fetchedAtMs < cutoff }
+          if (streamCache.size >= 40) {
+            streamCache.clear()
+          }
+        }
+        streamCache[videoId] = CachedStreamEntry(stream, System.currentTimeMillis())
+      }
+      result
+    } finally {
+      inFlightStreamResolutions.remove(videoId, deferred)
+    }
+  }
+
+  private suspend fun resolveStreamUncached(videoId: String): Result<YouTubeStreamResult> =
+    coroutineScope {
+      var metaDeferred: Deferred<YouTubeNextMetadata>? = null
       try {
         val botCheckReason = AtomicReference<String?>(null)
         val hasAuthSession = YouTubeAuthHelper.hasAuthenticatedSession()
+        // Fetch /next (chapters/description/related) in parallel with /player to cut switch latency.
+        metaDeferred = async {
+          runCatching { fetchVideoDetailsAndRelated(videoId) }.getOrDefault(YouTubeNextMetadata())
+        }
         val visitorData = fetchVisitorData(videoId)
 
         suspend fun tryClient(
@@ -883,6 +1134,7 @@ class YouTubeRepository(
         val resolved =
           playerResult
             ?: run {
+              metaDeferred.cancel()
               val botReason = botCheckReason.get()
               if (!botReason.isNullOrBlank()) {
                 throw YouTubeBotCheckRequiredException(videoId, botReason)
@@ -890,23 +1142,36 @@ class YouTubeRepository(
               error("Could not resolve playable streams for video $videoId")
             }
 
-        val meta = runCatching { fetchVideoDetailsAndRelated(videoId) }.getOrDefault(YouTubeNextMetadata())
+        val meta = metaDeferred.await()
         val fallbackCaptions =
           if (resolved.captions.isEmpty()) {
             runCatching { fetchCaptionsFallback(videoId, visitorData) }.getOrDefault(emptyList())
           } else {
             emptyList()
           }
+        val mergedDescription = meta.description.ifBlank { resolved.description }
+        val mergedChapters =
+          meta.chapters
+            .ifEmpty { resolved.chapters }
+            .ifEmpty {
+              YouTubeChapterParser.parse(
+                description = mergedDescription,
+                durationSeconds = resolved.video.durationSeconds,
+              )
+            }
         Result.success(
           resolved.copy(
             relatedVideos = meta.relatedVideos,
-            description = meta.description.ifBlank { resolved.description },
+            description = mergedDescription,
             captions = resolved.captions.ifEmpty { fallbackCaptions },
+            chapters = mergedChapters,
           ),
         )
       } catch (cancel: CancellationException) {
+        metaDeferred?.cancel()
         throw cancel
       } catch (e: Exception) {
+        metaDeferred?.cancel()
         Log.e(TAG, "Stream resolution failed for $videoId", e)
         Result.failure(e)
       }
@@ -985,10 +1250,12 @@ class YouTubeRepository(
       val description = extractDescriptionFromNext(root)
       val related = extractVideoRenderers(root).filterNot { it.videoId == videoId }.take(20)
       val commentsToken = extractCommentsTokenFromNext(root)
+      val chapters = extractChaptersFromNext(root).ifEmpty { YouTubeChapterParser.parse(description) }
       YouTubeNextMetadata(
         description = description,
         relatedVideos = related,
         commentsContinuationToken = commentsToken,
+        chapters = chapters,
       )
     }
 
@@ -1139,6 +1406,32 @@ class YouTubeRepository(
         else -> null
       }
     return walk(root).orEmpty()
+  }
+
+  private fun extractChaptersFromNext(root: JsonElement): List<YouTubeChapter> {
+    val rawPoints = mutableListOf<Pair<Long, String>>()
+    fun walk(node: JsonElement) {
+      when (node) {
+        is JsonObject -> {
+          val ch = node["chapterRenderer"]?.jsonObject
+          if (ch != null) {
+            val startMs =
+              ch["timeRangeStartMillis"]?.jsonPrimitive?.longOrNull
+                ?: ch["timeRangeStartMillis"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
+            val title = extractRunText(ch["title"])?.trim()
+            if (startMs != null && startMs >= 0L && !title.isNullOrBlank()) {
+              rawPoints.add(startMs to title)
+            }
+          }
+          node.values.forEach(::walk)
+        }
+        is JsonArray -> node.forEach(::walk)
+        else -> Unit
+      }
+    }
+    walk(root)
+    val sorted = rawPoints.distinctBy { it.first }.sortedBy { it.first }
+    return if (sorted.size >= 2) YouTubeChapterParser.withComputedEnds(sorted) else emptyList()
   }
 
   private suspend fun fetchInnerTubePlayer(
@@ -2224,8 +2517,65 @@ class YouTubeRepository(
           (part as? JsonObject)?.get("text")?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull?.trim()
         }.filter { it.isNotBlank() }
 
+    val channelPart =
+      rows
+        .firstOrNull()
+        ?.let { it as? JsonObject }
+        ?.get("metadataParts")
+        ?.jsonArray
+        ?.firstOrNull()
+        ?.let { it as? JsonObject }
+        ?.get("text")
+        ?.jsonObject
+        ?.get("content")
+        ?.jsonPrimitive
+        ?.contentOrNull
+        ?.trim()
+        ?.takeIf {
+          it.isNotBlank() &&
+            !it.contains("view", ignoreCase = true) &&
+            !it.contains("watching", ignoreCase = true) &&
+            !it.contains("waiting", ignoreCase = true) &&
+            !it.contains("ago", ignoreCase = true) &&
+            !it.startsWith("Premieres", ignoreCase = true) &&
+            !it.startsWith("Scheduled", ignoreCase = true)
+        }
+    val channelName =
+      fallbackChannelName.takeIf { it.isNotBlank() && it != "YouTube" }
+        ?: channelPart
+        ?: fallbackChannelName.ifBlank { "YouTube" }
+    val lockupAvatar =
+      lockupMeta["image"]
+        ?.jsonObject
+        ?.get("decoratedAvatarViewModel")
+        ?.jsonObject
+        ?.get("avatar")
+        ?.jsonObject
+        ?.get("avatarViewModel")
+        ?.jsonObject
+        ?.get("image")
+        ?.jsonObject
+        ?.get("sources")
+        ?.jsonArray
+        ?.lastOrNull()
+        ?.jsonObject
+        ?.get("url")
+        ?.jsonPrimitive
+        ?.contentOrNull
+        ?.let(::normalizeAvatarUrl)
+        .orEmpty()
+
     val viewText = metaParts.firstOrNull { it.contains("view", ignoreCase = true) || it.contains("watching", ignoreCase = true) }.orEmpty()
-    val uploadedText = metaParts.firstOrNull { it.contains("ago", ignoreCase = true) || it.contains("Streamed", ignoreCase = true) }.orEmpty()
+    val upcomingMetaText =
+      metaParts.firstOrNull {
+        it.startsWith("Premieres", ignoreCase = true) ||
+          it.startsWith("Scheduled", ignoreCase = true) ||
+          it.contains("waiting", ignoreCase = true)
+      }.orEmpty()
+    val uploadedText =
+      metaParts.firstOrNull {
+        it.contains("ago", ignoreCase = true) || it.contains("Streamed", ignoreCase = true)
+      } ?: upcomingMetaText
 
     val thumbObj = obj["contentImage"]?.jsonObject?.get("thumbnailViewModel")?.jsonObject
     val thumb =
@@ -2265,26 +2615,57 @@ class YouTubeRepository(
         }
       }
 
+    val isUpcoming =
+      badgeStyle.contains("UPCOMING", ignoreCase = true) ||
+        badgeStyle.contains("PREMIERE", ignoreCase = true) ||
+        lengthText.equals("UPCOMING", ignoreCase = true) ||
+        lengthText.equals("PREMIERE", ignoreCase = true) ||
+        upcomingMetaText.isNotBlank()
     val isLive =
-      badgeStyle.contains("LIVE", ignoreCase = true) ||
-        lengthText.equals("LIVE", ignoreCase = true) ||
-        viewText.contains("watching", ignoreCase = true)
-    val durationSec = if (isLive) 0 else parseDurationText(lengthText)
+      !isUpcoming &&
+        (
+          badgeStyle.contains("LIVE", ignoreCase = true) ||
+            lengthText.equals("LIVE", ignoreCase = true) ||
+            viewText.contains("watching", ignoreCase = true)
+        )
+    val durationSec = if (isLive || isUpcoming) 0 else parseDurationText(lengthText)
     val isShort = forceShort || title.contains("#short", ignoreCase = true)
+    val upcomingEpochMs = if (isUpcoming) parseUpcomingEpochMs(upcomingMetaText) else 0L
+    val normalizedUpcomingText =
+      if (isUpcoming) formatUpcomingLabel(upcomingMetaText, upcomingEpochMs) else ""
+    val normalizedUploadedText =
+      if (isUpcoming) {
+        normalizedUpcomingText.ifBlank { uploadedText }
+      } else {
+        uploadedText
+      }
+    val publishedEpochMs =
+      when {
+        isUpcoming -> upcomingEpochMs
+        isLive -> System.currentTimeMillis()
+        else -> parseRelativeUploadEpochMs(uploadedText)
+      }
 
     return YouTubeVideoItem(
       videoId = videoId,
       title = title,
-      channelName = fallbackChannelName.ifBlank { "YouTube" },
+      channelName = channelName,
       channelId = fallbackChannelId,
       durationSeconds = durationSec,
-      durationText = if (isLive) "LIVE" else lengthText,
+      durationText = when {
+        isUpcoming -> "UPCOMING"
+        isLive -> "LIVE"
+        else -> lengthText
+      },
       viewCountText = viewText,
-      uploadedText = uploadedText,
+      uploadedText = normalizedUploadedText,
       thumbnailUrl = if (thumb.startsWith("//")) "https:$thumb" else thumb,
-      channelAvatarUrl = fallbackChannelAvatarUrl.ifBlank { channelAvatarCache[fallbackChannelId].orEmpty() },
+      channelAvatarUrl = lockupAvatar.ifBlank { fallbackChannelAvatarUrl }.ifBlank { channelAvatarCache[fallbackChannelId].orEmpty() },
       isLive = isLive,
+      isUpcoming = isUpcoming,
+      upcomingText = normalizedUpcomingText,
       isShort = isShort,
+      publishedEpochMs = publishedEpochMs,
     )
   }
 
@@ -2329,27 +2710,57 @@ class YouTubeRepository(
         ?.jsonPrimitive
         ?.contentOrNull
         ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+    val upcomingObj = obj["upcomingEventData"]?.jsonObject
+    val upcomingStartSec = upcomingObj?.get("startTime")?.jsonPrimitive?.contentOrNull?.toLongOrNull()
+    val overlayStyles =
+      obj["thumbnailOverlays"]
+        ?.jsonArray
+        .orEmpty()
+        .mapNotNull { overlay ->
+          (overlay as? JsonObject)
+            ?.get("thumbnailOverlayTimeStatusRenderer")
+            ?.jsonObject
+        }
+    val overlayIsUpcoming =
+      overlayStyles.any {
+        it["style"]?.jsonPrimitive?.contentOrNull?.equals("UPCOMING", ignoreCase = true) == true ||
+          extractRunText(it["text"])?.equals("UPCOMING", ignoreCase = true) == true
+      }
+    val badgesText = extractRunText(obj["badges"]).orEmpty()
+    val isUpcoming =
+      upcomingObj != null ||
+        overlayIsUpcoming ||
+        badgesText.contains("UPCOMING", ignoreCase = true) ||
+        badgesText.contains("PREMIERE", ignoreCase = true) ||
+        viewText.contains("waiting", ignoreCase = true)
+    val rawUpcomingText =
+      if (isUpcoming) {
+        extractRunText(upcomingObj?.get("upcomingEventText"))?.trim()
+          ?: upcomingStartSec?.let { formatUpcomingTime(it) }.orEmpty()
+      } else {
+        ""
+      }
+    val upcomingEpochMs =
+      if (isUpcoming) {
+        upcomingStartSec?.takeIf { it > 0L }?.times(1000L)
+          ?: parseUpcomingEpochMs(rawUpcomingText)
+      } else {
+        0L
+      }
+    val upcomingText = if (isUpcoming) formatUpcomingLabel(rawUpcomingText, upcomingEpochMs) else ""
     val isLive =
-      lengthText.isBlank() &&
+      !isUpcoming &&
+        lengthText.isBlank() &&
         (
-          extractRunText(obj["badges"])?.contains("LIVE", ignoreCase = true) == true ||
+          badgesText.contains("LIVE", ignoreCase = true) ||
             viewText.contains("watching", ignoreCase = true)
         )
     val hasReelEndpoint =
       obj["navigationEndpoint"]?.jsonObject?.containsKey("reelWatchEndpoint") == true
     val hasShortsOverlay =
-      obj["thumbnailOverlays"]
-        ?.jsonArray
-        .orEmpty()
-        .any { overlay ->
-          (overlay as? JsonObject)
-            ?.get("thumbnailOverlayTimeStatusRenderer")
-            ?.jsonObject
-            ?.get("style")
-            ?.jsonPrimitive
-            ?.contentOrNull
-            ?.equals("SHORTS", ignoreCase = true) == true
-        }
+      overlayStyles.any {
+        it["style"]?.jsonPrimitive?.contentOrNull?.equals("SHORTS", ignoreCase = true) == true
+      }
     val isShort =
       forceShort ||
         hasReelEndpoint ||
@@ -2374,20 +2785,33 @@ class YouTubeRepository(
     if (channelId.isNotBlank() && channelAvatar.isNotBlank()) {
       channelAvatarCache[channelId] = channelAvatar
     }
+    val publishedEpochMs =
+      when {
+        isUpcoming -> upcomingEpochMs
+        isLive -> System.currentTimeMillis()
+        else -> parseRelativeUploadEpochMs(publishedText)
+      }
 
     return YouTubeVideoItem(
       videoId = videoId,
       title = title,
       channelName = channel,
       channelId = channelId,
-      durationSeconds = durationSec,
-      durationText = if (isLive) "LIVE" else lengthText,
+      durationSeconds = if (isLive || isUpcoming) 0 else durationSec,
+      durationText = when {
+        isUpcoming -> "UPCOMING"
+        isLive -> "LIVE"
+        else -> lengthText
+      },
       viewCountText = viewText,
-      uploadedText = publishedText,
+      uploadedText = publishedText.ifBlank { upcomingText },
       thumbnailUrl = if (thumb.startsWith("//")) "https:$thumb" else thumb,
       channelAvatarUrl = channelAvatar.ifBlank { fallbackChannelAvatarUrl }.ifBlank { channelAvatarCache[channelId].orEmpty() },
       isLive = isLive,
+      isUpcoming = isUpcoming,
+      upcomingText = upcomingText,
       isShort = isShort,
+      publishedEpochMs = publishedEpochMs,
     )
   }
 
@@ -2835,6 +3259,106 @@ class YouTubeRepository(
 
   private fun parseIsoEpochMs(iso: String): Long =
     runCatching { Instant.parse(iso).toEpochMilli() }.getOrDefault(0L)
+
+  private fun formatUpcomingTime(epochSec: Long): String {
+    if (epochSec <= 0L) return "Scheduled"
+    return runCatching {
+      val zone = ZoneId.systemDefault()
+      val dt = Instant.ofEpochSecond(epochSec).atZone(zone)
+      val today = Instant.now().atZone(zone).toLocalDate()
+      val timeStr = dt.format(DateTimeFormatter.ofPattern("h:mm a", Locale.getDefault()))
+      when (dt.toLocalDate()) {
+        today -> "Today, $timeStr"
+        today.plusDays(1) -> "Tomorrow, $timeStr"
+        else -> dt.format(DateTimeFormatter.ofPattern("d MMM, h:mm a", Locale.getDefault()))
+      }
+    }.getOrDefault("Scheduled")
+  }
+
+  private fun formatUpcomingLabel(rawText: String, epochMs: Long): String {
+    val clean = rawText.replace('\u202F', ' ').replace('\u00A0', ' ').trim()
+    if (epochMs <= 0L) return clean.ifBlank { "Scheduled" }
+    val formatted = formatUpcomingTime(epochMs / 1000L)
+    return when {
+      clean.startsWith("Premieres", ignoreCase = true) -> "Premieres $formatted"
+      clean.startsWith("Scheduled", ignoreCase = true) -> "Scheduled $formatted"
+      else -> formatted
+    }
+  }
+
+  private fun parseUpcomingEpochMs(rawText: String): Long {
+    val clean =
+      rawText
+        .replace('\u202F', ' ')
+        .replace('\u00A0', ' ')
+        .replace(Regex("""^(?:Premieres|Scheduled\s+for|Scheduled)\s*""", RegexOption.IGNORE_CASE), "")
+        .trim()
+    if (clean.isBlank()) return 0L
+    val zone = ZoneId.systemDefault()
+    val patterns =
+      listOf(
+        "M/d/yy, h:mm a",
+        "M/d/yyyy, h:mm a",
+        "M/d/yy h:mm a",
+        "M/d/yyyy h:mm a",
+        "MMM d, yyyy, h:mm a",
+        "d MMM yyyy, h:mm a",
+        "MMM d, yyyy h:mm a",
+      )
+    for (pattern in patterns) {
+      val parsed =
+        runCatching {
+          val fmt = DateTimeFormatter.ofPattern(pattern, Locale.US)
+          LocalDateTime.parse(clean, fmt).atZone(zone).toInstant().toEpochMilli()
+        }.getOrNull()
+      if (parsed != null) return parsed
+    }
+    val year = LocalDate.now(zone).year
+    val withYear =
+      if (clean.contains(",")) clean.replaceFirst(",", " $year,") else "$clean $year"
+    for (pattern in listOf("MMM d yyyy, h:mm a", "d MMM yyyy, h:mm a", "MMM d, h:mm a yyyy", "d MMM, h:mm a yyyy")) {
+      val candidate = if (pattern.endsWith("yyyy")) "$clean $year" else withYear
+      val parsed =
+        runCatching {
+          val fmt = DateTimeFormatter.ofPattern(pattern, Locale.US)
+          LocalDateTime.parse(candidate.replace("  ", " "), fmt).atZone(zone).toInstant().toEpochMilli()
+        }.getOrNull()
+      if (parsed != null) return parsed
+    }
+    return 0L
+  }
+
+  private fun parseRelativeUploadEpochMs(
+    uploadedText: String,
+    nowMs: Long = System.currentTimeMillis(),
+  ): Long {
+    val clean =
+      uploadedText
+        .replace('\u202F', ' ')
+        .replace('\u00A0', ' ')
+        .trim()
+    if (clean.isBlank()) return 0L
+    if (clean.contains("just now", ignoreCase = true)) return nowMs
+    val match =
+      Regex("""(\d+)\s*(second|sec|minute|min|hour|hr|day|week|month|year)s?\s*ago""", RegexOption.IGNORE_CASE)
+        .find(clean)
+    if (match != null) {
+      val amount = match.groupValues[1].toLongOrNull() ?: return 0L
+      val unitMs =
+        when (match.groupValues[2].lowercase(Locale.ROOT)) {
+          "second", "sec" -> 1_000L
+          "minute", "min" -> 60_000L
+          "hour", "hr" -> 3_600_000L
+          "day" -> 86_400_000L
+          "week" -> 7L * 86_400_000L
+          "month" -> 30L * 86_400_000L
+          "year" -> 365L * 86_400_000L
+          else -> 0L
+        }
+      if (unitMs > 0L) return (nowMs - amount * unitMs).coerceAtLeast(1L)
+    }
+    return 0L
+  }
 
   private fun formatRelativeDate(epochMs: Long): String {
     if (epochMs <= 0L) return ""

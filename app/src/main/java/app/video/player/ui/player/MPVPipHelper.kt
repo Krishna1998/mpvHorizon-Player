@@ -55,8 +55,18 @@ class MPVPipHelper(
   ) : this(activity, { mpvView }, isAudioPlayer, isVideoLoaded)
 
   private val playerPreferences: PlayerPreferences by inject()
+  private val youTubeTabStore: app.video.player.data.youtube.YouTubeTabStore by inject()
   private var pipReceiver: BroadcastReceiver? = null
   private var lastAspectRatio: Rational? = null
+
+  private fun isAutoPipAllowed(): Boolean {
+    val item = PlaybackSession.state.value.currentItem
+    if (item != null && YouTubePlaybackResolver.isYouTubeItem(item)) {
+      return youTubeTabStore.config.value.videoBackgroundBehavior ==
+        app.video.player.data.youtube.YouTubeBackgroundBehavior.PIP
+    }
+    return playerPreferences.autoPiPOnNavigation.get()
+  }
 
   fun onPictureInPictureModeChanged(isInPipMode: Boolean) {
     if (isInPipMode) {
@@ -131,7 +141,7 @@ class MPVPipHelper(
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-          val autoPipAllowed = playerPreferences.autoPiPOnNavigation.get() && !isAudioPlayer() && isVideoLoaded()
+          val autoPipAllowed = isAutoPipAllowed() && !isAudioPlayer() && isVideoLoaded()
           setAutoEnterEnabled(autoPipAllowed)
           // Video surfaces can resize continuously, so let Android morph the
           // full-screen frame into and out of PiP instead of cross-fading it.

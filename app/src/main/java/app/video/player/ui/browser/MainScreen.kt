@@ -140,6 +140,8 @@ import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.video.player.presentation.Screen
+import app.video.player.presentation.components.AppAlertDialog
+import app.video.player.presentation.components.AppDialogTextButton
 import app.video.player.presentation.components.ProvideLiquidGlassBackdrop
 import app.video.player.ui.utils.LocalBackStack
 import app.video.player.ui.utils.navigateTo
@@ -229,6 +231,28 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
   fun getPermissionDeniedState(): Boolean = NavigationBarState.isPermissionDenied
 
   /**
+   * Opens directly on the YouTube tab when relaunching after closing the app if
+   * background playback is currently active for a YouTube video or YouTube music track.
+   */
+  private fun resolveInitialMainTab(visibleTabs: List<MainTab>): MainTab {
+    if (MainTab.YOUTUBE !in visibleTabs) return MainTab.HOME
+    val sessionState = app.video.player.ui.player.PlaybackSession.state.value
+    val currentItem = sessionState.currentItem ?: return MainTab.HOME
+    val isPlaybackActive =
+      app.video.player.ui.player.MediaPlaybackService.isNotificationOwnerReady() ||
+        app.video.player.ui.player.MediaPlaybackService.isRunning() ||
+        NavigationBarState.isMiniPlayerVisible ||
+        sessionState.phase == app.video.player.ui.player.PlaybackPhase.LOADING ||
+        sessionState.phase == app.video.player.ui.player.PlaybackPhase.READY ||
+        sessionState.phase == app.video.player.ui.player.PlaybackPhase.BACKGROUND
+    return if (isPlaybackActive && app.video.player.ui.player.YouTubePlaybackResolver.isYouTubeItem(currentItem)) {
+      MainTab.YOUTUBE
+    } else {
+      MainTab.HOME
+    }
+  }
+
+  /**
    * Update bottom navigation bar visibility based on floating bottom bar state
    */
   fun updateBottomBarVisibility(shouldShow: Boolean) {
@@ -246,7 +270,6 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
     val animSpeed by playerPreferences.animationSpeed.collectAsState()
     val duration = navigationDurationMillis(animSpeed)
     val reduceMotion = AppMotion.shouldReduceMotion()
-    var persistentSelectedTab by rememberSaveable { mutableStateOf(MainTab.HOME) }
     val mediaServerPreferences = koinInject<MediaServerPreferences>()
     val musicSourceProvider by mediaServerPreferences.musicSourceProvider.collectAsState()
     val musicLibraryViewModel: MusicLibraryViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
@@ -289,6 +312,9 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
           enabledTabs = enabledBottomNavTabs,
         )
       }
+    var persistentSelectedTab by rememberSaveable {
+      mutableStateOf(resolveInitialMainTab(visibleTabs))
+    }
     val navigationTabs = visibleTabs.takeIf { it.size > 1 }.orEmpty()
     val isTelevision = app.video.player.utils.device.DeviceFormFactor.isTelevision(
       androidx.compose.ui.platform.LocalContext.current,
@@ -410,7 +436,10 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
       }
     }
 
-    val onTabSelected: (MainScreen.MainTab) -> Unit = { tab ->
+    var showYouTubeEnterConfirm by rememberSaveable { mutableStateOf(false) }
+    var navigationPillResetKey by remember { mutableStateOf(0) }
+
+    val performTabSelection: (MainScreen.MainTab) -> Unit = { tab ->
       NavigationBarState.clearSearchTrigger()
       if (tab == MainTab.HOME) {
         NavigationBarState.dismissSearch()
@@ -479,6 +508,14 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
       }
     }
 
+    val onTabSelected: (MainScreen.MainTab) -> Unit = { tab ->
+      if (tab == MainTab.YOUTUBE && selectedTab != MainTab.YOUTUBE) {
+        showYouTubeEnterConfirm = true
+      } else {
+        performTabSelection(tab)
+      }
+    }
+
     val shouldReturnHome by remember(pagerState) {
       derivedStateOf {
         pagerState.settledPage != 0 || pagerState.currentPage != 0 || pagerState.isScrollInProgress
@@ -537,6 +574,7 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
         hazeBackdrop = navigationBackdrop,
         kyantBackdrop = liquidNavigationBackdrop,
         liquidGlassEnabled = liquidGlassEnabled,
+        selectionResetKey = navigationPillResetKey,
         modifier = modifier,
       )
     }
@@ -1002,6 +1040,7 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
                       liquidGlassEnabled = liquidGlassEnabled,
                       labelFraction = labelFraction,
                       navBarStyle = bottomNavBarStyle,
+                      selectionResetKey = navigationPillResetKey,
                       modifier = if (isFullDockedBar) Modifier.fillMaxWidth() else Modifier.weight(1f, fill = false),
                     )
                   }
@@ -1010,6 +1049,40 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
             }
           }
         }
+      }
+
+      if (showYouTubeEnterConfirm) {
+        val dismissYouTubePrompt: () -> Unit = {
+          showYouTubeEnterConfirm = false
+          navigationPillResetKey++
+        }
+        AppAlertDialog(
+          onDismissRequest = dismissYouTubePrompt,
+          icon = {
+            Icon(
+              imageVector = Icons.RoundedFilled.SmartDisplay,
+              contentDescription = null,
+              tint = Color(0xFFFF3B30),
+            )
+          },
+          title = { Text("Open YouTube?") },
+          text = { Text("Are you sure you want to enter YouTube?") },
+          confirmButton = {
+            androidx.compose.material3.Button(
+              onClick = {
+                showYouTubeEnterConfirm = false
+                performTabSelection(MainTab.YOUTUBE)
+              },
+            ) {
+              Text("Enter")
+            }
+          },
+          dismissButton = {
+            AppDialogTextButton(onClick = dismissYouTubePrompt) {
+              Text(stringResource(R.string.generic_cancel))
+            }
+          },
+        )
       }
     }
   }
@@ -1067,6 +1140,7 @@ internal fun ExpressivePillNavigationBar(
   liquidGlassEnabled: Boolean = false,
   labelFraction: Float? = null,
   navBarStyle: BottomNavigationBarStyle = BottomNavigationBarStyle.FloatingLiquidGlass,
+  selectionResetKey: Int = 0,
 ) {
   if (visibleTabs.isEmpty()) return
 
@@ -1131,7 +1205,7 @@ internal fun ExpressivePillNavigationBar(
   }
   var hasInitializedSelection by remember(motion) { mutableStateOf(false) }
   LaunchedEffect(selectedTab) { NavigationBarState.expandNavLabels() }
-  LaunchedEffect(selectedIndex, motion, reducedMotion) {
+  LaunchedEffect(selectedIndex, motion, reducedMotion, selectionResetKey) {
     if (!hasInitializedSelection || reducedMotion) {
       hasInitializedSelection = true
       motion.snapTo(visualIndex(selectedIndex))
@@ -1373,7 +1447,9 @@ internal fun ExpressivePillNavigationBar(
               finished = true
               if (claimed) {
                 val targetTab = visibleTabs[if (isRtl) visibleTabs.lastIndex - target else target]
-                if (targetTab != currentSelectedTab) navigationHaptics.selection(true)
+                if (targetTab != currentSelectedTab) {
+                  navigationHaptics.selection(true)
+                }
                 currentOnTabSelected(targetTab)
               }
               change.consume()
