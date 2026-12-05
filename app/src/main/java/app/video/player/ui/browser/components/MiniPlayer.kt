@@ -21,7 +21,9 @@ import android.net.Uri
 import android.text.format.DateUtils
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutLinearInEasing
@@ -32,8 +34,11 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
@@ -555,20 +560,28 @@ private fun MiniPlayerContent(
             .graphicsLayer { rotationZ = discRotation.value },
           contentAlignment = Alignment.Center,
         ) {
-          if (artwork?.bitmap != null) {
-            androidx.compose.foundation.Image(
-              bitmap = artwork.bitmap.asImageBitmap(),
-              contentDescription = title,
-              contentScale = ContentScale.Crop,
-              modifier = Modifier.fillMaxSize(),
-            )
-          } else {
-            Icon(
-              imageVector = Icons.RoundedFilled.Audiotrack,
-              contentDescription = title,
-              tint = MaterialTheme.colorScheme.primary,
-              modifier = Modifier.size(28.dp),
-            )
+          Crossfade(
+            targetState = artwork?.bitmap,
+            animationSpec = tween(if (reduceMotion) 0 else 280),
+            label = "miniDiscArtworkCrossfade",
+          ) { bitmap ->
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+              if (bitmap != null) {
+                androidx.compose.foundation.Image(
+                  bitmap = bitmap.asImageBitmap(),
+                  contentDescription = title,
+                  contentScale = ContentScale.Crop,
+                  modifier = Modifier.fillMaxSize(),
+                )
+              } else {
+                Icon(
+                  imageVector = Icons.RoundedFilled.Audiotrack,
+                  contentDescription = title,
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(28.dp),
+                )
+              }
+            }
           }
         }
         Box(
@@ -588,7 +601,11 @@ private fun MiniPlayerContent(
         }
       }
     }
-    if (canSwitchToVideo) {
+    AnimatedVisibility(
+      visible = canSwitchToVideo,
+      enter = if (reduceMotion) EnterTransition.None else scaleIn(AppMotion.Spatial.ExpressiveFast, initialScale = 0.72f) + fadeIn(tween(180)),
+      exit = if (reduceMotion) ExitTransition.None else scaleOut(tween(140), targetScale = 0.72f) + fadeOut(tween(140)),
+    ) {
       androidx.compose.material3.Surface(
         shape = androidx.compose.foundation.shape.CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -834,16 +851,11 @@ private fun MiniPlayerContent(
           modifier = Modifier.weight(1f).then(tvOpenPlayer),
           verticalArrangement = Arrangement.Center,
         ) {
-          key(currentItem?.stableId ?: currentItem?.originalUri) {
-            Text(
-              text = title,
-              style = MaterialTheme.typography.bodyMediumEmphasized,
-              color = MaterialTheme.colorScheme.onSurface,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-              modifier = if (reduceMotion) Modifier else Modifier.basicMarquee(),
-            )
-          }
+          MiniTrackTitleText(
+            trackKey = currentItem?.stableId ?: currentItem?.originalUri ?: title,
+            title = title,
+            reduceMotion = reduceMotion,
+          )
           Text(
             text = stringResource(if (isPlaying) R.string.notification_playing else R.string.downloads_paused),
             style = MaterialTheme.typography.labelSmall,
@@ -931,26 +943,34 @@ private fun MiniPlayerContent(
         ) {
           val artworkImageBitmap = remember(coverArt) { coverArt?.asImageBitmap() }
           val animatedDrawable = rememberMotionArtworkDrawable(artwork?.motionArtwork)
-          if (animatedDrawable != null) {
-            MotionArtworkImage(
-              drawable = animatedDrawable,
-              isPlaying = isPlaying,
-              modifier = Modifier.fillMaxSize(),
-            )
-          } else if (artworkImageBitmap != null) {
-            Image(
-              bitmap = artworkImageBitmap,
-              contentDescription = null,
-              contentScale = ContentScale.Crop,
-              modifier = Modifier.fillMaxSize(),
-            )
-          } else {
-            Icon(
-              imageVector = if (isAudioOnlyItem) Icons.RoundedFilled.Audiotrack else Icons.RoundedFilled.Videocam,
-              contentDescription = null,
-              tint = MaterialTheme.colorScheme.primary,
-              modifier = Modifier.size(24.dp),
-            )
+          Crossfade(
+            targetState = Triple(currentItem?.stableId ?: currentItem?.originalUri ?: "", animatedDrawable != null, artworkImageBitmap),
+            animationSpec = tween(if (reduceMotion) 0 else 280),
+            label = "miniAudioArtworkCrossfade",
+          ) { (_, hasMotion, imgBitmap) ->
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+              if (hasMotion && animatedDrawable != null) {
+                MotionArtworkImage(
+                  drawable = animatedDrawable,
+                  isPlaying = isPlaying,
+                  modifier = Modifier.fillMaxSize(),
+                )
+              } else if (imgBitmap != null) {
+                Image(
+                  bitmap = imgBitmap,
+                  contentDescription = null,
+                  contentScale = ContentScale.Crop,
+                  modifier = Modifier.fillMaxSize(),
+                )
+              } else {
+                Icon(
+                  imageVector = if (isAudioOnlyItem) Icons.RoundedFilled.Audiotrack else Icons.RoundedFilled.Videocam,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(24.dp),
+                )
+              }
+            }
           }
         }
 
@@ -961,16 +981,11 @@ private fun MiniPlayerContent(
           modifier = Modifier.weight(1f).then(tvOpenPlayer),
           verticalArrangement = Arrangement.Center,
         ) {
-          key(currentItem?.stableId ?: currentItem?.originalUri ?: audiobook?.book?.id) {
-            Text(
-              text = title,
-              style = MaterialTheme.typography.bodyMediumEmphasized,
-              color = MaterialTheme.colorScheme.onSurface,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-              modifier = if (reduceMotion) Modifier else Modifier.basicMarquee(),
-            )
-          }
+          MiniTrackTitleText(
+            trackKey = currentItem?.stableId ?: currentItem?.originalUri ?: audiobook?.book?.id ?: title,
+            title = title,
+            reduceMotion = reduceMotion,
+          )
           val statusText = when {
             audiobook != null -> {
               val author = audiobook.book.author.takeIf { it.isNotBlank() }
@@ -1270,4 +1285,39 @@ private fun rememberMiniPlayerArtwork(
   }
 
   return artwork
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun MiniTrackTitleText(
+  trackKey: Any,
+  title: String,
+  reduceMotion: Boolean,
+) {
+  AnimatedContent(
+    targetState = trackKey to title,
+    contentKey = { it.first },
+    transitionSpec = {
+      if (reduceMotion) {
+        EnterTransition.None togetherWith ExitTransition.None
+      } else {
+        (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+          slideInVertically(tween(240, easing = FastOutSlowInEasing)) { h -> (h * 0.35f).toInt() })
+          .togetherWith(
+            fadeOut(tween(140, easing = FastOutSlowInEasing)) +
+              slideOutVertically(tween(160, easing = FastOutSlowInEasing)) { h -> -(h * 0.35f).toInt() },
+          )
+      }
+    },
+    label = "miniTrackTitleTransition",
+  ) { (_, activeTitle) ->
+    Text(
+      text = activeTitle,
+      style = MaterialTheme.typography.bodyMediumEmphasized,
+      color = MaterialTheme.colorScheme.onSurface,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+      modifier = if (reduceMotion) Modifier else Modifier.basicMarquee(),
+    )
+  }
 }

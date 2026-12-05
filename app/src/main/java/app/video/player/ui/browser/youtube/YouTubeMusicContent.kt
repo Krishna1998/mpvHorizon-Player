@@ -4,6 +4,16 @@
 
 package app.video.player.ui.browser.youtube
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -59,7 +69,16 @@ import app.video.player.data.youtube.YouTubeVideoItem
 import app.video.player.presentation.components.RemoteImage
 import app.video.player.ui.icons.Icon
 import app.video.player.ui.icons.Icons
+import app.video.player.ui.theme.AppMotion
 import app.video.player.ui.utils.NavigationBackHandler as BackHandler
+
+private enum class MusicHubStage { COLLECTION, SEARCH, LOADING, ERROR, HOME }
+
+private data class MusicHubSnapshot(
+  val stage: MusicHubStage,
+  val collection: YouTubeMusicCollection? = null,
+  val searchKey: String = "",
+)
 
 @Composable
 internal fun YouTubeMusicHubContent(
@@ -80,146 +99,182 @@ internal fun YouTubeMusicHubContent(
   onOpenTrackMenu: (YouTubeVideoItem) -> Unit,
   onRefresh: () -> Unit,
 ) {
+  val reduceMotion = AppMotion.shouldReduceMotion()
   val activeCollection = uiState.activeMusicCollection
   if (activeCollection != null) {
     BackHandler(enabled = true) { onCloseCollection() }
-    MusicCollectionDetailView(
-      collection = activeCollection,
-      detail = uiState.musicCollectionDetail,
-      isLoading = uiState.isLoadingMusicCollection,
-      isLoadingMore = uiState.isLoadingMore,
-      resolvingVideoId = uiState.musicResolvingVideoId,
-      listState = listState,
-      contentTopClearance = contentTopClearance,
-      bottomClearance = bottomClearance,
-      onBack = onCloseCollection,
-      onPlayTracks = onPlayTracks,
-      onOpenCollection = onOpenCollection,
-      onLoadMore = onLoadMoreCollectionTracks,
-      onOpenTrackMenu = onOpenTrackMenu,
-    )
-    return
-  }
-
-  if (uiState.activeSearchLabel.isNotBlank()) {
-    MusicSearchResultsView(
-      uiState = uiState,
-      listState = listState,
-      contentTopClearance = contentTopClearance,
-      bottomClearance = bottomClearance,
-      onDismissBanner = onDismissBanner,
-      onSelectSearchFilter = onSelectSearchFilter,
-      onPlayTracks = onPlayTracks,
-      onOpenCollection = onOpenCollection,
-      onLoadMore = onLoadMoreSearch,
-      onOpenTrackMenu = onOpenTrackMenu,
-      onRetry = onRefresh,
-    )
-    return
   }
 
   val home = uiState.musicHome
-  if (uiState.isLoading && home == null) {
-    Box(
-      modifier = Modifier.fillMaxSize().padding(top = contentTopClearance, bottom = bottomClearance),
-      contentAlignment = Alignment.Center,
-    ) {
-      CircularProgressIndicator()
+  val targetSnapshot =
+    when {
+      activeCollection != null -> MusicHubSnapshot(MusicHubStage.COLLECTION, collection = activeCollection)
+      uiState.activeSearchLabel.isNotBlank() -> MusicHubSnapshot(MusicHubStage.SEARCH, searchKey = uiState.activeSearchLabel)
+      uiState.isLoading && home == null -> MusicHubSnapshot(MusicHubStage.LOADING)
+      uiState.errorMessage != null && home == null -> MusicHubSnapshot(MusicHubStage.ERROR)
+      else -> MusicHubSnapshot(MusicHubStage.HOME)
     }
-    return
-  }
 
-  LaunchedEffect(listState, home?.continuationToken, uiState.isLoading, uiState.isLoadingMore) {
-    if (home?.continuationToken.isNullOrBlank()) return@LaunchedEffect
-    snapshotFlow {
-      val info = listState.layoutInfo
-      val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-      info.totalItemsCount > 0 && lastVisible >= info.totalItemsCount - 2
-    }.collect { nearEnd ->
-      if (nearEnd && !uiState.isLoading && !uiState.isLoadingMore && home.continuationToken != null) {
-        onLoadMoreHome()
+  AnimatedContent(
+    targetState = targetSnapshot,
+    contentKey = { snap ->
+      when (snap.stage) {
+        MusicHubStage.COLLECTION -> "col:${snap.collection?.browseId}"
+        MusicHubStage.SEARCH -> "search:${snap.searchKey}"
+        MusicHubStage.LOADING -> "loading"
+        MusicHubStage.ERROR -> "error"
+        MusicHubStage.HOME -> "home"
       }
-    }
-  }
-
-  if (uiState.errorMessage != null && home == null) {
-    Box(
-      modifier = Modifier.fillMaxSize().padding(top = contentTopClearance, start = 24.dp, end = 24.dp, bottom = bottomClearance),
-      contentAlignment = Alignment.Center,
-    ) {
-      Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-      ) {
-        Text(
-          text = uiState.errorMessage,
-          style = MaterialTheme.typography.bodyLarge,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
+    },
+    transitionSpec = {
+      when {
+        reduceMotion -> EnterTransition.None togetherWith ExitTransition.None
+        targetState.stage == MusicHubStage.COLLECTION && initialState.stage != MusicHubStage.COLLECTION ->
+          youtubeDetailSlideTransition(isForward = true, reduceMotion = false)
+        initialState.stage == MusicHubStage.COLLECTION && targetState.stage != MusicHubStage.COLLECTION ->
+          youtubeDetailSlideTransition(isForward = false, reduceMotion = false)
+        else ->
+          fadeIn(animationSpec = tween(200)) togetherWith fadeOut(animationSpec = tween(150))
+      }
+    },
+    label = "youtubeMusicHubStage",
+  ) { snap ->
+    when (snap.stage) {
+      MusicHubStage.COLLECTION -> {
+        val snapCollection = snap.collection ?: return@AnimatedContent
+        MusicCollectionDetailView(
+          collection = snapCollection,
+          detail = uiState.musicCollectionDetail,
+          isLoading = uiState.isLoadingMusicCollection,
+          isLoadingMore = uiState.isLoadingMore,
+          resolvingVideoId = uiState.musicResolvingVideoId,
+          listState = listState,
+          contentTopClearance = contentTopClearance,
+          bottomClearance = bottomClearance,
+          onBack = onCloseCollection,
+          onPlayTracks = onPlayTracks,
+          onOpenCollection = onOpenCollection,
+          onLoadMore = onLoadMoreCollectionTracks,
+          onOpenTrackMenu = onOpenTrackMenu,
         )
-        Button(onClick = onRefresh) {
-          Text("Retry")
+      }
+      MusicHubStage.SEARCH -> {
+        MusicSearchResultsView(
+          uiState = uiState,
+          listState = listState,
+          contentTopClearance = contentTopClearance,
+          bottomClearance = bottomClearance,
+          onDismissBanner = onDismissBanner,
+          onSelectSearchFilter = onSelectSearchFilter,
+          onPlayTracks = onPlayTracks,
+          onOpenCollection = onOpenCollection,
+          onLoadMore = onLoadMoreSearch,
+          onOpenTrackMenu = onOpenTrackMenu,
+          onRetry = onRefresh,
+        )
+      }
+      MusicHubStage.LOADING -> {
+        Box(
+          modifier = Modifier.fillMaxSize().padding(top = contentTopClearance, bottom = bottomClearance),
+          contentAlignment = Alignment.Center,
+        ) {
+          CircularProgressIndicator()
         }
       }
-    }
-    return
-  }
-
-  val isCompactPhone = LocalConfiguration.current.screenWidthDp < 600
-  val horizontalPad = if (isCompactPhone) 12.dp else 16.dp
-  LazyColumn(
-    state = listState,
-    modifier = Modifier.fillMaxSize(),
-    contentPadding =
-      PaddingValues(
-        start = horizontalPad,
-        end = horizontalPad,
-        top = contentTopClearance + 8.dp,
-        bottom = bottomClearance,
-      ),
-    verticalArrangement = Arrangement.spacedBy(if (isCompactPhone) 14.dp else 18.dp),
-  ) {
-    uiState.statusBanner?.let { banner ->
-      item(key = "music_status_banner") {
-        YouTubeStatusBanner(banner = banner, onDismiss = onDismissBanner)
-      }
-    }
-
-    val chips = home?.chips.orEmpty()
-    if (chips.isNotEmpty()) {
-      item(key = "music_mood_chips") {
-        LazyRow(
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          contentPadding = PaddingValues(vertical = 2.dp),
+      MusicHubStage.ERROR -> {
+        Box(
+          modifier = Modifier.fillMaxSize().padding(top = contentTopClearance, start = 24.dp, end = 24.dp, bottom = bottomClearance),
+          contentAlignment = Alignment.Center,
         ) {
-          items(chips, key = { it.params }) { chip ->
-            val selected = chip.params == uiState.selectedMusicChipParams
-            FilterChip(
-              selected = selected,
-              onClick = { onSelectChip(if (selected) null else chip) },
-              label = { Text(chip.title, maxLines = 1) },
+          Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Text(
+              text = uiState.errorMessage.orEmpty(),
+              style = MaterialTheme.typography.bodyLarge,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            Button(onClick = onRefresh) {
+              Text("Retry")
+            }
           }
         }
       }
-    }
-
-    if (uiState.isLoading && home != null) {
-      item(key = "music_inline_loading") {
-        Row(
-          modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-          horizontalArrangement = Arrangement.Center,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-          Spacer(Modifier.width(8.dp))
-          Text(
-            text = "Updating YouTube Music...",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
+      MusicHubStage.HOME -> {
+        LaunchedEffect(listState, home?.continuationToken, uiState.isLoading, uiState.isLoadingMore) {
+          if (home?.continuationToken.isNullOrBlank()) return@LaunchedEffect
+          snapshotFlow {
+            val info = listState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            info.totalItemsCount > 0 && lastVisible >= info.totalItemsCount - 2
+          }.collect { nearEnd ->
+            if (nearEnd && !uiState.isLoading && !uiState.isLoadingMore && home.continuationToken != null) {
+              onLoadMoreHome()
+            }
+          }
         }
-      }
-    }
+
+        val isCompactPhone = LocalConfiguration.current.screenWidthDp < 600
+        val horizontalPad = if (isCompactPhone) 12.dp else 16.dp
+        LazyColumn(
+          state = listState,
+          modifier = Modifier.fillMaxSize(),
+          contentPadding =
+            PaddingValues(
+              start = horizontalPad,
+              end = horizontalPad,
+              top = contentTopClearance + 8.dp,
+              bottom = bottomClearance,
+            ),
+          verticalArrangement = Arrangement.spacedBy(if (isCompactPhone) 14.dp else 18.dp),
+        ) {
+          uiState.statusBanner?.let { banner ->
+            item(key = "music_status_banner") {
+              YouTubeStatusBanner(banner = banner, onDismiss = onDismissBanner)
+            }
+          }
+
+          val chips = home?.chips.orEmpty()
+          if (chips.isNotEmpty()) {
+            item(key = "music_mood_chips") {
+              LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(vertical = 2.dp),
+              ) {
+                items(chips, key = { it.params }) { chip ->
+                  val selected = chip.params == uiState.selectedMusicChipParams
+                  FilterChip(
+                    selected = selected,
+                    onClick = { onSelectChip(if (selected) null else chip) },
+                    label = { Text(chip.title, maxLines = 1) },
+                  )
+                }
+              }
+            }
+          }
+
+          item(key = "music_inline_loading") {
+            AnimatedVisibility(
+              visible = uiState.isLoading && home != null,
+              enter = if (reduceMotion) EnterTransition.None else expandVertically(tween(200)) + fadeIn(tween(180)),
+              exit = if (reduceMotion) ExitTransition.None else shrinkVertically(tween(160)) + fadeOut(tween(140)),
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                  text = "Updating YouTube Music...",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+          }
 
     // Account Quick Access: Liked Music
     val likedSongs = home?.likedSongs.orEmpty()
@@ -284,6 +339,9 @@ internal fun YouTubeMusicHubContent(
           label = "Load more music",
           onLoadMore = onLoadMoreHome,
         )
+      }
+    }
+        }
       }
     }
   }

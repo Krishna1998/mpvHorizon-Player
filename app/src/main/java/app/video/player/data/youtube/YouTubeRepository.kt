@@ -176,6 +176,7 @@ class YouTubeRepository(
   private data class CachedStreamEntry(
     val result: YouTubeStreamResult,
     val fetchedAtMs: Long,
+    val hasMetadata: Boolean = true,
   )
 
   private val channelAvatarCache = ConcurrentHashMap<String, String>()
@@ -1018,6 +1019,7 @@ class YouTubeRepository(
   suspend fun resolveStream(
     videoId: String,
     forceRefresh: Boolean = false,
+    includeMetadata: Boolean = true,
   ): Result<YouTubeStreamResult> {
     if (forceRefresh) {
       streamCache.remove(videoId)
@@ -1026,18 +1028,35 @@ class YouTubeRepository(
       val now = System.currentTimeMillis()
       streamCache[videoId]?.let { cached ->
         if (now - cached.fetchedAtMs < 20 * 60_000L) {
-          return Result.success(cached.result)
+          if (!includeMetadata || cached.hasMetadata) {
+            return Result.success(cached.result)
+          }
+          val enriched = enrichStreamMetadata(cached.result)
+          streamCache[videoId] = CachedStreamEntry(enriched, cached.fetchedAtMs, hasMetadata = true)
+          return Result.success(enriched)
         }
         streamCache.remove(videoId, cached)
       }
       inFlightStreamResolutions[videoId]?.let { existing ->
-        if (existing.isActive) return existing.await()
+        if (existing.isActive) {
+          val joined = existing.await()
+          if (!includeMetadata) return joined
+          return joined.map { stream ->
+            if (streamCache[videoId]?.hasMetadata == true) {
+              stream
+            } else {
+              val enriched = enrichStreamMetadata(stream)
+              streamCache[videoId] = CachedStreamEntry(enriched, System.currentTimeMillis(), hasMetadata = true)
+              enriched
+            }
+          }
+        }
       }
     }
 
     val deferred =
       streamResolveScope.async {
-        resolveStreamUncached(videoId)
+        resolveStreamUncached(videoId, includeMetadata = includeMetadata)
       }
     inFlightStreamResolutions[videoId] = deferred
     return try {
@@ -1050,7 +1069,7 @@ class YouTubeRepository(
             streamCache.clear()
           }
         }
-        streamCache[videoId] = CachedStreamEntry(stream, System.currentTimeMillis())
+        streamCache[videoId] = CachedStreamEntry(stream, System.currentTimeMillis(), hasMetadata = includeMetadata)
       }
       result
     } finally {
@@ -1058,15 +1077,21 @@ class YouTubeRepository(
     }
   }
 
-  private suspend fun resolveStreamUncached(videoId: String): Result<YouTubeStreamResult> =
+  private suspend fun resolveStreamUncached(
+    videoId: String,
+    includeMetadata: Boolean = true,
+  ): Result<YouTubeStreamResult> =
     coroutineScope {
       var metaDeferred: Deferred<YouTubeNextMetadata>? = null
       try {
         val botCheckReason = AtomicReference<String?>(null)
         val hasAuthSession = YouTubeAuthHelper.hasAuthenticatedSession()
-        // Fetch /next (chapters/description/related) in parallel with /player to cut switch latency.
-        metaDeferred = async {
-          runCatching { fetchVideoDetailsAndRelated(videoId) }.getOrDefault(YouTubeNextMetadata())
+        if (includeMetadata) {
+          // Fetch /next (chapters/description/related) in parallel with /player to cut switch latency.
+          metaDeferred =
+            async {
+              runCatching { fetchVideoDetailsAndRelated(videoId) }.getOrDefault(YouTubeNextMetadata())
+            }
         }
         val visitorData = fetchVisitorData(videoId)
 
@@ -1134,7 +1159,7 @@ class YouTubeRepository(
         val resolved =
           playerResult
             ?: run {
-              metaDeferred.cancel()
+              metaDeferred?.cancel()
               val botReason = botCheckReason.get()
               if (!botReason.isNullOrBlank()) {
                 throw YouTubeBotCheckRequiredException(videoId, botReason)
@@ -1142,31 +1167,20 @@ class YouTubeRepository(
               error("Could not resolve playable streams for video $videoId")
             }
 
-        val meta = metaDeferred.await()
+        if (!includeMetadata) {
+          return@coroutineScope Result.success(
+            mergeStreamMetadata(resolved = resolved, meta = YouTubeNextMetadata()),
+          )
+        }
+
+        val meta = metaDeferred?.await() ?: YouTubeNextMetadata()
         val fallbackCaptions =
           if (resolved.captions.isEmpty()) {
             runCatching { fetchCaptionsFallback(videoId, visitorData) }.getOrDefault(emptyList())
           } else {
             emptyList()
           }
-        val mergedDescription = meta.description.ifBlank { resolved.description }
-        val mergedChapters =
-          meta.chapters
-            .ifEmpty { resolved.chapters }
-            .ifEmpty {
-              YouTubeChapterParser.parse(
-                description = mergedDescription,
-                durationSeconds = resolved.video.durationSeconds,
-              )
-            }
-        Result.success(
-          resolved.copy(
-            relatedVideos = meta.relatedVideos,
-            description = mergedDescription,
-            captions = resolved.captions.ifEmpty { fallbackCaptions },
-            chapters = mergedChapters,
-          ),
-        )
+        Result.success(mergeStreamMetadata(resolved = resolved, meta = meta, fallbackCaptions = fallbackCaptions))
       } catch (cancel: CancellationException) {
         metaDeferred?.cancel()
         throw cancel
@@ -1176,6 +1190,81 @@ class YouTubeRepository(
         Result.failure(e)
       }
     }
+
+  private fun mergeStreamMetadata(
+    resolved: YouTubeStreamResult,
+    meta: YouTubeNextMetadata,
+    fallbackCaptions: List<YouTubeCaptionTrack> = emptyList(),
+  ): YouTubeStreamResult {
+    val mergedDescription = meta.description.ifBlank { resolved.description }
+    val mergedChapters =
+      meta.chapters
+        .ifEmpty { resolved.chapters }
+        .ifEmpty {
+          YouTubeChapterParser.parse(
+            description = mergedDescription,
+            durationSeconds = resolved.video.durationSeconds,
+          )
+        }
+    return resolved.copy(
+      relatedVideos = meta.relatedVideos.ifEmpty { resolved.relatedVideos },
+      description = mergedDescription,
+      captions = resolved.captions.ifEmpty { fallbackCaptions },
+      chapters = mergedChapters,
+    )
+  }
+
+  private suspend fun enrichStreamMetadata(resolved: YouTubeStreamResult): YouTubeStreamResult =
+    coroutineScope {
+      val videoId = resolved.video.videoId
+      val metaDeferred = async { runCatching { fetchVideoDetailsAndRelated(videoId) }.getOrDefault(YouTubeNextMetadata()) }
+      val captionsDeferred =
+        async {
+          if (resolved.captions.isEmpty()) {
+            runCatching { fetchCaptionsFallback(videoId) }.getOrDefault(emptyList())
+          } else {
+            emptyList()
+          }
+        }
+      mergeStreamMetadata(
+        resolved = resolved,
+        meta = metaDeferred.await(),
+        fallbackCaptions = captionsDeferred.await(),
+      )
+    }
+
+  /** Merges asynchronously fetched metadata/captions into cached streams so repeat opens stay complete. */
+  fun mergeCachedStreamMetadata(
+    videoId: String,
+    relatedVideos: List<YouTubeVideoItem> = emptyList(),
+    description: String = "",
+    chapters: List<YouTubeChapter> = emptyList(),
+    captions: List<YouTubeCaptionTrack> = emptyList(),
+  ) {
+    streamCache.computeIfPresent(videoId) { _, existing ->
+      val merged =
+        mergeStreamMetadata(
+          resolved = existing.result,
+          meta =
+            YouTubeNextMetadata(
+              description = description,
+              relatedVideos = relatedVideos,
+              chapters = chapters,
+            ),
+          fallbackCaptions = captions,
+        )
+      existing.copy(result = merged, hasMetadata = existing.hasMetadata || captions.isNotEmpty() || relatedVideos.isNotEmpty())
+    }
+  }
+
+  /** Pre-warms YouTube visitorData before the user opens a video sheet. */
+  suspend fun warmVisitorData() {
+    fetchVisitorData("dQw4w9WgXcQ")
+  }
+
+  /** Fetches captions via secondary mobile InnerTube clients when primary streams lacked tracks. */
+  suspend fun fetchCaptionsFallback(videoId: String): List<YouTubeCaptionTrack> =
+    fetchCaptionsFallback(videoId = videoId, visitorData = fetchVisitorData(videoId))
 
   private suspend fun fetchVisitorData(videoId: String): String? {
     val now = System.currentTimeMillis()
@@ -2141,7 +2230,23 @@ class YouTubeRepository(
         return@use null
       }
       val text = resp.body.string()
-      runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
+      val parsed = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
+      if (!useAuthCookies && cachedVisitorData.isNullOrBlank()) {
+        val responseVisitor =
+          parsed
+            ?.get("responseContext")
+            ?.jsonObject
+            ?.get("visitorData")
+            ?.jsonPrimitive
+            ?.contentOrNull
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+        if (responseVisitor != null) {
+          cachedVisitorData = responseVisitor
+          cachedVisitorFetchedAtMs = System.currentTimeMillis()
+        }
+      }
+      parsed
     }
   }
 

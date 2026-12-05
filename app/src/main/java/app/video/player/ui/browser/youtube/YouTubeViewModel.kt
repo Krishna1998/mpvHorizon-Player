@@ -221,6 +221,7 @@ class YouTubeViewModel(
       loadSubscriptionsFeed()
     }
     resolveMissingAvatars(store.subscriptions.value.map { it.channelId })
+    viewModelScope.launch { runCatching { repository.warmVisitorData() } }
     if (YouTubeAuthHelper.hasAuthenticatedSession()) {
       syncAccountSubscriptions(silent = true)
       syncAccountPlaylists(silent = true)
@@ -1625,19 +1626,56 @@ class YouTubeViewModel(
       viewModelScope.launch {
         launch {
           val meta = runCatching { repository.fetchVideoDetailsAndRelated(video.videoId) }.getOrNull()
+          if (meta != null) {
+            repository.mergeCachedStreamMetadata(
+              videoId = video.videoId,
+              relatedVideos = meta.relatedVideos,
+              description = meta.description,
+              chapters = meta.chapters,
+            )
+          }
           _uiState.update { state ->
             if (state.selectedVideo?.videoId != video.videoId) return@update state
             val desc = meta?.description?.takeIf { it.isNotBlank() } ?: state.selectedDescription
+            val rel = meta?.relatedVideos?.takeIf { it.isNotEmpty() } ?: state.relatedVideos
+            val updatedStream =
+              state.resolvedStream
+                ?.takeIf { it.video.videoId == video.videoId }
+                ?.let { cur ->
+                  val mergedDesc = desc.ifBlank { cur.description }
+                  val mergedChapters =
+                    meta?.chapters
+                      .orEmpty()
+                      .ifEmpty { cur.chapters }
+                      .ifEmpty {
+                        YouTubeChapterParser.parse(
+                          description = mergedDesc,
+                          durationSeconds = cur.video.durationSeconds,
+                        )
+                      }
+                  cur.copy(
+                    relatedVideos = rel.ifEmpty { cur.relatedVideos },
+                    description = mergedDesc,
+                    chapters = mergedChapters,
+                  )
+                }
             state.copy(
+              resolvedStream = updatedStream ?: state.resolvedStream,
               selectedDescription = desc,
               isLoadingDescription = false,
               commentsContinuationToken = meta?.commentsContinuationToken ?: state.commentsContinuationToken,
-              relatedVideos = meta?.relatedVideos?.takeIf { it.isNotEmpty() } ?: state.relatedVideos,
+              relatedVideos = rel,
             )
           }
         }
-        val streamResult = repository.resolveStream(video.videoId)
-        val sbResult = sponsorBlockRepository.fetchSegments(video.videoId)
+        launch {
+          val sbResult = runCatching { sponsorBlockRepository.fetchSegments(video.videoId) }.getOrDefault(emptyList())
+          _uiState.update { state ->
+            if (state.selectedVideo?.videoId != video.videoId) return@update state
+            state.copy(sponsorSegments = sbResult)
+          }
+        }
+        val streamResult = repository.resolveStream(video.videoId, includeMetadata = false)
         streamResult
           .onSuccess { resolved ->
             val mergedVideo =
@@ -1647,23 +1685,51 @@ class YouTubeViewModel(
                 video
               }
             _uiState.update { state ->
+              if (state.selectedVideo?.videoId != video.videoId) return@update state
+              val mergedDesc = state.selectedDescription.ifBlank { resolved.description }
+              val mergedRelated = state.relatedVideos.ifEmpty { resolved.relatedVideos }
+              val mergedChapters =
+                resolved.chapters.ifEmpty {
+                  YouTubeChapterParser.parse(
+                    description = mergedDesc,
+                    durationSeconds = mergedVideo.durationSeconds,
+                  )
+                }
               state.copy(
                 selectedVideo = mergedVideo,
-                resolvedStream = resolved,
-                sponsorSegments = sbResult,
+                resolvedStream =
+                  resolved.copy(
+                    description = mergedDesc,
+                    relatedVideos = mergedRelated,
+                    chapters = mergedChapters,
+                  ),
                 isResolvingStream = false,
                 resolveError = null,
                 requiresBotVerification = false,
-                selectedDescription = state.selectedDescription.ifBlank { resolved.description },
+                selectedDescription = mergedDesc,
                 isLoadingDescription = false,
-                relatedVideos = state.relatedVideos.ifEmpty { resolved.relatedVideos },
+                relatedVideos = mergedRelated,
               )
+            }
+            if (resolved.captions.isEmpty()) {
+              launch {
+                val fallbackCaptions =
+                  runCatching { repository.fetchCaptionsFallback(video.videoId) }.getOrDefault(emptyList())
+                if (fallbackCaptions.isNotEmpty()) {
+                  repository.mergeCachedStreamMetadata(videoId = video.videoId, captions = fallbackCaptions)
+                  _uiState.update { state ->
+                    if (state.selectedVideo?.videoId != video.videoId) return@update state
+                    val cur = state.resolvedStream?.takeIf { it.video.videoId == video.videoId } ?: return@update state
+                    state.copy(resolvedStream = cur.copy(captions = cur.captions.ifEmpty { fallbackCaptions }))
+                  }
+                }
+              }
             }
           }.onFailure { err ->
             val (botRequired, message) = formatStreamFailure(err, "Failed to extract ad-free stream")
             _uiState.update { state ->
+              if (state.selectedVideo?.videoId != video.videoId) return@update state
               state.copy(
-                sponsorSegments = sbResult,
                 isResolvingStream = false,
                 requiresBotVerification = botRequired,
                 resolveError = message,

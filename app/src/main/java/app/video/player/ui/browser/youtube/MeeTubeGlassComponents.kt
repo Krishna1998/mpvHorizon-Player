@@ -14,8 +14,23 @@ import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
+import app.video.player.ui.theme.AppMotion
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -818,6 +833,7 @@ internal fun MeeTubeWatchSheet(
   onOpenRelated: (YouTubeVideoItem) -> Unit,
 ) {
   var showDownloadPicker by remember(selected.videoId) { mutableStateOf(false) }
+  val reduceMotion = AppMotion.shouldReduceMotion()
 
   val isCompactPhone = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 600
   ModalBottomSheet(
@@ -841,12 +857,18 @@ internal fun MeeTubeWatchSheet(
             .clip(RoundedCornerShape(16.dp))
             .border(0.75.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f), RoundedCornerShape(16.dp)),
       ) {
-        RemoteImage(
-          url = selected.thumbnailUrl,
-          contentDescription = selected.title,
-          contentScale = ContentScale.Crop,
-          modifier = Modifier.fillMaxSize(),
-        )
+        Crossfade(
+          targetState = selected.thumbnailUrl,
+          animationSpec = tween(if (reduceMotion) 0 else 240),
+          label = "watchSheetHeroThumbnail",
+        ) { thumbUrl ->
+          RemoteImage(
+            url = thumbUrl,
+            contentDescription = selected.title,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+          )
+        }
         if (watchProgress?.isWatched == true) {
           MeeTubeDurationBadge(
             durationText = "Watched",
@@ -956,7 +978,11 @@ internal fun MeeTubeWatchSheet(
             onClick = onAddToPlaylist,
           )
         }
-        if (downloadableQualities.isNotEmpty()) {
+        AnimatedVisibility(
+          visible = downloadableQualities.isNotEmpty(),
+          enter = if (reduceMotion) EnterTransition.None else fadeIn(tween(180)) + expandHorizontally(),
+          exit = if (reduceMotion) ExitTransition.None else fadeOut(tween(140)) + shrinkHorizontally(),
+        ) {
           MeeTubeGlassPillButton(
             text = "Download",
             icon = Icons.RoundedFilled.Download,
@@ -964,22 +990,30 @@ internal fun MeeTubeWatchSheet(
             onClick = { showDownloadPicker = !showDownloadPicker },
           )
         }
+        val sbActive = sponsorSegments.isNotEmpty()
+        val sbContainerColor by animateColorAsState(
+          targetValue = if (sbActive) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+          animationSpec = AppMotion.spatial(AppMotion.Effect.Color, AppMotion.Effect.Color),
+          label = "sponsorBadgeBg",
+        )
+        val sbBorderColor by animateColorAsState(
+          targetValue = if (sbActive) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant,
+          animationSpec = AppMotion.spatial(AppMotion.Effect.Color, AppMotion.Effect.Color),
+          label = "sponsorBadgeBorder",
+        )
+        val sbContentColor by animateColorAsState(
+          targetValue = if (sbActive) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+          animationSpec = AppMotion.spatial(AppMotion.Effect.Color, AppMotion.Effect.Color),
+          label = "sponsorBadgeContent",
+        )
         Surface(
           shape = Capsule(),
-          color =
-            if (sponsorSegments.isNotEmpty()) {
-              MaterialTheme.colorScheme.tertiaryContainer
-            } else {
-              MaterialTheme.colorScheme.surfaceContainerHigh
-            },
+          color = sbContainerColor,
           modifier =
             Modifier
               .height(38.dp)
-              .border(
-                0.75.dp,
-                if (sponsorSegments.isNotEmpty()) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant,
-                Capsule(),
-              ),
+              .animateContentSize()
+              .border(0.75.dp, sbBorderColor, Capsule()),
         ) {
           Row(
             modifier = Modifier.padding(horizontal = 14.dp),
@@ -989,7 +1023,7 @@ internal fun MeeTubeWatchSheet(
             Icon(
               imageVector = Icons.RoundedFilled.Bolt,
               contentDescription = null,
-              tint = if (sponsorSegments.isNotEmpty()) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+              tint = sbContentColor,
               modifier = Modifier.size(16.dp),
             )
             Text(
@@ -1001,42 +1035,49 @@ internal fun MeeTubeWatchSheet(
                 },
               style = MaterialTheme.typography.labelLarge,
               fontWeight = FontWeight.SemiBold,
-              color = if (sponsorSegments.isNotEmpty()) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSurface,
+              color = if (sbActive) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSurface,
             )
           }
         }
       }
 
-      if (showDownloadPicker && downloadableQualities.isNotEmpty() && resolvedStream != null) {
-        Column(
-          modifier =
-            Modifier
-              .fillMaxWidth()
-              .clip(RoundedCornerShape(14.dp))
-              .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f))
-              .border(0.75.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f), RoundedCornerShape(14.dp))
-              .padding(horizontal = 12.dp, vertical = 10.dp),
-          verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          Text(
-            text = "Save offline to Downloads",
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-          )
-          FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+      AnimatedVisibility(
+        visible = showDownloadPicker && downloadableQualities.isNotEmpty() && resolvedStream != null,
+        enter = if (reduceMotion) EnterTransition.None else expandVertically(tween(220)) + fadeIn(tween(180)),
+        exit = if (reduceMotion) ExitTransition.None else shrinkVertically(tween(180)) + fadeOut(tween(140)),
+      ) {
+        val activeResolved = resolvedStream
+        if (activeResolved != null) {
+          Column(
+            modifier =
+              Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f))
+                .border(0.75.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f), RoundedCornerShape(14.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            downloadableQualities.forEach { (presetLabel, option) ->
-              MeeTubeGlassPillButton(
-                text = presetLabel,
-                icon = Icons.RoundedFilled.Download,
-                onClick = {
-                  onDownloadQuality(resolvedStream.video, option)
-                  showDownloadPicker = false
-                },
-              )
+            Text(
+              text = "Save offline to Downloads",
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.SemiBold,
+            )
+            FlowRow(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              downloadableQualities.forEach { (presetLabel, option) ->
+                MeeTubeGlassPillButton(
+                  text = presetLabel,
+                  icon = Icons.RoundedFilled.Download,
+                  onClick = {
+                    onDownloadQuality(activeResolved.video, option)
+                    showDownloadPicker = false
+                  },
+                )
+              }
             }
           }
         }
@@ -1062,8 +1103,30 @@ internal fun MeeTubeWatchSheet(
         )
       }
 
-      when {
-        isResolvingStream -> {
+      AnimatedContent(
+        targetState = Triple(isResolvingStream, resolveError, resolvedStream),
+        contentKey = { (loading, err, res) ->
+          when {
+            loading -> "loading:${selected.videoId}"
+            err != null -> "error:${selected.videoId}:$err"
+            res != null -> "ready:${res.video.videoId}"
+            else -> "idle"
+          }
+        },
+        transitionSpec = {
+          if (reduceMotion) {
+            EnterTransition.None togetherWith ExitTransition.None
+          } else {
+            (fadeIn(tween(220)) + expandVertically(tween(220)))
+              .togetherWith(fadeOut(tween(140)) + shrinkVertically(tween(140)))
+              .using(SizeTransform(clip = false))
+          }
+        },
+        label = "watchSheetStreamStage",
+      ) { (stageLoading, stageError, stageResolved) ->
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+          when {
+            stageLoading -> {
           Row(
             modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1073,9 +1136,9 @@ internal fun MeeTubeWatchSheet(
             Text(stringResource(R.string.youtube_resolving_stream))
           }
         }
-        resolveError != null -> {
+        stageError != null -> {
           Text(
-            text = resolveError,
+            text = stageError,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.error,
           )
@@ -1116,14 +1179,15 @@ internal fun MeeTubeWatchSheet(
             }
           }
         }
-        resolvedStream != null -> {
+        stageResolved != null -> {
+          val activeStream = resolvedStream?.takeIf { it.video.videoId == stageResolved.video.videoId } ?: stageResolved
           val autoOption =
-            remember(resolvedStream, config.preferredQualityHeight) {
-              resolveAutoQualityOption(resolvedStream.qualities)
+            remember(activeStream, config.preferredQualityHeight) {
+              resolveAutoQualityOption(activeStream.qualities)
             }
           if (autoOption != null) {
             Button(
-              onClick = { onPlayQuality(resolvedStream.video, autoOption) },
+              onClick = { onPlayQuality(activeStream.video, autoOption) },
               shape = Capsule(),
               colors =
                 ButtonDefaults.buttonColors(
@@ -1160,25 +1224,29 @@ internal fun MeeTubeWatchSheet(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            resolvedStream.qualities.forEach { option ->
+            activeStream.qualities.forEach { option ->
               MeeTubeGlassPillButton(
                 text = option.label,
                 highlighted = option == autoOption,
                 accentColor = MaterialTheme.colorScheme.primary,
-                onClick = { onPlayQuality(resolvedStream.video, option) },
+                onClick = { onPlayQuality(activeStream.video, option) },
               )
             }
           }
 
-          if (resolvedStream.relatedVideos.isNotEmpty()) {
-            Spacer(Modifier.height(4.dp))
-            Text(
-              text = "Up next",
-              style = MaterialTheme.typography.titleMedium,
-              fontWeight = FontWeight.Bold,
-            )
+          AnimatedVisibility(
+            visible = activeStream.relatedVideos.isNotEmpty(),
+            enter = if (reduceMotion) EnterTransition.None else expandVertically(tween(220)) + fadeIn(tween(200)),
+            exit = if (reduceMotion) ExitTransition.None else shrinkVertically(tween(160)) + fadeOut(tween(140)),
+          ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-              resolvedStream.relatedVideos.take(10).forEach { nextVideo ->
+              Spacer(Modifier.height(4.dp))
+              Text(
+                text = "Up next",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+              )
+              activeStream.relatedVideos.take(10).forEach { nextVideo ->
                 Row(
                   modifier =
                     Modifier
@@ -1229,6 +1297,8 @@ internal fun MeeTubeWatchSheet(
               }
             }
           }
+        }
+      }
         }
       }
       Spacer(Modifier.height(16.dp))

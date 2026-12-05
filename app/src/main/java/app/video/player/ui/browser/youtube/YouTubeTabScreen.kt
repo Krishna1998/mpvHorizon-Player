@@ -11,9 +11,18 @@ package app.video.player.ui.browser.youtube
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -147,6 +156,7 @@ fun YouTubeTabScreen(
   val listState = rememberLazyListState()
   val chipRowState = rememberLazyListState()
   val coroutineScope = rememberCoroutineScope()
+  val reduceMotion = app.video.player.ui.theme.AppMotion.shouldReduceMotion()
   val categories = remember { YouTubeFeedCategory.entries }
   val categoryPagerState =
     rememberPagerState(
@@ -569,25 +579,30 @@ fun YouTubeTabScreen(
             )
           }
           isChannelPlaylistsMode -> {
-            val activeChannelPlaylist = uiState.activeChannelPlaylist
-            if (activeChannelPlaylist != null) {
-              YouTubePlaylistDetailContent(
-                playlist = activeChannelPlaylist,
-                savedVideos = savedVideos,
-                watchProgress = uiState.watchProgress,
-                channelAvatars = uiState.channelAvatars,
-                isLoading = uiState.isLoadingPlaylist,
-                topClearance = contentTopClearance,
-                bottomClearance = bottomClearance,
-                onBack = viewModel::closeChannelPlaylist,
-                onPlayAll = { startIndex -> viewModel.playPlaylist(activeChannelPlaylist, startIndex) },
-                onRefresh = { viewModel.openChannelPlaylist(activeChannelPlaylist) },
-                onMoreVideo = viewModel::openVideoSheet,
-                onToggleSave = viewModel::toggleSaved,
-                onRemoveVideo = {},
-                onDeletePlaylist = {},
-              )
-            } else {
+            AnimatedContent(
+              targetState = uiState.activeChannelPlaylist,
+              contentKey = { it?.playlistId ?: "channel_playlists_grid" },
+              transitionSpec = { youtubeDetailSlideTransition(isForward = targetState != null, reduceMotion = reduceMotion) },
+              label = "channelPlaylistDetailTransition",
+            ) { activeChannelPlaylist ->
+              if (activeChannelPlaylist != null) {
+                YouTubePlaylistDetailContent(
+                  playlist = activeChannelPlaylist,
+                  savedVideos = savedVideos,
+                  watchProgress = uiState.watchProgress,
+                  channelAvatars = uiState.channelAvatars,
+                  isLoading = uiState.isLoadingPlaylist,
+                  topClearance = contentTopClearance,
+                  bottomClearance = bottomClearance,
+                  onBack = viewModel::closeChannelPlaylist,
+                  onPlayAll = { startIndex -> viewModel.playPlaylist(activeChannelPlaylist, startIndex) },
+                  onRefresh = { viewModel.openChannelPlaylist(activeChannelPlaylist) },
+                  onMoreVideo = viewModel::openVideoSheet,
+                  onToggleSave = viewModel::toggleSaved,
+                  onRemoveVideo = {},
+                  onDeletePlaylist = {},
+                )
+              } else {
               val isTablet = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600
               val horizontalPad = if (isTablet) 14.dp else 12.dp
               if (config.viewMode == YouTubeViewMode.GRID) {
@@ -761,6 +776,7 @@ fun YouTubeTabScreen(
                 }
               }
             }
+            }
           }
           uiState.isLoading && uiState.videos.isEmpty() -> {
             Box(
@@ -882,47 +898,54 @@ fun YouTubeTabScreen(
             uiState.selectedCategory == YouTubeFeedCategory.PLAYLIST -> {
             val activePlaylist =
               uiState.selectedPlaylistId?.let { pid -> playlists.firstOrNull { it.playlistId == pid } }
-            if (activePlaylist != null) {
-              YouTubePlaylistDetailContent(
-                playlist = activePlaylist,
-                savedVideos = savedVideos,
-                watchProgress = uiState.watchProgress,
-                channelAvatars = uiState.channelAvatars,
-                isLoading = uiState.isLoadingPlaylist,
-                topClearance = contentTopClearance,
-                bottomClearance = bottomClearance,
-                onBack = viewModel::closePlaylist,
-                onPlayAll = { startIndex -> viewModel.playPlaylist(activePlaylist, startIndex) },
-                onRefresh = { viewModel.openPlaylist(activePlaylist) },
-                onMoreVideo = viewModel::openVideoSheet,
-                onToggleSave = viewModel::toggleSaved,
-                onRemoveVideo = { video ->
-                  viewModel.toggleVideoInCustomPlaylist(activePlaylist.playlistId, video)
-                },
-                onDeletePlaylist = { viewModel.deleteCustomPlaylist(activePlaylist.playlistId) },
-              )
-            } else {
-              YouTubePlaylistsOverviewContent(
-                playlists = playlists,
-                hasYouTubeSession = uiState.hasYouTubeSession,
-                isSyncing = uiState.isLoadingPlaylist,
-                statusBanner = uiState.statusBanner,
-                config = config,
-                topClearance = contentTopClearance,
-                bottomClearance = bottomClearance,
-                onDismissBanner = viewModel::dismissStatusBanner,
-                onOpenSettings = viewModel::openSettingsSheet,
-                onCreatePlaylist = { showCreatePlaylistDialog = true },
-                onSyncAccountPlaylists = {
-                  if (uiState.hasYouTubeSession) {
-                    viewModel.syncAccountPlaylists(silent = false)
-                  } else {
-                    viewModel.openVerificationDialog(null)
-                  }
-                },
-                onOpenPlaylist = viewModel::openPlaylist,
-                onDeletePlaylist = { pid -> viewModel.deleteCustomPlaylist(pid) },
-              )
+            AnimatedContent(
+              targetState = activePlaylist,
+              contentKey = { it?.playlistId ?: "playlists_overview" },
+              transitionSpec = { youtubeDetailSlideTransition(isForward = targetState != null, reduceMotion = reduceMotion) },
+              label = "playlistDetailTransition",
+            ) { currentPlaylist ->
+              if (currentPlaylist != null) {
+                YouTubePlaylistDetailContent(
+                  playlist = currentPlaylist,
+                  savedVideos = savedVideos,
+                  watchProgress = uiState.watchProgress,
+                  channelAvatars = uiState.channelAvatars,
+                  isLoading = uiState.isLoadingPlaylist,
+                  topClearance = contentTopClearance,
+                  bottomClearance = bottomClearance,
+                  onBack = viewModel::closePlaylist,
+                  onPlayAll = { startIndex -> viewModel.playPlaylist(currentPlaylist, startIndex) },
+                  onRefresh = { viewModel.openPlaylist(currentPlaylist) },
+                  onMoreVideo = viewModel::openVideoSheet,
+                  onToggleSave = viewModel::toggleSaved,
+                  onRemoveVideo = { video ->
+                    viewModel.toggleVideoInCustomPlaylist(currentPlaylist.playlistId, video)
+                  },
+                  onDeletePlaylist = { viewModel.deleteCustomPlaylist(currentPlaylist.playlistId) },
+                )
+              } else {
+                YouTubePlaylistsOverviewContent(
+                  playlists = playlists,
+                  hasYouTubeSession = uiState.hasYouTubeSession,
+                  isSyncing = uiState.isLoadingPlaylist,
+                  statusBanner = uiState.statusBanner,
+                  config = config,
+                  topClearance = contentTopClearance,
+                  bottomClearance = bottomClearance,
+                  onDismissBanner = viewModel::dismissStatusBanner,
+                  onOpenSettings = viewModel::openSettingsSheet,
+                  onCreatePlaylist = { showCreatePlaylistDialog = true },
+                  onSyncAccountPlaylists = {
+                    if (uiState.hasYouTubeSession) {
+                      viewModel.syncAccountPlaylists(silent = false)
+                    } else {
+                      viewModel.openVerificationDialog(null)
+                    }
+                  },
+                  onOpenPlaylist = viewModel::openPlaylist,
+                  onDeletePlaylist = { pid -> viewModel.deleteCustomPlaylist(pid) },
+                )
+              }
             }
           }
           uiState.activeSearchLabel.isBlank() &&
@@ -1230,23 +1253,35 @@ fun YouTubeTabScreen(
         }
       }
       val pagerOrSearchBody: @Composable () -> Unit = {
-        if (uiState.activeSearchLabel.isNotBlank()) {
-          feedBody()
-        } else {
-          HorizontalPager(
-            state = categoryPagerState,
-            beyondViewportPageCount = 0,
-            modifier = Modifier.fillMaxSize(),
-          ) { pageIndex ->
-            val pageCategory = categories[pageIndex]
-            if (pageCategory == uiState.selectedCategory) {
-              feedBody()
-            } else {
-              Box(
-                modifier = Modifier.fillMaxSize().padding(top = contentTopClearance, bottom = bottomClearance),
-                contentAlignment = Alignment.Center,
-              ) {
-                CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
+        Crossfade(
+          targetState = uiState.activeSearchLabel.isNotBlank(),
+          animationSpec = tween(if (reduceMotion) 0 else 200),
+          label = "youtubeSearchPagerCrossfade",
+        ) { isSearchMode ->
+          if (isSearchMode) {
+            feedBody()
+          } else {
+            HorizontalPager(
+              state = categoryPagerState,
+              beyondViewportPageCount = 0,
+              modifier = Modifier.fillMaxSize(),
+            ) { pageIndex ->
+              val pageCategory = categories[pageIndex]
+              Crossfade(
+                targetState = pageCategory == uiState.selectedCategory,
+                animationSpec = tween(if (reduceMotion) 0 else 180),
+                label = "youtubeCategoryPageCrossfade",
+              ) { isActivePage ->
+                if (isActivePage) {
+                  feedBody()
+                } else {
+                  Box(
+                    modifier = Modifier.fillMaxSize().padding(top = contentTopClearance, bottom = bottomClearance),
+                    contentAlignment = Alignment.Center,
+                  ) {
+                    CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
+                  }
+                }
               }
             }
           }
@@ -2232,3 +2267,26 @@ private fun YouTubeCreatePlaylistDialog(
     },
   )
 }
+
+/** Shared horizontal slide + fade transition when entering or leaving YouTube detail views. */
+internal fun youtubeDetailSlideTransition(
+  isForward: Boolean,
+  reduceMotion: Boolean,
+): androidx.compose.animation.ContentTransform =
+  if (reduceMotion) {
+    EnterTransition.None togetherWith ExitTransition.None
+  } else if (isForward) {
+    (slideInHorizontally(animationSpec = tween(240, easing = FastOutSlowInEasing)) { it / 6 } +
+      fadeIn(animationSpec = tween(220)))
+      .togetherWith(
+        slideOutHorizontally(animationSpec = tween(200, easing = FastOutSlowInEasing)) { -it / 10 } +
+          fadeOut(animationSpec = tween(160)),
+      )
+  } else {
+    (slideInHorizontally(animationSpec = tween(220, easing = FastOutSlowInEasing)) { -it / 6 } +
+      fadeIn(animationSpec = tween(200)))
+      .togetherWith(
+        slideOutHorizontally(animationSpec = tween(200, easing = FastOutSlowInEasing)) { it / 6 } +
+          fadeOut(animationSpec = tween(160)),
+      )
+  }
